@@ -1333,7 +1333,7 @@ class ExecutiveDashboardService(models.AbstractModel):
         raise ValueError("Unknown executive dashboard section")
 
     @api.model
-    def get_dashboard_bundle(self, filters=None, lens="overview", drill_path=None, limit=10, progressive=False):
+    def get_dashboard_bundle(self, filters=None, lens="overview", drill_path=None, limit=10, progressive=False, for_report=False):
         self._ensure_exec_admin()
         scope = self._resolve_filter_scope(filters)
         margin_status = self._real_margin_availability(scope)
@@ -1349,12 +1349,13 @@ class ExecutiveDashboardService(models.AbstractModel):
         # Build top sections for the single Daily Report Day
         report_date = scope.get("report_date") or scope["end_date"]
         daily_scope = dict(scope, start_date=report_date, end_date=report_date)
-        daily_top_sections = {} if progressive else self._build_top_sections(daily_scope, top_limit, margin_status)
+        dashboard_details = not (progressive or for_report)
+        daily_top_sections = self._build_top_sections(daily_scope, top_limit, margin_status) if dashboard_details else {}
 
         fx_watch = {} if progressive else self.get_fx_watch()
         alerts = [] if progressive else self._build_alerts(finance, sales, inventory, fx_watch)
-        coverage = {} if progressive else self._data_coverage(scope)
-        filter_options = {} if progressive else self._get_filter_options(scope)
+        coverage = self._data_coverage(scope) if dashboard_details else {}
+        filter_options = self._get_filter_options(scope) if dashboard_details else {}
 
         cards = [
             {"key": "net_revenue", "label": "Untaxed Revenue", "value": finance["net_revenue"], "unit": "EGP", "tone": "neutral", "subtext": "in selected period"},
@@ -1402,14 +1403,14 @@ class ExecutiveDashboardService(models.AbstractModel):
         default_domain, default_group = self._resolve_domain_and_group(default_domain, "")
         default_metric = self._resolve_metric(default_domain, "")
         try:
-            drilldown = {} if progressive else self.get_drilldown(
+            drilldown = self.get_drilldown(
                 default_domain,
                 metric=default_metric,
                 group_by=default_group,
                 filters=filters,
                 limit=25,
                 offset=0,
-            )
+            ) if dashboard_details else {}
         except Exception:
             _logger.exception("Executive dashboard initial drilldown failed")
             drilldown = {
