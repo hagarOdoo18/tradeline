@@ -51,7 +51,7 @@ class TestExecutiveReportDelivery(TransactionCase):
 
     def _verify_smtp_boundary(self, mail, checkpoints):
         histories = self.schedule.history_ids
-        self.assertEqual(history_states := set(histories.mapped("state")), {"unconfirmed"}, history_states)
+        self.assertEqual(set(histories.mapped("state")), {"unconfirmed"})
         self.assertEqual(mail, histories.mail_id)
         self.assertEqual(len(mail.attachment_ids), 2)
         self.assertEqual(checkpoints[-1], ("cancel", {"unconfirmed"}))
