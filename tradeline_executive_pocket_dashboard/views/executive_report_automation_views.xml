@@ -62,7 +62,7 @@
         <field name="name">tradeline.executive.report.history.list</field>
         <field name="model">tradeline.executive.report.history</field>
         <field name="arch" type="xml">
-            <list create="0" delete="0" decoration-success="state == 'sent'" decoration-danger="state == 'failed'">
+            <list create="0" delete="0" decoration-success="state == 'sent'" decoration-danger="state == 'failed'" decoration-warning="state == 'unconfirmed'">
                 <field name="create_date"/>
                 <field name="company_id"/>
                 <field name="report_date"/>

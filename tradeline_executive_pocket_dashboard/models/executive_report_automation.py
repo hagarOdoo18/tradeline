@@ -118,7 +118,7 @@ class ExecutiveReportSchedule(models.Model):
         )
         if cron:
             cron.sudo().write({
-                "interval_number": 5,
+                "interval_number": 1,
                 "interval_type": "minutes",
                 "nextcall": fields.Datetime.now() + timedelta(minutes=1),
             })
@@ -219,7 +219,7 @@ class ExecutiveReportSchedule(models.Model):
             exec_report_all_branches=True
         )
         bundle = service.get_dashboard_bundle(
-            filters, "overview", None, 10,
+            filters, "overview", None, 10, for_report=True,
         )
         report_scope_data = service._resolve_filter_scope(filters)
         margin_status = service._real_margin_availability(report_scope_data)
@@ -255,37 +255,88 @@ class ExecutiveReportSchedule(models.Model):
             "payload_json": json.dumps(bundle, ensure_ascii=False, default=str),
         })
 
-    def _send_for_date(self, report_date):
+    def _send_prepared_reports(self, report_date, histories):
         self.ensure_one()
-        daily_history = self._create_report_history(report_date, report_scope="daily")
-        mtd_history = self._create_report_history(report_date, report_scope="mtd")
-        histories = daily_history | mtd_history
+        attachments = histories.attachment_id
+        mail = self.env["mail.mail"].sudo().create({
+            "subject": "%s - Daily + MTD Executive Reports - %s" % (self.company_id.name, report_date),
+            "email_from": REPORT_SENDER_EMAIL,
+            "email_to": ",".join(self._email_list()),
+            "body_html": (
+                "<p>Please find attached the <strong>%s Daily Executive Brief</strong> and "
+                "<strong>MTD Executive Report</strong> for %s.</p>"
+                "<p>Both reports include all branches, untaxed sales, margin, customers, "
+                "payment journals, inventory by category, product family and product "
+                "variant, plus source definitions.</p>"
+            ) % (self.company_id.name, report_date),
+            "attachment_ids": [(4, attachment.id) for attachment in attachments],
+            "auto_delete": False,
+            # The general mail queue must never see this SMTP attempt as outgoing.
+            "state": "cancel",
+        })
+        histories.write({
+            "state": "unconfirmed",
+            "error_message": "Delivery was started. Verify the mail server before attempting a resend.",
+            "mail_id": mail.id,
+            "recipient_emails": self.recipient_emails,
+        })
+        # SMTP acceptance cannot be rolled back. If the worker dies during or
+        # after SMTP, this committed state prevents another automatic attempt.
+        self.env.cr.commit()
         try:
             with self.env.cr.savepoint():
-                attachments = histories.mapped(lambda history: history._render_and_attach_pdf())
-                mail = self.env["mail.mail"].sudo().create({
-                    "subject": "%s - Daily + MTD Executive Reports - %s" % (self.company_id.name, report_date),
-                    "email_from": REPORT_SENDER_EMAIL,
-                    "email_to": ",".join(self._email_list()),
-                    "body_html": (
-                        "<p>Please find attached the <strong>%s Daily Executive Brief</strong> and "
-                        "<strong>MTD Executive Report</strong> for %s.</p>"
-                        "<p>Both reports include all branches, untaxed sales, margin, customers, "
-                        "payment journals, inventory by category, product family and product "
-                        "variant, plus source definitions.</p>"
-                    ) % (self.company_id.name, report_date),
-                    "attachment_ids": [(4, attachment.id) for attachment in attachments],
-                    "auto_delete": False,
-                })
+                mail.state = "outgoing"
                 mail.send(raise_exception=True)
-                histories.write({"state": "sent", "sent_at": fields.Datetime.now(), "mail_id": mail.id})
-                self.write({"last_run_at": fields.Datetime.now(), "last_sent_on": report_date})
+                if mail.state != "sent":
+                    raise UserError(mail.failure_reason or "The mail server did not confirm delivery.")
+                histories.write({"state": "sent", "sent_at": fields.Datetime.now(), "error_message": False})
+                self.last_sent_on = report_date
         except Exception as exc:
-            if histories:
-                histories.write({"state": "failed", "error_message": str(exc), "sent_at": fields.Datetime.now()})
-            self.write({"last_run_at": fields.Datetime.now()})
-            _logger.exception("Executive report delivery failed for %s", self.company_id.name)
-        return histories
+            histories.write({"error_message": "Verify delivery before resending. %s" % exc})
+            _logger.exception("Executive report delivery unconfirmed for %s on %s", self.company_id.name, report_date)
+
+    def _run_delivery_step(self, report_date):
+        self.ensure_one()
+        self.env.cr.execute(
+            "SELECT id FROM tradeline_executive_report_schedule WHERE id = %s FOR NO KEY UPDATE SKIP LOCKED",
+            [self.id],
+        )
+        if not self.env.cr.fetchone():
+            return False
+        self.invalidate_recordset(["active", "last_run_at", "last_sent_on"])
+        now = fields.Datetime.now()
+        if (
+            not self.active
+            or (self.last_sent_on and self.last_sent_on >= report_date)
+            or (self.last_run_at and self.last_run_at > now - timedelta(seconds=50))
+        ):
+            return False
+
+        histories = self.env["tradeline.executive.report.history"].sudo().search([
+            ("company_id", "=", self.company_id.id),
+            ("report_date", "=", report_date),
+            ("delivery_type", "=", "scheduled"),
+            ("state", "in", ("pending", "sent", "unconfirmed")),
+        ])
+        if any(history.state in ("sent", "unconfirmed") for history in histories):
+            return False
+
+        self.last_run_at = now
+        # Persist the attempt time for rotation even when the worker dies while
+        # generating a report. One PDF per run bounds the work in each worker.
+        self.env.cr.commit()
+        prepared = self.env["tradeline.executive.report.history"]
+        for scope in ("daily", "mtd"):
+            history = histories.filtered(lambda row: row.report_scope == scope and row.attachment_id)[:1]
+            if not history:
+                _logger.info("Preparing %s executive report for %s on %s", scope, self.company_id.name, report_date)
+                history = self._create_report_history(report_date, report_scope=scope)
+                history._render_and_attach_pdf()
+                return True
+            prepared |= history
+
+        self._send_prepared_reports(report_date, prepared)
+        return True
 
     @api.model
     def _cron_send_due_reports(self):
@@ -293,10 +344,10 @@ class ExecutiveReportSchedule(models.Model):
         target_company_ids = self._target_companies().ids
         for schedule in self.sudo().search([
             ("active", "=", True), ("company_id", "in", target_company_ids),
-        ]):
+        ], order="last_run_at ASC NULLS FIRST, id"):
             local_now = schedule._local_now()
             report_date = local_now.date() - timedelta(days=1)
-            if local_now.hour < schedule.send_hour or schedule.last_sent_on == report_date:
+            if local_now.hour < schedule.send_hour or (schedule.last_sent_on and schedule.last_sent_on >= report_date):
                 continue
 
             # A schedule enabled after today's target time starts tomorrow; it
@@ -321,12 +372,11 @@ class ExecutiveReportSchedule(models.Model):
                     if not last_run_today:
                         continue
             try:
-                with self.env.cr.savepoint():
-                    schedule._send_for_date(report_date)
+                if schedule._run_delivery_step(report_date):
+                    return
             except Exception:
-                # Isolate a pre-history data failure so remaining companies run.
-                _logger.exception("Executive report delivery failed for %s", schedule.company_id.name)
-                continue
+                _logger.exception("Executive report step failed for schedule %s on %s", schedule.id, report_date)
+                raise
 
 
 class ExecutiveReportHistory(models.Model):
@@ -345,7 +395,8 @@ class ExecutiveReportHistory(models.Model):
     period_start = fields.Date(required=True)
     period_end = fields.Date(required=True)
     state = fields.Selection([
-        ("pending", "Pending"), ("preview", "Preview"), ("sent", "Sent"), ("failed", "Failed"),
+        ("pending", "Pending"), ("preview", "Preview"), ("sent", "Sent"),
+        ("failed", "Failed"), ("unconfirmed", "Delivery Unconfirmed"),
     ], required=True, default="pending", index=True)
     sent_at = fields.Datetime()
     error_message = fields.Text()
