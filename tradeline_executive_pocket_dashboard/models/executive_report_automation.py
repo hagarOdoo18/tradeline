@@ -295,13 +295,16 @@ class ExecutiveReportSchedule(models.Model):
             histories.write({"error_message": "Verify delivery before resending. %s" % exc})
             _logger.exception("Executive report delivery unconfirmed for %s on %s", self.company_id.name, report_date)
 
-    def _run_delivery_step(self, report_date):
+    def _lock_delivery_schedule(self):
         self.ensure_one()
         self.env.cr.execute(
             "SELECT id FROM tradeline_executive_report_schedule WHERE id = %s FOR NO KEY UPDATE SKIP LOCKED",
             [self.id],
         )
-        if not self.env.cr.fetchone():
+        return bool(self.env.cr.fetchone())
+
+    def _run_delivery_step(self, report_date):
+        if not self._lock_delivery_schedule():
             return False
         self.invalidate_recordset(["active", "last_run_at", "last_sent_on"])
         now = fields.Datetime.now()
@@ -322,13 +325,18 @@ class ExecutiveReportSchedule(models.Model):
             return False
 
         self.last_run_at = now
-        # Persist the attempt time for rotation even when the worker dies while
-        # generating a report. One PDF per run bounds the work in each worker.
-        self.env.cr.commit()
         prepared = self.env["tradeline.executive.report.history"]
         for scope in ("daily", "mtd"):
             history = histories.filtered(lambda row: row.report_scope == scope and row.attachment_id)[:1]
             if not history:
+                # Persist the rotation timestamp across a worker termination.
+                # Reacquire the lock to prevent overlapping PDF generation.
+                self.env.cr.commit()
+                if not self._lock_delivery_schedule():
+                    return False
+                self.invalidate_recordset(["active", "last_run_at"])
+                if not self.active or self.last_run_at != now:
+                    return False
                 _logger.info("Preparing %s executive report for %s on %s", scope, self.company_id.name, report_date)
                 history = self._create_report_history(report_date, report_scope=scope)
                 history._render_and_attach_pdf()
