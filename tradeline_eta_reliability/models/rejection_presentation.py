@@ -117,8 +117,18 @@ class EtaReviewRejectionPresentation(models.Model):
         reviews = self.filtered(lambda job: job.state == 'review')
         labels = reviews._review_rejection_labels()
         for job in reviews:
-            job.staff_state = ('invalid' if labels.get(job.id) == 'invalid' else
-                               'blocked' if job._review_local_source_hold() else 'review')
+            if labels.get(job.id) == 'invalid':
+                job.staff_state = 'invalid'
+            elif job.staff_state == 'blocked' and not (
+                    job.attempts or job.attempted_at or job.payload_hash or job.submission_uuid
+                    or job.duplicate_retry_at or job.duplicate_payload_hash
+                    or job.move_id.e_invoice_uuid or job.move_id.l10n_eg_uuid or job.move_id.e_invoice_sent
+            ) and (job.last_error or '').startswith((
+                'Missing One of required details [', 'Missing Tax ID for partner [',
+                'Missing National ID for partner [', 'National ID is required for domestic individual invoices',
+                'A 14-digit national ID is required for domestic individual invoices',
+            )) and not job._review_local_source_hold():
+                job.staff_state = 'queued'
 
     @api.depends(lambda model: review_dependencies(model) + ['staff_state'])
     def _compute_monitoring(self):
@@ -142,7 +152,7 @@ class EtaReviewRejectionPresentation(models.Model):
                 job.staff_summary = _('ETA rejected an earlier submission. %s', ' '.join(reasons))
                 job.required_action = ' '.join(corrections) + ' ' + _(
                     'Then use Sync invoice. It checks existing ETA receipts before sending a corrected version when safe.')
-            elif job.staff_state == 'blocked':
+            elif job.staff_state == 'blocked' and job._review_local_source_hold():
                 job.staff_summary = _('Invoice data needs correction before ETA processing can continue. This is a local data check, not a confirmed ETA rejection.')
                 job.required_action = _('Correct the missing product code or customer identification shown in the recorded issue. '
                     'Then use Sync invoice to recheck the data and existing ETA receipts before sending when safe.')
@@ -161,17 +171,9 @@ class EtaReviewRejectionPresentation(models.Model):
             if not ids:
                 break
             jobs = self.with_context(prefetch_fields=False).browse(ids)
-            labels = jobs._review_rejection_labels()
-            jobs.fetch(['state','staff_state','attempts','attempted_at','payload_hash','submission_uuid',
-                        'duplicate_retry_at','duplicate_payload_hash','move_id','last_error'])
-            jobs.mapped('move_id').fetch(['e_invoice_uuid','l10n_eg_uuid','e_invoice_sent','e_invoice_status'])
-            for job in jobs:
-                label = labels.get(job.id, 'review')
-                if label == 'review' and job._review_local_source_hold():
-                    label = 'blocked'
-                self.env.cr.execute("""UPDATE tradeline_eta_job SET staff_state=%s
-                    WHERE id=%s AND state='review' AND staff_state IS DISTINCT FROM %s""", [label,job.id,label])
-                changed += self.env.cr.rowcount
-            jobs.invalidate_recordset(['staff_state'])
+            before = {job.id: job.staff_state for job in jobs}
+            jobs._compute_staff_display_state()
+            changed += sum(before[job.id] != job.staff_state for job in jobs)
+            jobs.flush_recordset(['staff_state'])
             scanned += len(ids); last_id = ids[-1]
         return {'scanned':scanned,'changed':changed}

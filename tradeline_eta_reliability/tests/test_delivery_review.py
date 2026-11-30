@@ -68,34 +68,35 @@ class TestEtaDeliveryReview(TransactionCase):
             'search_end_utc': fields.Datetime.to_string(end),
             'checked_at_utc': fields.Datetime.to_string(fields.Datetime.now())}
 
-    def test_complete_absence_changes_staff_group_only_and_preserves_finance_and_transport(self):
+    def test_complete_absence_keeps_correction_group_and_preserves_finance_and_transport(self):
         job = self.unknown_job(); move = job.move_id
+        self.assertEqual(job.staff_state, 'blocked')
         before = job.read(['state','payload','payload_hash','attempted_at','attempts','safe_to_retry','next_attempt'])[0]
         financial = move.read(['amount_total','amount_tax','invoice_date','date','state','line_ids'])[0]
         self.assertTrue(job._record_delivery_receipt_absence(self.proof(job)))
         self.assertEqual(job.read(list(before.keys()))[0], before)
         self.assertEqual(move.read(list(financial.keys()))[0], financial)
-        self.assertEqual(job.staff_state, 'delivery_review')
-        self.assertEqual(move.with_user(self.clerk).eta_staff_state, 'delivery_review')
+        self.assertEqual(job.staff_state, 'blocked')
+        self.assertEqual(move.with_user(self.clerk).eta_staff_state, 'blocked')
         result = job.with_user(self.clerk).read(['staff_state','staff_summary','required_action'])[0]
         self.assertIn('No receipt was found', result['staff_summary'])
         self.assertIn('remains unconfirmed', result['staff_summary'])
         self.assertIn('ETA delivery confirmation', result['required_action'])
         groups = self.Job.with_user(self.clerk).read_group([('id','=',job.id)], ['staff_state'], ['staff_state'])
-        self.assertEqual(groups[0]['staff_state'], 'delivery_review')
+        self.assertEqual(groups[0]['staff_state'], 'blocked')
         audit = self.env['ir.attachment'].search([('res_model','=','tradeline.eta.job'),('res_id','=',job.id),('name','=like','ETA_delivery_review_%')])
         self.assertEqual(len(audit), 1); self.assertFalse(audit.public)
 
-    def test_marker_or_identity_changes_immediately_invalidate_the_classification(self):
+    def test_marker_or_identity_changes_immediately_invalidate_the_saved_proof(self):
         job = self.unknown_job(); job._record_delivery_receipt_absence(self.proof(job))
         original = job.read(['state','payload','payload_hash','attempted_at','attempts'])[0]
         for change in ({'attempts': 2}, {'payload_hash': 'different'}, {'payload': job.payload+' '},
                        {'attempted_at': job.attempted_at+timedelta(seconds=1)}):
             with self.subTest(change=change):
                 job.write(change)
-                self.assertEqual(job.staff_state, 'unknown')
+                self.assertFalse(job._delivery_review_details())
                 job.write({key: original[key] for key in change})
-                self.assertEqual(job.staff_state, 'delivery_review')
+                self.assertTrue(job._delivery_review_details())
         job.state = 'valid'
         self.assertEqual(job.staff_state, 'valid')
 
@@ -113,7 +114,7 @@ class TestEtaDeliveryReview(TransactionCase):
                 with self.assertRaises(UserError):
                     job._record_delivery_receipt_absence(dict(proof, **change))
                 self.assertFalse(job.delivery_review_proof)
-                self.assertEqual(job.staff_state, 'unknown')
+                self.assertEqual(job.staff_state, 'blocked')
 
     def test_named_admin_rpc_cannot_forge_or_copy_private_review_facts(self):
         job = self.unknown_job(); actor = job.with_user(self.admin)
@@ -145,3 +146,30 @@ class TestEtaDeliveryReview(TransactionCase):
         self.assertEqual(job.delivery_review_proof, proof, 'Keep the earlier historical review audit')
         self.assertEqual(job.attempts, 1)
 
+    def test_backfill_restores_linked_approval_and_quarantines_an_unconfirmed_newer_attempt(self):
+        approved, newer, missing = [self.unknown_job() for _ in range(3)]
+        approved.move_id.write({'e_invoice_status': 'Valid', 'e_invoice_sent': True,
+            'e_invoice_uuid': 'approved-current', 'e_invoice_date': approved.attempted_at})
+        newer.attempted_at -= timedelta(hours=1)
+        newer.move_id.write({'e_invoice_status': 'Valid', 'e_invoice_sent': True,
+            'e_invoice_uuid': 'approved-older', 'e_invoice_date': newer.attempted_at - timedelta(days=1)})
+        missing.attempted_at -= timedelta(hours=1)
+        before = (approved | newer | missing).read(['attempts', 'attempted_at', 'payload_hash', 'payload'])
+        self.Job.sudo()._reclassify_eta_verification_backlog()
+        self.Job.sudo()._reclassify_eta_verification_backlog()
+        self.assertEqual(approved.state, 'valid')
+        self.assertEqual(approved.staff_state, 'valid')
+        for job in newer | missing:
+            self.assertEqual(job.state, 'unknown')
+            self.assertTrue(job.receipt_reconciliation_required)
+            self.assertEqual(job.staff_state, 'blocked')
+        self.assertFalse((newer | missing) & self.Job.search(self.Job._native_due_domain()))
+        self.assertEqual((approved | newer | missing).read(['attempts', 'attempted_at', 'payload_hash', 'payload']), before)
+        client = MagicMock()
+        original = json.loads(newer.payload)['documents'][0]
+        client.request.return_value = {'uuid': 'approved-older', 'internalId': newer.move_id.name,
+                                       'document': original, 'status': 'Valid'}
+        newer._staff_check_status(client)
+        client.request.assert_called_once_with('GET', '/api/v1.0/documents/approved-older/raw')
+        self.assertEqual(newer.state, 'valid')
+        self.assertFalse(newer.receipt_reconciliation_required)

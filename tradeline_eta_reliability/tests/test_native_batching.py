@@ -353,6 +353,8 @@ class TestNativeBatching(TransactionCase):
             'tradeline_eta_reliability.native_receipt_next_class', 'unknown')
         self.env['ir.config_parameter'].sudo().set_param(
             'tradeline_eta_reliability.native_review_next_class', 'null')
+        params = self.env['ir.config_parameter'].sudo()
+        params.set_param('tradeline_eta_reliability.native_review_last_at', fields.Datetime.now())
         review, accepted, verified, unknown, fresh = [self.fake_jobs(1, state)[0]
             for state in ('review', 'accepted', 'queued', 'unknown', 'queued')]
         for index, job in enumerate((review, accepted, verified, unknown, fresh), 1):
@@ -369,6 +371,10 @@ class TestNativeBatching(TransactionCase):
             self.assertIs(self.Job._native_batch_candidate('all', 0), accepted)
             jobs.remove(accepted)
             self.assertIs(self.Job._native_batch_candidate('all', 0), verified)
+            jobs.extend([fresh, unknown, accepted])
+            params.set_param('tradeline_eta_reliability.native_review_last_at',
+                             fields.Datetime.now() - timedelta(minutes=2))
+            self.assertIs(self.Job._native_batch_candidate('all', 0), review)
 
     def test_slow_uncertainty_cannot_starve_receipt_checks_across_callbacks(self):
         unknown = self.fake_jobs(1, 'unknown')[0]

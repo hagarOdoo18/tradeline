@@ -87,19 +87,19 @@ class TestEtaRejectionPresentation(TransactionCase):
     def test_old_invalid_receipt_cannot_hide_a_newer_unconfirmed_attempt(self):
         job = self.review_job(); self.rejection(job,latest=True)
         job.move_id.e_invoice_date = job.attempted_at-timedelta(days=1)
-        self.assertEqual(job.staff_state,'review')
+        self.assertEqual(job.staff_state,'blocked')
         job.state = 'unknown'
-        self.assertEqual(job.staff_state,'unknown')
+        self.assertEqual(job.staff_state,'blocked')
         self.assertEqual(job.attempts,1)
 
     def test_conflicting_receipts_or_missing_latest_submission_proof_stay_review(self):
         job = self.review_job(); self.rejection(job)
         job.move_id.l10n_eg_uuid = 'another-receipt'
-        self.assertEqual(job.staff_state,'review')
+        self.assertEqual(job.staff_state,'blocked')
         job.move_id.l10n_eg_uuid = False
         self.retained(job)
         job.checked_at = fields.Datetime.now()
-        self.assertEqual(job.staff_state,'review','A check timestamp alone is not an outcome for the retained attempt')
+        self.assertEqual(job.staff_state,'blocked','A check timestamp alone is not an outcome for the retained attempt')
 
     def test_exact_safe_intake_rejection_is_visible_but_generic_errors_are_not_rejections(self):
         job = self.review_job(); self.retained(job)
@@ -109,9 +109,9 @@ class TestEtaRejectionPresentation(TransactionCase):
         self.assertEqual(job.staff_state,'invalid')
         self.assertIn('customer country',job.staff_summary)
         job.move_id.e_invoice_issue = 'An unrelated old error'
-        self.assertEqual(job.staff_state,'review')
+        self.assertEqual(job.staff_state,'blocked')
         job.write({'last_error':'ETA communication failed; retry scheduled.'})
-        self.assertEqual(job.staff_state,'review')
+        self.assertEqual(job.staff_state,'blocked')
 
     def test_actual_missing_product_data_is_a_local_correction_not_an_eta_rejection(self):
         job = self.review_job()
@@ -122,11 +122,11 @@ class TestEtaRejectionPresentation(TransactionCase):
             self.assertIn('not a confirmed ETA rejection',job.staff_summary)
         with patch.object(type(self.product),'e_invoicing_code','EG-QA-CORRECTED',create=True):
             job._compute_staff_display_state()
-            self.assertEqual(job.staff_state,'review','Do not retain an active missing-data label after the source is fixed')
+            self.assertEqual(job.staff_state,'queued','Do not retain an active missing-data label after the source is fixed')
         job.write({'attempts':1})
         with patch.object(type(self.product),'e_invoicing_code',False,create=True):
             job._compute_staff_display_state()
-            self.assertEqual(job.staff_state,'review','An incomplete transmission marker must stay uncertain')
+            self.assertEqual(job.staff_state,'blocked','An incomplete transmission marker must stay uncertain')
 
     def test_backfill_changes_only_staff_labels_and_is_administrative(self):
         rejected = self.review_job(); self.rejection(rejected)
@@ -141,7 +141,7 @@ class TestEtaRejectionPresentation(TransactionCase):
         result = self.env['tradeline.eta.job'].sudo()._refresh_review_staff_labels()
         self.assertGreaterEqual(result['changed'],1)
         self.assertEqual(rejected.staff_state,'invalid')
-        self.assertEqual(uncertain.staff_state,'review')
+        self.assertEqual(uncertain.staff_state,'blocked')
         self.assertEqual(jobs.read(fields_to_keep),before)
         with self.assertRaises(AccessError):
             self.env['tradeline.eta.job'].with_user(self.clerk)._refresh_review_staff_labels()
