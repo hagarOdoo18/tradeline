@@ -129,6 +129,7 @@ class TestNativeBatching(TransactionCase):
         move = SimpleNamespace(id=991, state='posted', invalidate_recordset=MagicMock())
         job = SimpleNamespace(state=state, next_attempt=fields.Datetime.now() + timedelta(minutes=5) if future else False,
             company_id=SimpleNamespace(id=1), move_id=move, invalidate_recordset=MagicMock(),
+            receipt_reconciliation_required=False,
             _submit=MagicMock(), _refresh=MagicMock(), _delay=MagicMock(), write=MagicMock())
         job.exists = lambda: job
         job.with_company = lambda company: job
@@ -372,6 +373,7 @@ class TestNativeBatching(TransactionCase):
             jobs.remove(accepted)
             self.assertIs(self.Job._native_batch_candidate('all', 0), verified)
             jobs.extend([fresh, unknown, accepted])
+            review.create_date = fields.Datetime.now() - timedelta(minutes=10)
             params.set_param('tradeline_eta_reliability.native_review_last_at',
                              fields.Datetime.now() - timedelta(minutes=2))
             self.assertIs(self.Job._native_batch_candidate('all', 0), review)
