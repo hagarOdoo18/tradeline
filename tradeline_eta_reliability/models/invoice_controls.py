@@ -32,7 +32,7 @@ class EtaInvoiceControls(models.Model):
             if self.edi_document_ids.filtered(lambda doc: doc.state == 'to_cancel'):
                 raise UserError(_('This invoice has an EDI cancellation request. Central accounting must reconcile it before sending or correcting the invoice.'))
             if (self.e_invoice_uuid or self.l10n_eg_uuid or self.e_invoice_sent
-                    or self.eta_staff_state in ('valid', 'accepted', 'unknown', 'delivery_review', 'review')):
+                    or self.eta_job_ids.sudo().state in ('valid', 'accepted', 'unknown', 'review')):
                 return self.action_eta_check_status_now()
             return self.action_eta_send_now()
         return super().button_process_edi_web_services()

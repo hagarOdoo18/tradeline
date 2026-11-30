@@ -19,11 +19,12 @@ from odoo.osv import expression
 from odoo.tools.sql import column_exists, create_column, table_exists
 
 from .client import EtaClient, EtaError
-from .eta_job import EtaJob, STATES, STAFF_SEND, STAFF_STATUS
+from .eta_job import EtaJob, RECEIPT_RECONCILIATION_AGE, STATES, STAFF_SEND, STAFF_STATUS
 from .processing_window import EtaStopped, check_processing_window
 
 REQUEST_NAME = 'ETA_staff_operation.json'
-STAFF_STATES = STATES + [('delivery_review', 'ETA receipt not found — delivery review')]
+STAFF_STATES = [(state, 'Sent — awaiting ETA verification' if state == 'accepted' else label)
+                for state, label in STATES if state not in ('unknown', 'review')]
 DELIVERY_PROOF_FIELDS = frozenset({'delivery_review_proof', 'staff_state'})
 _logger = logging.getLogger(__name__)
 
@@ -49,9 +50,8 @@ class EtaStaffJob(models.Model):
             self.env.cr.execute('UPDATE tradeline_eta_job SET staff_state=state')
         return super()._auto_init()
 
-    # This is presentation only. The transport state remains unknown and keeps
-    # every retained request marker. A small stored selection permits honest
-    # staff grouping without changing the worker's scheduling or retry policy.
+    # The worklist shows the next invoice action. Internal reconciliation
+    # states keep their own transport safeguards and do not become worklists.
     staff_state = fields.Selection(STAFF_STATES, string='ETA status',
         compute='_compute_staff_display_state', compute_sudo=True, store=True, index=True)
     delivery_review_proof = fields.Text(readonly=True, copy=False, groups='account.group_account_manager')
@@ -76,11 +76,61 @@ class EtaStaffJob(models.Model):
                  'move_id', 'move_id.name', 'company_id', 'safe_to_retry',
                  'duplicate_retry_at', 'duplicate_payload_hash', 'delivery_review_proof',
                  'last_error', 'move_id.e_invoice_status', 'move_id.e_invoice_issue',
-                 'move_id.e_invoice_uuid', 'move_id.l10n_eg_uuid')
+                 'move_id.e_invoice_uuid', 'move_id.l10n_eg_uuid', 'move_id.e_invoice_date',
+                 'move_id.e_invoice_sent', 'move_id.eta_submission_pending', 'move_id.state',
+                 'first_submission_candidate', 'receipt_reconciliation_required')
     def _compute_staff_display_state(self):
         for job in self:
-            job.staff_state = ('delivery_review' if job._delivery_review_details() else
-                'invalid' if job._staff_has_confirmed_rejection() else job.state)
+            if job.state not in ('review', 'unknown'):
+                job.staff_state = 'invalid' if job._staff_has_confirmed_rejection() else job.state
+                continue
+            saved = job._saved_receipt_queue_state() if not job.receipt_reconciliation_required else False
+            move = job.move_id
+            first_send = (
+                (job.state == 'review' or job.first_submission_candidate)
+                and not (job.attempts or job.attempted_at or job.payload_hash or job.submission_uuid
+                         or job.duplicate_retry_at or job.duplicate_payload_hash or move.e_invoice_uuid
+                         or move.l10n_eg_uuid or move.e_invoice_sent)
+                and (not job.last_error or job.last_error.startswith('Automatic authority-history scan is in progress')))
+            job.staff_state = saved or ('queued' if first_send else 'blocked')
+
+    @api.model
+    def _reclassify_eta_verification_backlog(self):
+        """Reconcile retained ledger evidence without making an ETA request."""
+        if not self.env.su:
+            raise AccessError(_('Administrative queue reconciliation required.'))
+        from .eta_history import HISTORY_DEFERRED
+
+        now = fields.Datetime.now()
+        last_id = 0
+        while True:
+            self.env.cr.execute("""
+                SELECT job.id FROM tradeline_eta_job job
+                JOIN account_move move ON move.id = job.move_id
+                WHERE job.id > %s AND (job.state IN ('review', 'unknown')
+                    OR job.staff_state IN ('review', 'unknown', 'delivery_review'))
+                ORDER BY job.id LIMIT 200 FOR UPDATE OF job, move
+            """, [last_id])
+            ids = [row[0] for row in self.env.cr.fetchall()]
+            if not ids:
+                break
+            jobs = self.browse(ids).with_context(_eta_history_deferred=HISTORY_DEFERRED)
+            for job in jobs:
+                if job.state not in ('review', 'unknown'):
+                    continue
+                saved = job._saved_receipt_queue_state()
+                if saved:
+                    next_check = (max(filter(None, (now, job.next_attempt, job.authority_retry_at)))
+                                  if saved == 'accepted' else False)
+                    job.write({'state': saved, 'next_attempt': next_check, 'historical_review': False,
+                               'historical_submission_verified': False, 'receipt_reconciliation_required': False})
+                elif (job.state == 'unknown' and not job.first_submission_candidate
+                      and not (job.duplicate_retry_at or job.duplicate_payload_hash)
+                      and (job.attempted_at or job.create_date) <= now - RECEIPT_RECONCILIATION_AGE):
+                    job._hold_unconfirmed_receipt()
+            jobs._compute_staff_display_state()
+            jobs.flush_recordset()
+            last_id = ids[-1]
 
     def _staff_has_confirmed_rejection(self):
         """Presentation only: both intake refusals and final Invalid receipts.
@@ -194,11 +244,16 @@ class EtaStaffJob(models.Model):
 
     @api.depends('state', 'last_error', 'create_date', 'attempted_at', 'next_attempt',
                  'move_id.e_invoice_date', 'move_id.e_invoice_issue', 'issue_date_policy',
-                 'duplicate_retry_at', 'safe_to_retry', 'staff_state', 'delivery_review_proof')
+                 'duplicate_retry_at', 'safe_to_retry', 'staff_state', 'delivery_review_proof',
+                 'receipt_reconciliation_required')
     def _compute_monitoring(self):
         super()._compute_monitoring()
         for job in self:
             details = job._delivery_review_details()
+            if job.receipt_reconciliation_required:
+                job.needs_attention = True
+                job.staff_summary = job.last_error or _('ETA delivery could not be confirmed from the retained request.')
+                job.required_action = _('Use Check ETA status to verify the original request with ETA. Resolve any receipt mismatch before sending again.')
             if not details:
                 continue
             def cairo(value):
@@ -209,7 +264,7 @@ class EtaStaffJob(models.Model):
             job.staff_summary = reason
             job.reason_summary = reason
             job.required_action = _('Accounting or IT must obtain ETA delivery confirmation for this invoice before retrying. '
-                                    'Automatic receipt checks continue; no extra invoice has been sent.')
+                                    'Use Check ETA status to verify the retained request.')
 
     def _apply_ir_rules(self, query, mode='read'):
         super()._apply_ir_rules(query, mode)
@@ -423,7 +478,7 @@ class EtaStaffMove(models.Model):
                 move.eta_staff_reason = _('An earlier ETA receipt is recorded on this invoice (%s).', status or _('received'))
                 move.eta_staff_next_step = _('Use Check ETA status to refresh the existing receipt. Do not send another copy.')
             else:
-                move.eta_staff_state = 'unknown' if move.e_invoice_sent else False
+                move.eta_staff_state = 'blocked' if move.e_invoice_sent else False
                 move.eta_staff_reason = (_('An earlier submission is recorded without a linked receipt. Verification is required.')
                     if move.e_invoice_sent else _('No ETA tracking record is present for this invoice.'))
                 move.eta_staff_next_step = _('Send to ETA now verifies earlier records before submitting when safe.')

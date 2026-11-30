@@ -131,7 +131,7 @@ class TestEtaStaffWorkflow(TransactionCase):
         self.assertEqual(job.staff_state, 'blocked')
         move.e_invoice_issue = reason
         job.state = 'unknown'
-        self.assertEqual(job.staff_state, 'unknown')
+        self.assertEqual(job.staff_state, 'blocked')
 
     def test_current_invalid_receipt_does_not_disappear_into_generic_blocked_group(self):
         move = self.invoice()

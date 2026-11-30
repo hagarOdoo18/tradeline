@@ -17,10 +17,10 @@ from .client import EtaClient, EtaError, EtaCataloguePending, MAX_RETRY_SECONDS,
 from .processing_window import EtaStopped, check_processing_window
 
 _logger = logging.getLogger(__name__)
-STATES = [('queued', 'Waiting to send'), ('unknown', 'ETA delivery verification'),
+STATES = [('queued', 'Waiting to send'), ('unknown', 'Receipt reconciliation'),
           ('accepted', 'Received by ETA — processing'), ('valid', 'Approved by ETA'),
           ('invalid', 'ETA rejected — needs correction'), ('blocked', 'Needs correction'),
-          ('review', 'Waiting for earlier ETA verification')]
+          ('review', 'Historical preflight')]
 # Private capabilities, never RPC context flags. Background scheduling is unchanged.
 STAFF_SEND = object()
 STAFF_STATUS = object()
@@ -33,6 +33,8 @@ NATIVE_BATCH_MAX_OPERATIONS = 4
 NATIVE_BATCH_SECONDS = 8
 NATIVE_MAINTENANCE_SECONDS = 120
 NATIVE_SCHEDULE = ('queued', 'review', 'queued', 'accepted', 'review', 'unknown', 'review')
+RECEIPT_RECONCILIATION_AGE = timedelta(minutes=30)
+HISTORICAL_REVIEW_INTERVAL = timedelta(minutes=1)
 
 
 class EtaJob(models.Model):
@@ -61,6 +63,7 @@ class EtaJob(models.Model):
             job.eta_user_is_admin = is_admin
     next_attempt = fields.Datetime(index=True, readonly=True)
     attempted_at = fields.Datetime(readonly=True)
+    receipt_reconciliation_required = fields.Boolean(readonly=True, copy=False)
     checked_at = fields.Datetime(readonly=True)
     last_error = fields.Text(readonly=True)
     payload = fields.Text(readonly=True, groups='account.group_account_manager')
@@ -175,7 +178,8 @@ class EtaJob(models.Model):
                     'submission_uuid': data.get('submissionUUID') or self.submission_uuid,
                     'checked_at': fields.Datetime.now(), 'last_error': False, 'failures': 0,
                     'next_attempt': fields.Datetime.now() + timedelta(minutes=2) if status == 'Submitted' else False,
-                    'duplicate_retry_at': False, 'duplicate_payload_hash': False})
+                    'duplicate_retry_at': False, 'duplicate_payload_hash': False,
+                    'receipt_reconciliation_required': False})
         if status == 'Valid' and self.cancel_resend_approved:
             self.write({'cancel_resend_approved': False})
         native = move.edi_document_ids.filtered(lambda d: d.edi_format_id.code == 'eg_eta' and d.state == 'to_send')
@@ -208,6 +212,32 @@ class EtaJob(models.Model):
             self.last_error = reason
             move.e_invoice_issue = reason
 
+    def _saved_receipt_queue_state(self):
+        self.ensure_one()
+        move = self.move_id
+        error = (self.last_error or '').lower()
+        if (move.state != 'posted' or not move.e_invoice_sent or not move.e_invoice_uuid
+                or move.l10n_eg_uuid and move.l10n_eg_uuid != move.e_invoice_uuid
+                or self.duplicate_retry_at or self.duplicate_payload_hash
+                or getattr(self, 'cancel_resend_approved', False)
+                or self.safe_to_retry and move.eta_submission_pending
+                or any(message in error for message in (
+                    'multiple currently valid', 'existing valid receipt differs',
+                    'another pending eta receipt', 'different document uuid', 'uuid differs',
+                    'number is repeated across', 'duplicate receipt chain'))):
+            return False
+        if (self.attempted_at and (not move.e_invoice_date or move.e_invoice_date < self.attempted_at)
+                or self.state == 'unknown' and self.attempts and not self.attempted_at):
+            return False
+        return {'Valid': 'valid', 'Submitted': 'accepted', 'Invalid': 'invalid',
+                'Rejected': 'invalid', 'Cancelled': 'blocked'}.get(move.e_invoice_status, False)
+
+    def _hold_unconfirmed_receipt(self):
+        self.ensure_one()
+        # Keep the uncertain transport state and retained request. Explicit
+        # checks still reconcile it, while regular cron skips this hold.
+        self.write({'receipt_reconciliation_required': True, 'next_attempt': False})
+
     def _refresh(self, client):
         self.ensure_one()
         move = self.move_id
@@ -234,6 +264,21 @@ class EtaJob(models.Model):
         # A lost response is not proof of failure. Never POST again automatically.
         # Search by internal ID around the actual attempt; historical jobs stay held.
         original = json.loads(self.payload)['documents'][0] if self.payload else None
+        linked_uuid_checked = False
+        if (self.state == 'unknown' and move.e_invoice_uuid and original
+                and not (move.l10n_eg_uuid and move.l10n_eg_uuid != move.e_invoice_uuid)):
+            try:
+                raw = client.request('GET', '/api/v1.0/documents/%s/raw' % move.e_invoice_uuid)
+            except EtaError as exc:
+                if exc.status != 404:
+                    raise
+            else:
+                linked_uuid_checked = move.e_invoice_uuid
+                document = raw.get('document')
+                if isinstance(document, str):
+                    document = json.loads(document)
+                if raw.get('uuid') == move.e_invoice_uuid and document == original:
+                    return self._apply_remote(raw)
         issued = None
         if original and not self.attempted_at:
             try:
@@ -243,57 +288,60 @@ class EtaJob(models.Model):
         earliest = min(self.create_date, datetime.combine(move.invoice_date, datetime.min.time())) if move.invoice_date else self.create_date
         start = (self.attempted_at or issued or earliest) - timedelta(days=1)
         scan_end = fields.Datetime.now()
-        # ETA's search accepts only a limited (~31-day) window, so walk the whole
-        # [start, now] range in <=29-day pages instead of a single capped window.
-        # Basing the verdict on the complete range - not on a first window that
-        # happens to reach "now" - is what lets an uncertainty older than 29 days
-        # reach a conclusion instead of being pinned in the hold loop forever. A
-        # real document appears near its own submission date, which these pages
-        # now always cover end to end, so an empty result is authoritative.
-        matches = []
-        searched = False
-        window_start = start
-        while window_start < scan_end:
-            searched = True
-            window_stop = min(scan_end, window_start + timedelta(days=29))
+        matches = set()
+        complete = start < scan_end
+        while start < scan_end:
+            stop = min(scan_end, start + timedelta(days=29))
             data = client.request('GET', '/api/v1.0/documents/search', params={
-                'submissionDateFrom': window_start.strftime('%Y-%m-%dT%H:%M:%S'),
-                'submissionDateTo': window_stop.strftime('%Y-%m-%dT%H:%M:%S'),
+                'submissionDateFrom': start.strftime('%Y-%m-%dT%H:%M:%S'),
+                'submissionDateTo': stop.strftime('%Y-%m-%dT%H:%M:%S'),
                 'internalID': move.name, 'direction': 'Sent', 'pageSize': 100,
             })
-            matches += [r for r in data.get('result', []) if r.get('internalId') == move.name]
+            results = data.get('result')
+            if not isinstance(results, list):
+                raise EtaError('ETA returned an incomplete receipt search.')
+            matches.update(r['uuid'] for r in results if r.get('internalId') == move.name and r.get('uuid'))
+            if any(r.get('internalId') == move.name and not r.get('uuid') for r in results):
+                raise EtaError('ETA returned a matching receipt without a document UUID.')
             continuation = data.get('metadata', {}).get('continuationToken')
+            complete = complete and continuation == 'EndofResultSet'
             if continuation not in (None, 'EndofResultSet'):
-                self._delay('ETA returned multiple pages for this internal ID. Review is required.', seconds=900, state='unknown')
-                return
-            window_start = window_stop
-        if (searched and not matches and self.first_submission_candidate
+                break
+            start = stop
+        if (complete and not matches and self.first_submission_candidate
                 and not (self.attempted_at or self.attempts or self.duplicate_retry_at
-                         or self.duplicate_payload_hash or move.e_invoice_sent)):
+                         or self.duplicate_payload_hash or move.e_invoice_sent
+                         or move.e_invoice_uuid or move.l10n_eg_uuid)):
             # The original signer committed its payload before POST. A recent
             # document with neither payload nor native/custom receipt is a first
             # submission only after ETA confirms this internal ID is absent.
             self.write({'state': 'queued', 'next_attempt': False, 'last_error': False,
                         'first_submission_candidate': False, 'checked_at': fields.Datetime.now()})
             return
-        if len(matches) == 1 and original:
+        if len(matches) == 1 and original and linked_uuid_checked not in matches:
             # Match the actual signed request, not merely a reused internal ID.
-            raw = client.request('GET', '/api/v1.0/documents/%s/raw' % matches[0]['uuid'])
+            uuid = next(iter(matches))
+            raw = client.request('GET', '/api/v1.0/documents/%s/raw' % uuid)
             document = raw.get('document')
             if isinstance(document, str):
                 document = json.loads(document)
-            if document == original:
+            if raw.get('uuid') == uuid and document == original:
                 self._apply_remote(raw)
                 return
-        if searched and not matches:
+        if complete and not matches:
             checked = fields.Datetime.now()
             local = fields.Datetime.context_timestamp(self.with_context(tz='Africa/Cairo'), checked)
             self.write({'state': 'unknown', 'checked_at': checked, 'failures': 0,
                 'next_attempt': checked + timedelta(seconds=900),
                 'last_error': _('ETA receipt search completed %s (Cairo): no matching receipt was found in the checked period. '
                     'Delivery remains unconfirmed; no duplicate was sent.', local.strftime('%d %b %Y %H:%M:%S'))})
+            if self.attempted_at and checked - self.attempted_at >= RECEIPT_RECONCILIATION_AGE:
+                self._hold_unconfirmed_receipt()
             return
         self._delay('Submission outcome needs reconciliation. No duplicate was sent.', seconds=900, state='unknown')
+        if (self.attempted_at and self.failures >= 3
+                and scan_end - self.attempted_at >= RECEIPT_RECONCILIATION_AGE):
+            self._hold_unconfirmed_receipt()
 
     def _validate_eta_line_quantities(self, document):
         # ETA invoice/credit-note lines require positive quantities. An ERP
@@ -545,6 +593,7 @@ class EtaJob(models.Model):
                 job.invalidate_recordset()
                 staff = staff_operation is STAFF_SEND or staff_operation is STAFF_STATUS
                 if (not staff and (job.state not in ('queued', 'accepted', 'unknown', 'review')
+                        or job.state == 'unknown' and job.receipt_reconciliation_required
                         or job.next_attempt and job.next_attempt > fields.Datetime.now())):
                     return False
                 cr.execute('SELECT id FROM account_move WHERE id=%s FOR UPDATE NOWAIT', [job.move_id.id])
@@ -644,6 +693,8 @@ class EtaJob(models.Model):
         for state in states:
             domain = [('state', '=', state), '|', ('next_attempt', '=', False),
                       ('next_attempt', '<=', fields.Datetime.now())]
+            if state == 'unknown':
+                domain.append(('receipt_reconciliation_required', '=', False))
             if state == 'queued':
                 oldest = self.sudo().search(domain, order='next_attempt ASC NULLS FIRST, id', limit=20)
                 newest = self.sudo().search(domain, order='create_date desc, id desc', limit=20)
@@ -673,13 +724,25 @@ class EtaJob(models.Model):
     def _native_due_domain(self, kind='all', now=None):
         states = (['queued', 'unknown'] if kind == 'submit' else ['accepted'] if kind == 'status'
                   else ['queued', 'accepted', 'unknown', 'review'])
-        return [('state', 'in', states), '|', ('next_attempt', '=', False),
+        return [('state', 'in', states),
+                '|', ('state', '!=', 'unknown'), ('receipt_reconciliation_required', '=', False),
+                '|', ('next_attempt', '=', False),
                 ('next_attempt', '<=', now or fields.Datetime.now())]
 
     @api.model
     def _native_batch_candidate(self, kind, turn):
         due = self._due_jobs(kind)
         now = fields.Datetime.now()
+        params = self.env['ir.config_parameter'].sudo()
+        reviews = [job for job in due if job.state == 'review']
+        historical = None
+        if reviews:
+            prefer_dated = params.get_param('tradeline_eta_reliability.native_review_next_class', 'dated') == 'dated'
+            historical = next((job for job in reviews if bool(job.next_attempt) == prefer_dated), reviews[0])
+            last_review = fields.Datetime.to_datetime(
+                params.get_param('tradeline_eta_reliability.native_review_last_at'))
+            if not last_review or now - last_review >= HISTORICAL_REVIEW_INTERVAL:
+                return historical
         fresh = [job for job in due if job.state == 'queued' and not job.historical_fingerprint]
         if fresh:
             return min(fresh, key=lambda job: (job.create_date, job.id))
@@ -704,13 +767,7 @@ class EtaJob(models.Model):
             matches = [job for job in due if job.state == NATIVE_SCHEDULE[(turn + offset) % len(NATIVE_SCHEDULE)]]
             if matches:
                 if matches[0].state == 'review':
-                    # Persist the class across callbacks, including callbacks
-                    # whose first slow request exhausts the soft time budget.
-                    prefer_dated = self.env['ir.config_parameter'].sudo().get_param(
-                        'tradeline_eta_reliability.native_review_next_class', 'dated') == 'dated'
-                    preferred = [job for job in matches if bool(job.next_attempt) == prefer_dated]
-                    if preferred:
-                        return preferred[0]
+                    return historical
                 return matches[0]
         return None
 
@@ -808,6 +865,8 @@ class EtaJob(models.Model):
                 if self._process_id(job_id, client):
                     processed += 1
                     if review_class:
+                        self.env['ir.config_parameter'].sudo().set_param(
+                            'tradeline_eta_reliability.native_review_last_at', fields.Datetime.now())
                         self.env['ir.config_parameter'].sudo().set_param(
                             'tradeline_eta_reliability.native_review_next_class', review_class)
                         self.env.cr.commit()
