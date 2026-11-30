@@ -85,7 +85,8 @@ class EtaImmediateDispatch(models.Model):
         now = fields.Datetime.now()
         Attachment = self.env['ir.attachment'].sudo()
         requests = Attachment.browse()
-        active = self.filtered(lambda job: job.state in ('queued', 'unknown', 'accepted', 'review'))
+        active = self.filtered(lambda job: job.state in ('queued', 'unknown', 'accepted', 'review')
+                               and not (job.state == 'unknown' and job.receipt_reconciliation_required))
         for job in active:
             existing = Attachment.search([
                 ('res_model', '=', self._name), ('res_id', '=', job.id),
@@ -117,7 +118,7 @@ class EtaImmediateDispatch(models.Model):
     def _priority_dispatch_candidate(self, kind):
         states = ('queued', 'unknown') if kind == 'submit' else ('accepted',) if kind == 'status' else ('queued', 'unknown', 'accepted', 'review')
         now = fields.Datetime.now()
-        self.flush_model(['state', 'next_attempt', 'company_id'])
+        self.flush_model(['state', 'next_attempt', 'company_id', 'receipt_reconciliation_required'])
         self.env['ir.attachment'].sudo().flush_model(['res_model', 'res_id', 'company_id', 'name', 'public', 'create_date'])
         # Join before LIMIT: old completed requests cannot hide a pending click
         # outside the scheduler's ordinary oldest/newest 20-record pages.
@@ -125,6 +126,7 @@ class EtaImmediateDispatch(models.Model):
             JOIN tradeline_eta_job j ON a.res_id=j.id AND a.company_id=j.company_id
             WHERE a.res_model=%s AND a.name=%s AND NOT a.public
               AND a.create_date >= %s AND j.state IN %s
+              AND NOT (j.state='unknown' AND j.receipt_reconciliation_required IS TRUE)
               AND (j.next_attempt IS NULL OR j.next_attempt<=%s)
             ORDER BY a.id LIMIT 100""", [self._name, PRIORITY_REQUEST_NAME,
                 now - timedelta(hours=2), states, now])
