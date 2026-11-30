@@ -265,7 +265,7 @@ class EtaJob(models.Model):
         # Search by internal ID around the actual attempt; historical jobs stay held.
         original = json.loads(self.payload)['documents'][0] if self.payload else None
         linked_uuid_checked = False
-        if (self.state == 'unknown' and move.e_invoice_uuid and original
+        if (self.state == 'unknown' and move.e_invoice_sent and move.e_invoice_uuid and original
                 and not (move.l10n_eg_uuid and move.l10n_eg_uuid != move.e_invoice_uuid)):
             try:
                 raw = client.request('GET', '/api/v1.0/documents/%s/raw' % move.e_invoice_uuid)
