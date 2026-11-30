@@ -19,7 +19,7 @@ from .processing_window import EtaStopped, check_processing_window
 _logger = logging.getLogger(__name__)
 STATES = [('queued', 'Waiting to send'), ('unknown', 'Receipt reconciliation'),
           ('accepted', 'Received by ETA — processing'), ('valid', 'Approved by ETA'),
-          ('invalid', 'ETA rejected — needs correction'), ('blocked', 'Needs correction'),
+          ('invalid', 'ETA rejected — needs correction'), ('blocked', 'Odoo or receipt review required'),
           ('review', 'Historical preflight')]
 # Private capabilities, never RPC context flags. Background scheduling is unchanged.
 STAFF_SEND = object()

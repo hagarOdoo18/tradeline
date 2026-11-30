@@ -278,6 +278,20 @@ class TestImmediateDispatch(TransactionCase):
         target._request_priority_dispatch()
         self.assertEqual(self.Job._priority_dispatch_candidate('all'), target)
 
+    def test_receipt_hold_excludes_existing_and_new_priority_requests(self):
+        held = self.invoice().eta_job_ids
+        held.write({'state': 'unknown', 'attempts': 1, 'attempted_at': fields.Datetime.now()})
+        self.assertTrue(held._request_priority_dispatch())
+        self.assertEqual(self.Job._priority_dispatch_candidate('all'), held)
+        held._hold_unconfirmed_receipt()
+        self.assertFalse(held._request_priority_dispatch())
+        self.assertFalse(self.Job._priority_dispatch_candidate('all'))
+        overdue = self.invoice().eta_job_ids
+        overdue.write({'state': 'review', 'historical_review': True, 'historical_fingerprint': 'saved baseline'})
+        self.assertTrue(overdue._request_priority_dispatch())
+        self.assertEqual(self.Job._native_batch_candidate('all', 0), overdue)
+        self.assertEqual(len(self.requests(held)), 1)
+
     def test_expired_malformed_copied_scope_and_public_requests_are_ignored(self):
         job = self.invoice().eta_job_ids; job.state = 'review'
         job._request_priority_dispatch(); a = self.requests(job)
