@@ -35,6 +35,7 @@ NATIVE_MAINTENANCE_SECONDS = 120
 NATIVE_SCHEDULE = ('queued', 'review', 'queued', 'accepted', 'review', 'unknown', 'review')
 RECEIPT_RECONCILIATION_AGE = timedelta(minutes=30)
 HISTORICAL_REVIEW_INTERVAL = timedelta(minutes=1)
+HISTORICAL_REVIEW_MAX_WAIT = timedelta(minutes=5)
 
 
 class EtaJob(models.Model):
@@ -742,7 +743,10 @@ class EtaJob(models.Model):
             last_review = fields.Datetime.to_datetime(
                 params.get_param('tradeline_eta_reliability.native_review_last_at'))
             if not last_review or now - last_review >= HISTORICAL_REVIEW_INTERVAL:
-                return historical
+                overdue = [job for job in reviews
+                           if (job.next_attempt or job.create_date) <= now - HISTORICAL_REVIEW_MAX_WAIT]
+                if overdue:
+                    return next((job for job in overdue if bool(job.next_attempt) == prefer_dated), overdue[0])
         fresh = [job for job in due if job.state == 'queued' and not job.historical_fingerprint]
         if fresh:
             return min(fresh, key=lambda job: (job.create_date, job.id))
