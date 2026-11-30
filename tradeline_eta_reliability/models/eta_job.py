@@ -211,7 +211,9 @@ class EtaJob(models.Model):
                 or self.safe_to_retry and move.eta_submission_pending
                 or any(message in error for message in (
                     'multiple currently valid', 'existing valid receipt differs',
-                    'another pending eta receipt', 'different document uuid', 'uuid differs',
+                    'another pending eta receipt', 'another matching eta receipt',
+                    'does not safely identify', 'do not safely identify', 'belongs to another odoo invoice',
+                    'different document uuid', 'uuid differs',
                     'number is repeated across', 'duplicate receipt chain'))):
             return False
         if (self.attempted_at and (not move.e_invoice_date or move.e_invoice_date < self.attempted_at)
