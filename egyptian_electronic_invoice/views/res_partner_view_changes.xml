@@ -8,6 +8,7 @@
             <xpath expr="//field[@name='company_type']" position="after">
                 <field name="customer_rank" invisible="1"/>
                 <field name="supplier_rank" invisible="1"/>
+
 <!--                <field name="classification" widget="radio" options="{'horizontal': true}"/>-->
             </xpath>
             <xpath expr="//field[@name='street2']" position="replace">
