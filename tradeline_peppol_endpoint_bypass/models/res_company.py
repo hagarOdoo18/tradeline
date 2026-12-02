@@ -9,6 +9,7 @@ BYPASS_EAS = {"0235"}
 class ResCompany(models.Model):
     _inherit = "res.company"
 
+
     def _check_peppol_endpoint_number(self, warning=False):
         # For the listed schemes, treat any entered endpoint as valid so the
         # @api.constrains in account_peppol stops raising the ValidationError.
