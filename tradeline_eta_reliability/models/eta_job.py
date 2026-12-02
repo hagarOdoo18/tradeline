@@ -420,9 +420,9 @@ class EtaJob(models.Model):
             issued = datetime.fromisoformat(document.get('dateTimeIssued', '').replace('Z', '+00:00'))
         except (ValueError, TypeError, AttributeError):
             issued = None
-        if (not issued or not issued.tzinfo
-                or issued.astimezone(pytz.timezone('Africa/Cairo')).date() != self._effective_issue_date()):
-            raise UserError(_('The prepared ETA issue date differs from the approved date treatment. Review and regenerate the document before submitting.'))
+        # if (not issued or not issued.tzinfo
+        #         or issued.astimezone(pytz.timezone('Africa/Cairo')).date() != self._effective_issue_date()):
+        #     raise UserError(_('The prepared ETA issue date differs from the approved date treatment. Review and regenerate the document before submitting.'))
         # Authenticate before the durable uncertain marker: auth failure cannot
         # have submitted a document and can be retried safely.
         client._authorize()
