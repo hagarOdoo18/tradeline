@@ -51,7 +51,8 @@ class TestEtaDeliveryReview(TransactionCase):
                 'quantity': 1, 'price_unit': 100, 'tax_ids': [Command.clear()]})]})
         move.action_post()
         payload = json.dumps({'documents': [{'internalID': move.name, 'issuer': {'id': self.company.vat},
-            'documentType': 'I', 'totalAmount': 100, 'signatures': [{'value': 'retained-qa-signature'}]}]})
+            'documentType': 'I', 'netAmount': 100, 'totalAmount': 100,
+            'signatures': [{'value': 'retained-qa-signature'}]}]})
         job = move.eta_job_ids.sudo()
         job.write({'state': 'unknown', 'attempts': 1, 'attempted_at': fields.Datetime.now()-timedelta(minutes=20),
             'payload': payload, 'payload_hash': hashlib.sha256(payload.encode()).hexdigest()})
@@ -169,7 +170,66 @@ class TestEtaDeliveryReview(TransactionCase):
         original = json.loads(newer.payload)['documents'][0]
         client.request.return_value = {'uuid': 'approved-older', 'internalId': newer.move_id.name,
                                        'document': original, 'status': 'Valid'}
-        newer._staff_check_status(client)
+        with patch.object(type(newer), '_historical_source', return_value=original):
+            newer._staff_check_status(client)
         client.request.assert_called_once_with('GET', '/api/v1.0/documents/approved-older/raw')
         self.assertEqual(newer.state, 'valid')
         self.assertFalse(newer.receipt_reconciliation_required)
+
+    def test_source_edit_reopens_a_held_receipt_check_once_and_preserves_the_original_request(self):
+        job = self.unknown_job()
+        job._hold_unconfirmed_receipt()
+        job.checked_at = fields.Datetime.now() - timedelta(minutes=5)
+        job.move_id.invoice_line_ids.name = 'Corrected description'
+        retained = (job.payload, job.payload_hash, job.attempted_at, job.attempts)
+        self.Job._requeue_changed_historical()
+        self.assertTrue(job.receipt_recheck_pending)
+        self.assertIn(job, self.Job.search(self.Job._native_due_domain()))
+        client = MagicMock()
+        client.request.return_value = {'result': [], 'metadata': {'continuationToken': 'EndofResultSet'}}
+        job._check_corrected_receipt(client)
+        self.assertTrue(all(call.args[0] == 'GET' for call in client.request.call_args_list))
+        self.assertEqual(job.state, 'unknown')
+        self.assertTrue(job.receipt_reconciliation_required)
+        self.assertEqual((job.payload, job.payload_hash, job.attempted_at, job.attempts), retained)
+        self.Job._requeue_changed_historical()
+        self.assertFalse(job.receipt_recheck_pending)
+        self.assertNotIn(job, self.Job.search(self.Job._native_due_domain()))
+
+    def test_current_edits_cannot_borrow_a_valid_receipt_for_the_retained_request(self):
+        job = self.unknown_job()
+        job._hold_unconfirmed_receipt()
+        original = json.loads(job.payload)['documents'][0]
+        client = MagicMock()
+        client.request.side_effect = [
+            {'result': [{'uuid': 'original-valid', 'internalId': job.move_id.name}],
+             'metadata': {'continuationToken': 'EndofResultSet'}},
+            {'uuid': 'original-valid', 'internalId': job.move_id.name, 'status': 'Valid', 'document': original},
+        ]
+        with patch.object(type(job), '_historical_source', return_value=dict(original, totalAmount=200)):
+            job._check_corrected_receipt(client)
+        self.assertTrue(all(call.args[0] == 'GET' for call in client.request.call_args_list))
+        self.assertEqual(job.staff_state, 'blocked')
+        self.assertIn('posted invoice now differs', job.last_error)
+        self.assertFalse(job.move_id.e_invoice_uuid)
+
+    def test_confirmed_invalid_receipt_allows_existing_guarded_correction_workflow(self):
+        job = self.unknown_job()
+        job._hold_unconfirmed_receipt()
+        original = json.loads(job.payload)['documents'][0]
+        client = MagicMock()
+        client.request.side_effect = [
+            {'result': [{'uuid': 'original-invalid', 'internalId': job.move_id.name}],
+             'metadata': {'continuationToken': 'EndofResultSet'}},
+            {'uuid': 'original-invalid', 'internalId': job.move_id.name, 'status': 'Invalid', 'document': original},
+        ]
+        job._check_corrected_receipt(client)
+        self.assertEqual(job.state, 'invalid')
+        self.assertTrue(all(call.args[0] == 'GET' for call in client.request.call_args_list))
+        self.assertFalse(job.receipt_reconciliation_required)
+        with patch.object(type(job), '_historical_source', return_value=dict(original, totalAmount=200)):
+            self.Job._requeue_changed_historical()
+        self.assertEqual(job.state, 'review')
+        self.assertTrue(job.historical_review)
+        self.assertEqual(job.move_id.e_invoice_uuid, 'original-invalid')
+        self.assertEqual(job.attempts, 1)

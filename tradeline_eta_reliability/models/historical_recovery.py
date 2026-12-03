@@ -14,7 +14,7 @@ from odoo import api, fields, models, _
 from odoo.exceptions import UserError
 
 from .client import EtaError
-from .eta_job import PROCESSING_REVISION
+from .eta_job import EtaJob, PROCESSING_REVISION
 from .attachment_content import attachment_bytes
 
 HISTORY_INDEX = '/home/odoo/data/eta-2026-authority-index.sqlite3'
@@ -349,17 +349,33 @@ class EtaHistoricalRecovery(models.Model):
     def _requeue_changed_historical(self, limit=20):
         self.env.flush_all()
         self.env.cr.execute("""SELECT j.id FROM tradeline_eta_job j JOIN account_move m ON m.id=j.move_id
-            JOIN res_partner p ON p.id=m.partner_id WHERE j.state IN ('blocked','invalid')
-            AND coalesce(j.historical_fingerprint,'')<>'' AND j.historical_reviewed_at IS NOT NULL
-            AND m.state='posted' AND (date_trunc('second',m.write_date)>j.historical_reviewed_at
-              OR date_trunc('second',p.write_date)>j.historical_reviewed_at
+            JOIN res_partner p ON p.id=m.partner_id
+            CROSS JOIN LATERAL (
+                SELECT CASE WHEN j.state='unknown' THEN
+                    coalesce(greatest(j.receipt_recheck_source_at,j.checked_at,j.attempted_at),j.create_date)
+                    ELSE coalesce(j.historical_reviewed_at,j.checked_at) END AS checked_at
+            ) AS checkpoint
+            WHERE ((j.state IN ('blocked','invalid') AND coalesce(j.historical_fingerprint,'')<>'')
+                OR (j.state='unknown' AND j.receipt_reconciliation_required IS TRUE
+                    AND j.receipt_recheck_pending IS NOT TRUE AND j.attempted_at IS NOT NULL
+                    AND coalesce(j.payload_hash,'')<>'' AND j.duplicate_retry_at IS NULL
+                    AND coalesce(j.duplicate_payload_hash,'')=''))
+            AND checkpoint.checked_at IS NOT NULL
+            AND m.state='posted' AND (date_trunc('second',m.write_date)>checkpoint.checked_at
+              OR date_trunc('second',p.write_date)>checkpoint.checked_at
               OR EXISTS(SELECT 1 FROM account_move_line l LEFT JOIN product_product v ON v.id=l.product_id
                   LEFT JOIN product_template t ON t.id=v.product_tmpl_id WHERE l.move_id=m.id
-                  AND (date_trunc('second',l.write_date)>j.historical_reviewed_at
-                    OR date_trunc('second',v.write_date)>j.historical_reviewed_at
-                    OR date_trunc('second',t.write_date)>j.historical_reviewed_at)))
-            ORDER BY j.historical_reviewed_at,j.id LIMIT %s FOR UPDATE OF j SKIP LOCKED""", [limit])
-        for job in self.browse([r[0] for r in self.env.cr.fetchall()]):
+                  AND (date_trunc('second',l.write_date)>checkpoint.checked_at
+                    OR date_trunc('second',v.write_date)>checkpoint.checked_at
+                    OR date_trunc('second',t.write_date)>checkpoint.checked_at)))
+            ORDER BY checkpoint.checked_at,j.id LIMIT %s FOR UPDATE OF j SKIP LOCKED""", [limit])
+        for job in self.sudo().browse([r[0] for r in self.env.cr.fetchall()]):
+            deadline = max(filter(None, (fields.Datetime.now(), job.next_attempt,
+                                         job.authority_retry_at, job.duplicate_retry_at)))
+            if job.state == 'unknown':
+                job.write({'receipt_recheck_pending': True, 'receipt_recheck_source_at': fields.Datetime.now(),
+                           'next_attempt': deadline})
+                continue
             try:
                 source = job._historical_source()
                 digest = hashlib.sha256(json.dumps(fiscal(source), sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -371,11 +387,51 @@ class EtaHistoricalRecovery(models.Model):
                             'current_fingerprint': fingerprint, 'prior_error': job.last_error,
                             'source_last_editor': job.move_id.write_uid.id, 'at': str(fields.Datetime.now())}).encode(), 'public': False})
                     job.write({'state': 'review', 'historical_review': True, 'historical_submission_verified': False,
-                               'historical_fingerprint': fingerprint, 'next_attempt': False})
+                               'historical_fingerprint': fingerprint, 'next_attempt': deadline})
                 else:
                     job.historical_reviewed_at = fields.Datetime.now()
             except UserError as exc:
                 job._historical_hold(exc)
+
+    def _check_corrected_receipt(self, client):
+        """Check the retained submission before evaluating an edited invoice."""
+        self.ensure_one()
+        EtaJob._refresh(self, client, apply_receipt=self._apply_receipt_to_corrected_invoice)
+        if self.state == 'unknown':
+            self._hold_unconfirmed_receipt()
+
+    def _apply_receipt_to_corrected_invoice(self, receipt):
+        self.ensure_one()
+        document = receipt.get('document')
+        if isinstance(document, str):
+            document = json.loads(document)
+        if (not isinstance(document, dict) or not receipt.get('uuid')
+                or receipt.get('internalId') != self.move_id.name):
+            raise EtaError('The retained ETA receipt could not be matched to this invoice.')
+        self._assert_eta_document_issuer(document)
+        status = receipt.get('status')
+        if status in ('Valid', 'Submitted') and not self._historical_matches(receipt, self._historical_source()):
+            self.env['ir.attachment'].sudo().create({
+                'name': 'ETA_receipt_before_source_reconciliation_%s.json' % self.id,
+                'res_model': self._name, 'res_id': self.id, 'company_id': self.company_id.id,
+                'public': False, 'mimetype': 'application/json',
+                'raw': json.dumps(receipt, ensure_ascii=False).encode(),
+            })
+            self.write({'checked_at': fields.Datetime.now(),
+                        'last_error': _('ETA has a %s receipt for the original submission. The posted invoice now differs. '
+                                        'Reconcile the posted invoice with that receipt before sending again.', status)})
+            return
+        previous_attempt = self.attempted_at or self.checked_at or self.create_date
+        self._apply_remote(receipt)
+        if status == 'Invalid':
+            # The existing source-change worker can now compare the corrected
+            # invoice against the rejected body and run its complete history gate.
+            self.write({
+                'historical_reviewed_at': previous_attempt,
+                'historical_fingerprint': self._historical_financial_fingerprint(),
+                'historical_source_hash': hashlib.sha256(
+                    json.dumps(fiscal(document), sort_keys=True, ensure_ascii=False).encode()).hexdigest(),
+            })
 
     def _historical_hold(self, message, authority=False):
         self.write({'state': 'invalid' if authority else 'blocked', 'last_error': str(message)[:4000],

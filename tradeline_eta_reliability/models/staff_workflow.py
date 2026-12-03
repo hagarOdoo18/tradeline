@@ -25,7 +25,8 @@ from .processing_window import EtaStopped, check_processing_window
 REQUEST_NAME = 'ETA_staff_operation.json'
 STAFF_STATES = [(state, 'Sent — awaiting ETA verification' if state == 'accepted' else label)
                 for state, label in STATES if state not in ('unknown', 'review')]
-DELIVERY_PROOF_FIELDS = frozenset({'delivery_review_proof', 'staff_state'})
+DELIVERY_PROOF_FIELDS = frozenset({'delivery_review_proof', 'staff_state',
+    'receipt_reconciliation_required', 'receipt_recheck_pending', 'receipt_recheck_source_at'})
 _logger = logging.getLogger(__name__)
 
 
@@ -245,7 +246,7 @@ class EtaStaffJob(models.Model):
     @api.depends('state', 'last_error', 'create_date', 'attempted_at', 'next_attempt',
                  'move_id.e_invoice_date', 'move_id.e_invoice_issue', 'issue_date_policy',
                  'duplicate_retry_at', 'safe_to_retry', 'staff_state', 'delivery_review_proof',
-                 'receipt_reconciliation_required')
+                 'receipt_reconciliation_required', 'receipt_recheck_pending')
     def _compute_monitoring(self):
         super()._compute_monitoring()
         for job in self:
@@ -254,6 +255,8 @@ class EtaStaffJob(models.Model):
                 job.needs_attention = True
                 job.staff_summary = job.last_error or _('ETA delivery could not be confirmed from the retained request.')
                 job.required_action = _('Use Check ETA status to verify the original request with ETA. Resolve any receipt mismatch before sending again.')
+                if job.receipt_recheck_pending:
+                    job.required_action = _('An automatic check of the original ETA submission is queued after the correction.')
             if not details:
                 continue
             def cairo(value):
@@ -354,6 +357,8 @@ class EtaStaffJob(models.Model):
                 and self.move_id.l10n_eg_uuid != self.move_id.e_invoice_uuid):
             raise UserError(_('This invoice needs complete receipt reconciliation. Its current hold is preserved. '
                               'Send to ETA now can run the full verification; it sends only when proven safe.'))
+        if self.state == 'unknown' and self.receipt_reconciliation_required:
+            return self._check_corrected_receipt(client)
         local_history_hold = (self.state == 'blocked' and self.historical_fingerprint
             and not (self.attempts or self.attempted_at or self.move_id.e_invoice_uuid
                      or self.move_id.l10n_eg_uuid or self.move_id.e_invoice_sent))

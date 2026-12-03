@@ -500,6 +500,18 @@ class TestHistoricalRecovery(TransactionCase):
             job._requeue_changed_historical()
         self.assertEqual(job.state, 'invalid'); self.assertFalse(job.historical_review)
 
+    def test_cached_rejection_uses_receipt_check_time_when_review_checkpoint_is_missing(self):
+        move = self.invoice(); job = move.eta_job_ids
+        retry_at = fields.Datetime.now() + timedelta(minutes=15)
+        job.write({'state': 'invalid', 'historical_fingerprint': job._historical_financial_fingerprint(),
+                   'checked_at': fields.Datetime.now() - timedelta(minutes=5),
+                   'historical_source_hash': 'prior-source', 'authority_retry_at': retry_at})
+        self.assertFalse(job.historical_reviewed_at)
+        with patch.object(type(job), '_historical_source', return_value=self.document(move)):
+            job._requeue_changed_historical()
+        self.assertEqual(job.state, 'review')
+        self.assertEqual(job.next_attempt, retry_at)
+
     def test_completed_history_is_bound_to_taxpayer_and_environment(self):
         move = self.invoice(); job = move.eta_job_ids; rin = '123456789'
         scope = hashlib.sha256((self.company.config_type + '|' + rin).encode()).hexdigest()
