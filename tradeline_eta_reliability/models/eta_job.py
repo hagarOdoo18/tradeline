@@ -65,6 +65,8 @@ class EtaJob(models.Model):
     next_attempt = fields.Datetime(index=True, readonly=True)
     attempted_at = fields.Datetime(readonly=True)
     receipt_reconciliation_required = fields.Boolean(readonly=True, copy=False)
+    receipt_recheck_pending = fields.Boolean(readonly=True, copy=False)
+    receipt_recheck_source_at = fields.Datetime(readonly=True, copy=False)
     checked_at = fields.Datetime(readonly=True)
     last_error = fields.Text(readonly=True)
     payload = fields.Text(readonly=True, groups='account.group_account_manager')
@@ -180,7 +182,7 @@ class EtaJob(models.Model):
                     'checked_at': fields.Datetime.now(), 'last_error': False, 'failures': 0,
                     'next_attempt': fields.Datetime.now() + timedelta(minutes=2) if status == 'Submitted' else False,
                     'duplicate_retry_at': False, 'duplicate_payload_hash': False,
-                    'receipt_reconciliation_required': False})
+                    'receipt_reconciliation_required': False, 'receipt_recheck_pending': False})
         if status == 'Valid' and self.cancel_resend_approved:
             self.write({'cancel_resend_approved': False})
         native = move.edi_document_ids.filtered(lambda d: d.edi_format_id.code == 'eg_eta' and d.state == 'to_send')
@@ -239,11 +241,13 @@ class EtaJob(models.Model):
         self.ensure_one()
         # Keep the uncertain transport state and retained request. Explicit
         # checks still reconcile it, while regular cron skips this hold.
-        self.write({'receipt_reconciliation_required': True, 'next_attempt': False})
+        self.write({'receipt_reconciliation_required': True, 'receipt_recheck_pending': False,
+                    'next_attempt': False})
 
-    def _refresh(self, client):
+    def _refresh(self, client, *, apply_receipt=None):
         self.ensure_one()
         move = self.move_id
+        apply_receipt = apply_receipt or self._apply_remote
         if move.e_invoice_uuid and not (self.state == 'unknown' and (self.attempted_at or self.attempts)):
             if self.state == 'accepted' and not move.l10n_eg_eta_json_doc_id:
                 # The accepted response already recorded this exact UUID.
@@ -262,7 +266,7 @@ class EtaJob(models.Model):
                     data = client.request('GET', '/api/v1.0/documents/%s/raw' % move.e_invoice_uuid)
             else:
                 data = client.request('GET', '/api/v1.0/documents/%s/raw' % move.e_invoice_uuid)
-            self._apply_remote(data)
+            apply_receipt(data)
             return
         # A lost response is not proof of failure. Never POST again automatically.
         # Search by internal ID around the actual attempt; historical jobs stay held.
@@ -281,7 +285,7 @@ class EtaJob(models.Model):
                 if isinstance(document, str):
                     document = json.loads(document)
                 if raw.get('uuid') == move.e_invoice_uuid and document == original:
-                    return self._apply_remote(raw)
+                    return apply_receipt(raw)
         issued = None
         if original and not self.attempted_at:
             try:
@@ -312,6 +316,7 @@ class EtaJob(models.Model):
                 break
             start = stop
         if (complete and not matches and self.first_submission_candidate
+                and not self.receipt_reconciliation_required
                 and not (self.attempted_at or self.attempts or self.duplicate_retry_at
                          or self.duplicate_payload_hash or move.e_invoice_sent
                          or move.e_invoice_uuid or move.l10n_eg_uuid)):
@@ -329,7 +334,7 @@ class EtaJob(models.Model):
             if isinstance(document, str):
                 document = json.loads(document)
             if raw.get('uuid') == uuid and document == original:
-                self._apply_remote(raw)
+                apply_receipt(raw)
                 return
         if complete and not matches:
             checked = fields.Datetime.now()
@@ -566,6 +571,8 @@ class EtaJob(models.Model):
         return {}
 
     def _staff_refresh_for_send(self, client):
+        if self.state == 'unknown' and self.receipt_reconciliation_required:
+            return self._check_corrected_receipt(client)
         return self._refresh(client)
 
     @api.model
@@ -596,7 +603,7 @@ class EtaJob(models.Model):
                 job.invalidate_recordset()
                 staff = staff_operation is STAFF_SEND or staff_operation is STAFF_STATUS
                 if (not staff and (job.state not in ('queued', 'accepted', 'unknown', 'review')
-                        or job.state == 'unknown' and job.receipt_reconciliation_required
+                        or job.state == 'unknown' and job.receipt_reconciliation_required and not job.receipt_recheck_pending
                         or job.next_attempt and job.next_attempt > fields.Datetime.now())):
                     return False
                 cr.execute('SELECT id FROM account_move WHERE id=%s FOR UPDATE NOWAIT', [job.move_id.id])
@@ -617,6 +624,8 @@ class EtaJob(models.Model):
                         job._submit(client)
                     elif job.state in ('accepted', 'unknown', 'review', 'valid'):
                         job._staff_refresh_for_send(client)
+                elif job.state == 'unknown' and job.receipt_reconciliation_required:
+                    job._check_corrected_receipt(client)
                 elif job.state == 'queued':
                     job._submit(client)
                 else:
@@ -679,6 +688,10 @@ class EtaJob(models.Model):
                             else str(exc) if isinstance(exc, EtaError) or staff_operation is STAFF_SEND and isinstance(exc, UserError)
                             else 'ETA communication failed; retry scheduled.')
                     job._delay(safe, seconds=getattr(exc, 'retry_after', None))
+                    if (job.state == 'unknown' and job.receipt_reconciliation_required
+                            and job.receipt_recheck_pending and not (
+                                isinstance(exc, psycopg2.Error) or isinstance(exc, EtaError) and exc.status == 429)):
+                        job._hold_unconfirmed_receipt()
                 cr.commit()
                 committed = True
                 _logger.warning('ETA job %s deferred (%s); no invoice contents logged', job_id, type(exc).__name__)
@@ -697,7 +710,7 @@ class EtaJob(models.Model):
             domain = [('state', '=', state), '|', ('next_attempt', '=', False),
                       ('next_attempt', '<=', fields.Datetime.now())]
             if state == 'unknown':
-                domain.append(('receipt_reconciliation_required', '=', False))
+                domain += ['|', ('receipt_reconciliation_required', '=', False), ('receipt_recheck_pending', '=', True)]
             if state == 'queued':
                 oldest = self.sudo().search(domain, order='next_attempt ASC NULLS FIRST, id', limit=20)
                 newest = self.sudo().search(domain, order='create_date desc, id desc', limit=20)
@@ -728,7 +741,8 @@ class EtaJob(models.Model):
         states = (['queued', 'unknown'] if kind == 'submit' else ['accepted'] if kind == 'status'
                   else ['queued', 'accepted', 'unknown', 'review'])
         return [('state', 'in', states),
-                '|', ('state', '!=', 'unknown'), ('receipt_reconciliation_required', '=', False),
+                '|', '|', ('state', '!=', 'unknown'), ('receipt_reconciliation_required', '=', False),
+                ('receipt_recheck_pending', '=', True),
                 '|', ('next_attempt', '=', False),
                 ('next_attempt', '<=', now or fields.Datetime.now())]
 
