@@ -47,6 +47,8 @@ _UPDATES = {
 }
 
 
+
+
 def migrate(cr, version):
     for table, update_sql in _UPDATES.items():
         if not column_exists(cr, table, "billing_month"):
