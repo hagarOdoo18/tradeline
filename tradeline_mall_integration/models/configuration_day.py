@@ -301,8 +301,13 @@ class ConfigurationDay(models.Model):
 
     @api.model
     def _cron_create_daily_table(self):
-        days_to_calculate = self.env['config.day'].search([('state','!=','done'),('date','=',fields.Date.today()-timedelta(days=1)),('branch_id','!=',29)])
+        yesterday = fields.Date.today() - timedelta(days=1)
+        days_to_calculate = self.env['config.day'].search([('state','!=','done'),('date','=',yesterday),('branch_id','!=',29)])
+        count_mismatches = []
         for day in days_to_calculate:
+            mismatch = self._check_daily_invoice_count(day)
+            if mismatch:
+                count_mismatches.append(mismatch)
             if not day.config_day_lines:
                 all_invoices = self.get_all_invoice_by_date_and_branch(day)
                 if all_invoices:
@@ -316,6 +321,70 @@ class ConfigurationDay(models.Model):
                     if not self.recalculate_table(day,percentage):
                         self._cr.commit()
                         break
+            # Reconciliation: the moves used to build the daily table (any move
+            # type, limited to the active payment states) must match the posted
+            # customer invoices and credit notes booked that day for the branch.
+            # A difference means sales documents were left out of - or wrongly
+            # pulled into - the daily table, so flag it for a summary e-mail.
+
+        if count_mismatches:
+            self._notify_daily_count_mismatch(yesterday, count_mismatches)
+
+    def _check_daily_invoice_count(self, day):
+        """Return mismatch info for ``day`` or False when the counts agree.
+
+        ``processed_count`` mirrors get_all_invoice_by_date_and_branch (the set
+        the daily table is built from); ``expected_count`` is the posted
+        customer invoices and credit notes booked that day for the branch.
+        """
+        AccountMove = self.env['account.move']
+        processed_count = AccountMove.search_count([
+            ('invoice_date', '=', day.date),
+            ('branch_id', '=', day.branch_id.id),
+            ('payment_state', 'in', ['not_paid', 'paid', 'in_payment', 'partial', 'reversed']),
+        ])
+        expected_count = AccountMove.search_count([
+            ('invoice_date', '=', day.date),
+            ('branch_id', '=', day.branch_id.id),
+            ('move_type', 'in', ['out_invoice', 'out_refund']),
+            ('state', '=', 'posted'),
+        ])
+        if processed_count != expected_count:
+            return {
+                'id': day.id,
+                'date': day.date,
+                'branch': day.branch_id.display_name or day.branch_id.name or str(day.branch_id.id),
+                'processed_count': processed_count,
+                'expected_count': expected_count,
+            }
+        return False
+
+    def _notify_daily_count_mismatch(self, day_date, mismatches):
+        """Send one summary e-mail, via an editable mail template, listing every
+        branch whose counts differ. Recipients, subject and layout are all set
+        from the Odoo UI (Settings > Technical > Email > Templates)."""
+        template = self.env.ref(
+            'tradeline_mall_integration.mail_template_daily_count_mismatch',
+            raise_if_not_found=False,
+        )
+        if not template:
+            _logger.warning(
+                "config.day: daily count mismatch mail template is missing; "
+                "skipping e-mail."
+            )
+            return
+        if not template.email_to:
+            _logger.warning(
+                "config.day: daily count mismatch for %s on %d branch(es), but the "
+                "mail template has no recipient set (Settings > Technical > Email > "
+                "Templates); skipping e-mail.",
+                day_date, len(mismatches),
+            )
+            return
+        template.with_context(
+            day_date=day_date,
+            mismatches=mismatches,
+        ).send_mail(mismatches[0]['id'], force_send=True)
 
     @api.model
     def check_madinaty_invoice(self):

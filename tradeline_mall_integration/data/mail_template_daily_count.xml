@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- noupdate: keep the user's UI edits (recipients, subject, layout) across upgrades -->
+    <data noupdate="1">
+        <record id="mail_template_daily_count_mismatch" model="mail.template">
+            <field name="name">Config Day: Daily Count Mismatch Alert</field>
+            <field name="model_id" ref="tradeline_mall_integration.model_config_day"/>
+            <field name="subject">Daily table count mismatch - {{ ctx.get('day_date') }}</field>
+            <!-- Set the recipient(s) here (comma-separated). Left empty = no mail is sent. -->
+            <field name="email_to"></field>
+            <field name="auto_delete" eval="True"/>
+            <field name="body_html" type="html">
+                <div>
+                    <p>
+                        The daily table reconciliation for
+                        <strong><t t-out="ctx.get('day_date')"/></strong>
+                        found branches where the number of moves used to build the daily
+                        table does not match the posted customer invoices and credit notes
+                        booked that day.
+                    </p>
+                    <table style="border-collapse:collapse;border:1px solid #dddddd;">
+                        <tr>
+                            <th style="padding:4px 8px;border:1px solid #dddddd;">Date</th>
+                            <th style="padding:4px 8px;border:1px solid #dddddd;">Branch</th>
+                            <th style="padding:4px 8px;border:1px solid #dddddd;">Daily table</th>
+                            <th style="padding:4px 8px;border:1px solid #dddddd;">Posted inv.+CN</th>
+                            <th style="padding:4px 8px;border:1px solid #dddddd;">Diff</th>
+                        </tr>
+                        <t t-foreach="ctx.get('mismatches') or []" t-as="m">
+                            <tr>
+                                <td style="padding:4px 8px;border:1px solid #dddddd;"><t t-out="m.get('date')"/></td>
+                                <td style="padding:4px 8px;border:1px solid #dddddd;"><t t-out="m.get('branch')"/></td>
+                                <td style="padding:4px 8px;border:1px solid #dddddd;text-align:right;"><t t-out="m.get('processed_count')"/></td>
+                                <td style="padding:4px 8px;border:1px solid #dddddd;text-align:right;"><t t-out="m.get('expected_count')"/></td>
+                                <td style="padding:4px 8px;border:1px solid #dddddd;text-align:right;"><t t-out="m.get('expected_count') - m.get('processed_count')"/></td>
+                            </tr>
+                        </t>
+                    </table>
+                </div>
+            </field>
+        </record>
+    </data>
+</odoo>

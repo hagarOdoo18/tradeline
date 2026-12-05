@@ -15,13 +15,14 @@
     'version': '0.1',
 
     # any module necessary for this one to work correctly
-    'depends': ['base','account','branch'],
+    'depends': ['base','account','branch','mail'],
 
     # always loaded
     'data': [
         'security/security.xml',
         'security/ir.model.access.csv',
         'data/config_data.xml',
+        'data/mail_template_daily_count.xml',
         'views/config_day.xml',
         'views/config_day_line.xml',
         'views/config_month.xml',

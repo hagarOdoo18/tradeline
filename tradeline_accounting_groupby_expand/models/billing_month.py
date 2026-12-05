@@ -41,16 +41,21 @@ def _billing_month_py(value):
     return start + relativedelta(months=1)
 
 
-def _billing_month_sql(date_column):
+def _billing_month_sql(date_column, state_column=None):
     """Return the SQL fragment that buckets ``date_column`` into its 21->20 month.
 
-    ``date_column`` is a trusted, code-supplied column reference (never user
-    input), so plain string interpolation is safe here.
+    ``date_column`` / ``state_column`` are trusted, code-supplied column
+    references (never user input), so plain string interpolation is safe here.
+    When ``state_column`` is given, cancelled records resolve to NULL so they do
+    not fall into any Tradeline Month bucket.
     """
-    return (
+    expr = (
         "(date_trunc('month', (%s - interval '%d days')) + interval '1 month')::date"
         % (date_column, BILLING_SHIFT_DAYS)
     )
+    if state_column:
+        expr = "CASE WHEN %s = 'cancel' THEN NULL ELSE %s END" % (state_column, expr)
+    return expr
 
 
 def _append_select_column(base, column_sql, alias):
@@ -80,7 +85,7 @@ class AccountInvoiceReportBillingMonth(models.Model):
         base_select = super()._select()
         return _append_select_column(
             base_select,
-            _billing_month_sql("move.invoice_date"),
+            _billing_month_sql("move.invoice_date", "move.state"),
             "billing_month",
         )
 
@@ -96,10 +101,13 @@ class AccountMoveLineBillingMonth(models.Model):
         readonly=True,
     )
 
-    @api.depends("date")
+    @api.depends("date", "move_id.state")
     def _compute_billing_month(self):
         for line in self:
-            line.billing_month = _billing_month_py(line.date)
+            if line.move_id.state == "cancel":
+                line.billing_month = False
+            else:
+                line.billing_month = _billing_month_py(line.date)
 
 
 class SaleReportBillingMonth(models.Model):
@@ -109,12 +117,12 @@ class SaleReportBillingMonth(models.Model):
 
     def _select_additional_fields(self):
         res = super()._select_additional_fields()
-        res["billing_month"] = _billing_month_sql("s.date")
+        res["billing_month"] = _billing_month_sql("s.date", "s.state")
         return res
 
     def _group_by_sale(self):
         res = super()._group_by_sale()
-        res += ",\n            %s" % _billing_month_sql("s.date")
+        res += ",\n            %s" % _billing_month_sql("s.date", "s.state")
         return res
 
 
@@ -126,14 +134,14 @@ class PosOrderReportBillingMonth(models.Model):
     def _select(self):
         return _append_select_column(
             super()._select(),
-            _billing_month_sql("s.date_order"),
+            _billing_month_sql("s.date_order", "s.state"),
             "billing_month",
         )
 
     def _group_by(self):
         return _append_group_by(
             super()._group_by(),
-            _billing_month_sql("s.date_order"),
+            _billing_month_sql("s.date_order", "s.state"),
         )
 
 
@@ -148,10 +156,13 @@ class SaleOrderBillingMonth(models.Model):
         readonly=True,
     )
 
-    @api.depends("date_order")
+    @api.depends("date_order", "state")
     def _compute_billing_month(self):
         for order in self:
-            order.billing_month = _billing_month_py(order.date_order)
+            if order.state == "cancel":
+                order.billing_month = False
+            else:
+                order.billing_month = _billing_month_py(order.date_order)
 
 
 class AccountMoveBillingMonth(models.Model):
@@ -165,7 +176,10 @@ class AccountMoveBillingMonth(models.Model):
         readonly=True,
     )
 
-    @api.depends("invoice_date", "date")
+    @api.depends("invoice_date", "date", "state")
     def _compute_billing_month(self):
         for move in self:
-            move.billing_month = _billing_month_py(move.invoice_date or move.date)
+            if move.state == "cancel":
+                move.billing_month = False
+            else:
+                move.billing_month = _billing_month_py(move.invoice_date or move.date)
