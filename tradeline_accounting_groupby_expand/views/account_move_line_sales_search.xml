@@ -31,6 +31,7 @@
                         <filter name="group_by_currency_id" string="Currency" context="{'group_by': 'currency_id'}"/>
                         <filter name="group_by_partner_id" string="Customer" context="{'group_by': 'partner_id'}"/>
                         <filter name="group_by_date" string="Date" context="{'group_by': 'date:month'}"/>
+                        <filter name="group_by_billing_month" string="Tradeline Month" context="{'group_by': 'billing_month:month'}"/>
                         <filter name="group_by_family_id" string="Family" context="{'group_by': 'family_id'}"/>
                         <filter name="group_by_move_id" string="Invoice" context="{'group_by': 'move_id'}"/>
                         <filter name="group_by_move_name" string="Invoice Reference" context="{'group_by': 'move_name'}"/>

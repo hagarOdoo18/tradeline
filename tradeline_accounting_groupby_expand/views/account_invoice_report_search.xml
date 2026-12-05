@@ -18,6 +18,7 @@
                         <filter name="group_by_family_id" string="Family" context="{'group_by': 'family_id'}"/>
                         <filter name="group_by_fiscal_position_id" string="Fiscal Position" context="{'group_by': 'fiscal_position_id'}"/>
                         <filter name="group_by_invoice_date" string="Invoice Date" context="{'group_by': 'invoice_date:month'}"/>
+                        <filter name="group_by_billing_month" string="Tradeline Month" context="{'group_by': 'billing_month:month'}"/>
                         <filter name="group_by_invoice_number" string="Invoice Number" context="{'group_by': 'invoice_number'}"/>
                         <filter name="group_by_state" string="Invoice Status" context="{'group_by': 'state'}"/>
                         <filter name="group_by_journal_id" string="Journal" context="{'group_by': 'journal_id'}"/>

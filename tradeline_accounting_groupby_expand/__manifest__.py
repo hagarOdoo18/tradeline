@@ -2,12 +2,15 @@
 {
     "name": "Tradeline Accounting GroupBy Expand",
     "summary": "Expand Group By options for targeted accounting reports",
-    "version": "18.0.1.8.6",
+    "version": "18.0.2.1.0",
     "category": "Accounting",
     "author": "Tradeline",
     "license": "LGPL-3",
     "depends": [
         "web",
+        "sale",
+        "point_of_sale",
+        "account",
         "accounting_customization",
         "sales_invoice_lines_view",
         "tradeline_variant_display_search",
@@ -15,6 +18,10 @@
     "data": [
         "views/account_invoice_report_search.xml",
         "views/account_move_line_sales_search.xml",
+        "views/sale_report_search.xml",
+        "views/report_pos_order_search.xml",
+        "views/sale_order_search.xml",
+        "views/account_move_invoice_search.xml",
         "views/account_invoice_report_pivot.xml",
         "views/account_invoice_report_list.xml",
         "data/time_range_sync.xml",
