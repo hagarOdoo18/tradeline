@@ -273,7 +273,7 @@ class ConfigurationDay(models.Model):
     def recalculate_table(self,day,new_percentage):
         check = False
         for invoice in day.config_day_lines:
-            if invoice.new_total_amount > day.min_invoice_amount  :
+            if abs(invoice.new_total_amount)  > day.min_invoice_amount  :
                 new_total_amount = ((new_percentage * invoice.new_total_amount) / 100)
                 new_tax_amount = ((new_percentage * invoice.new_tax_amount) / 100)
                 new_untaxed_amount = new_total_amount - new_tax_amount
