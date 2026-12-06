@@ -12,6 +12,7 @@ from decimal import Decimal
 
 from odoo import api, fields, models, _
 from odoo.exceptions import UserError
+from odoo.tools import SQL
 
 from .client import EtaError
 from .eta_job import EtaJob, PROCESSING_REVISION
@@ -346,35 +347,62 @@ class EtaHistoricalRecovery(models.Model):
         return len(rows) + len(existing)
 
     @api.model
-    def _requeue_changed_historical(self, limit=20):
+    def _requeue_changed_historical(self, limit=20, *, source_edit=None, move_ids=None):
         self.env.flush_all()
-        self.env.cr.execute("""SELECT j.id FROM tradeline_eta_job j JOIN account_move m ON m.id=j.move_id
+        changed = SQL("""checkpoint.checked_at IS NOT NULL AND (
+            date_trunc('second',m.write_date)>checkpoint.checked_at
+            OR date_trunc('second',p.write_date)>checkpoint.checked_at
+            OR EXISTS(SELECT 1 FROM account_move_line l LEFT JOIN product_product v ON v.id=l.product_id
+                LEFT JOIN product_template t ON t.id=v.product_tmpl_id WHERE l.move_id=m.id
+                AND (date_trunc('second',l.write_date)>checkpoint.checked_at
+                  OR date_trunc('second',v.write_date)>checkpoint.checked_at
+                  OR date_trunc('second',t.write_date)>checkpoint.checked_at)))""")
+        scoped = SQL('m.id=ANY(%s)', move_ids) if move_ids is not None else SQL('TRUE')
+        if source_edit:
+            model, ids, stamp = source_edit
+            # Compare the affected source's committed write, rather than an ETA
+            # bookkeeping write on the move. Keep sub-second precision so a
+            # correction saved in the same second as the receipt is detected.
+            source = {
+                'account.move': SQL('m.id=ANY(%s) AND m.write_date=%s', ids, stamp),
+                'res.partner': SQL('p.id=ANY(%s) AND p.write_date=%s', ids, stamp),
+                'account.move.line': SQL("""EXISTS(SELECT 1 FROM account_move_line l
+                    WHERE l.move_id=m.id AND l.id=ANY(%s) AND l.write_date=%s)""", ids, stamp),
+                'product.product': SQL("""EXISTS(SELECT 1 FROM account_move_line l
+                    JOIN product_product v ON v.id=l.product_id
+                    WHERE l.move_id=m.id AND v.id=ANY(%s) AND v.write_date=%s)""", ids, stamp),
+                'product.template': SQL("""EXISTS(SELECT 1 FROM account_move_line l
+                    JOIN product_product v ON v.id=l.product_id JOIN product_template t ON t.id=v.product_tmpl_id
+                    WHERE l.move_id=m.id AND t.id=ANY(%s) AND t.write_date=%s)""", ids, stamp),
+            }[model]
+            changed = SQL('%s AND (checkpoint.checked_at IS NULL OR checkpoint.checked_at<=%s)', source, stamp)
+        self.env.cr.execute(SQL("""SELECT j.id FROM tradeline_eta_job j JOIN account_move m ON m.id=j.move_id
             JOIN res_partner p ON p.id=m.partner_id
+            JOIN res_company c ON c.id=m.company_id
             CROSS JOIN LATERAL (
                 SELECT CASE WHEN j.state='unknown' THEN
                     coalesce(greatest(j.receipt_recheck_source_at,j.checked_at,j.attempted_at),j.create_date)
                     ELSE coalesce(j.historical_reviewed_at,j.checked_at) END AS checked_at
             ) AS checkpoint
-            WHERE ((j.state IN ('blocked','invalid') AND coalesce(j.historical_fingerprint,'')<>'')
+            WHERE ((j.state IN ('blocked','invalid') AND (%s OR coalesce(j.historical_fingerprint,'')<>''))
+                OR (%s AND j.state='review')
                 OR (j.state='unknown' AND j.receipt_reconciliation_required IS TRUE
                     AND j.receipt_recheck_pending IS NOT TRUE AND j.attempted_at IS NOT NULL
-                    AND coalesce(j.payload_hash,'')<>'' AND j.duplicate_retry_at IS NULL
-                    AND coalesce(j.duplicate_payload_hash,'')=''))
-            AND checkpoint.checked_at IS NOT NULL
-            AND m.state='posted' AND (date_trunc('second',m.write_date)>checkpoint.checked_at
-              OR date_trunc('second',p.write_date)>checkpoint.checked_at
-              OR EXISTS(SELECT 1 FROM account_move_line l LEFT JOIN product_product v ON v.id=l.product_id
-                  LEFT JOIN product_template t ON t.id=v.product_tmpl_id WHERE l.move_id=m.id
-                  AND (date_trunc('second',l.write_date)>checkpoint.checked_at
-                    OR date_trunc('second',v.write_date)>checkpoint.checked_at
-                    OR date_trunc('second',t.write_date)>checkpoint.checked_at)))
-            ORDER BY checkpoint.checked_at,j.id LIMIT %s FOR UPDATE OF j SKIP LOCKED""", [limit])
+                    AND coalesce(j.payload_hash,'')<>''))
+            AND j.duplicate_retry_at IS NULL AND coalesce(j.duplicate_payload_hash,'')=''
+            AND m.state='posted' AND m.move_type IN ('out_invoice','out_refund')
+            AND coalesce(c.client_id,'')<>'' AND coalesce(c.client_secret,'')<>''
+            AND (%s) AND (%s)
+            ORDER BY checkpoint.checked_at,j.id LIMIT %s FOR UPDATE OF j SKIP LOCKED""",
+            bool(source_edit), bool(source_edit), scoped, changed, limit))
+        activated = self.browse()
         for job in self.sudo().browse([r[0] for r in self.env.cr.fetchall()]):
             deadline = max(filter(None, (fields.Datetime.now(), job.next_attempt,
                                          job.authority_retry_at, job.duplicate_retry_at)))
             if job.state == 'unknown':
                 job.write({'receipt_recheck_pending': True, 'receipt_recheck_source_at': fields.Datetime.now(),
                            'next_attempt': deadline})
+                activated |= job
                 continue
             try:
                 source = job._historical_source()
@@ -388,10 +416,12 @@ class EtaHistoricalRecovery(models.Model):
                             'source_last_editor': job.move_id.write_uid.id, 'at': str(fields.Datetime.now())}).encode(), 'public': False})
                     job.write({'state': 'review', 'historical_review': True, 'historical_submission_verified': False,
                                'historical_fingerprint': fingerprint, 'next_attempt': deadline})
+                    activated |= job
                 else:
                     job.historical_reviewed_at = fields.Datetime.now()
             except UserError as exc:
                 job._historical_hold(exc)
+        return activated
 
     def _check_corrected_receipt(self, client):
         """Check the retained submission before evaluating an edited invoice."""

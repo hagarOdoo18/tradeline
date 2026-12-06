@@ -149,7 +149,7 @@ class EtaImmediateDispatch(models.Model):
         # verified submissions above still retain their protective precedence.
         return self._priority_dispatch_candidate(kind) or ordinary
 
-    def _dispatch_immediately(self):
+    def _dispatch_immediately(self, *, correction=False):
         """Bounded work on committed jobs; native scheduling remains the fallback."""
         if not self._immediate_dispatch_enabled():
             return 0
@@ -159,15 +159,20 @@ class EtaImmediateDispatch(models.Model):
         clients = {}
         done = 0
         started = time.monotonic()
+        # A corrected receipt can require a lookup, a history check and then
+        # a send. Each remains a separate committed operation in the worker.
+        max_operations = 3 if correction else DISPATCH_MAX_OPERATIONS
+        seconds = 25 if correction else DISPATCH_SECONDS
         try:
-            for _turn in range(DISPATCH_MAX_OPERATIONS):
+            for _turn in range(max_operations):
                 # _process_id owns another cursor and may commit the pre-POST
                 # unknown marker. Keep the session transport lock, but always
                 # refresh this dispatch cursor's snapshot before selecting again.
                 self.env.cr.rollback(); self.env.invalidate_all()
-                if time.monotonic() - started >= DISPATCH_SECONDS or not self._immediate_dispatch_enabled():
+                if time.monotonic() - started >= seconds or not self._immediate_dispatch_enabled():
                     break
-                jobs = self.sudo().search([('id', 'in', self.ids)] + self._native_due_domain(), order='create_date,id')
+                jobs = self.sudo().search([('id', 'in', self.ids), ('move_id.state', '=', 'posted')]
+                                          + self._native_due_domain(), order='create_date,id')
                 if not jobs:
                     break
                 fresh = jobs.filtered(lambda job: job.state == 'queued' and not job.historical_fingerprint)

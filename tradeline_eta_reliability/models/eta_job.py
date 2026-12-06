@@ -626,6 +626,8 @@ class EtaJob(models.Model):
                         job._staff_refresh_for_send(client)
                 elif job.state == 'unknown' and job.receipt_reconciliation_required:
                     job._check_corrected_receipt(client)
+                    if job.state == 'invalid' and job.move_id.e_invoice_status == 'Invalid':
+                        job._requeue_changed_historical(limit=1, move_ids=job.move_id.ids)
                 elif job.state == 'queued':
                     job._submit(client)
                 else:
