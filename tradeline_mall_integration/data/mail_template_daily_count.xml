@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <!-- noupdate: keep the user's UI edits (recipients, subject, layout) across upgrades -->
     <data noupdate="1">
         <record id="mail_template_daily_count_mismatch" model="mail.template">
             <field name="name">Config Day: Daily Count Mismatch Alert</field>
