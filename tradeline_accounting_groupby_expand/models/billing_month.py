@@ -117,12 +117,12 @@ class SaleReportBillingMonth(models.Model):
 
     def _select_additional_fields(self):
         res = super()._select_additional_fields()
-        res["billing_month"] = _billing_month_sql("s.date", "s.state")
+        res["billing_month"] = _billing_month_sql("s.date_order", "s.state")
         return res
 
     def _group_by_sale(self):
         res = super()._group_by_sale()
-        res += ",\n            %s" % _billing_month_sql("s.date", "s.state")
+        res += ",\n            %s" % _billing_month_sql("s.date_order", "s.state")
         return res
 
 
