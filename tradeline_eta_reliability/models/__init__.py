@@ -9,6 +9,7 @@ from . import catalogue_recovery
 from . import product_catalogue
 from . import certificate_recovery
 from . import immediate_dispatch
+from . import correction_dispatch
 from . import draft_correction
 from . import staff_workflow
 from . import ir_ui_menu

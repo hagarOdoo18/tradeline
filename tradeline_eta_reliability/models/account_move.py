@@ -28,12 +28,12 @@ class AccountMove(models.Model):
     def _post(self, soft=True):
         posted = super(AccountMove, self.with_context(eta_new_invoice=True))._post(soft=soft)
         eligible = posted.filtered(lambda m: m.move_type in ('out_invoice', 'out_refund'))
-        eligible._eta_enqueue()
+        eligible._eta_enqueue(posted_now=True)
         return posted
 
-    def _eta_enqueue(self, reconcile=False):
+    def _eta_enqueue(self, reconcile=False, *, posted_now=False):
         Job = self.env['tradeline.eta.job'].sudo()
-        newly_queued = Job.browse()
+        dispatchable = Job.browse()
         for move in self.filtered(lambda m: m.state == 'posted' and m.move_type in ('out_invoice', 'out_refund')):
             if not move.company_id.client_id or not move.company_id.client_secret:
                 continue
@@ -57,14 +57,16 @@ class AccountMove(models.Model):
                         pass
                 job = Job.create(values)
                 if values['state'] == 'queued':
-                    newly_queued |= job
+                    dispatchable |= job
             elif (move.e_invoice_uuid and job.state == 'queued' and not job.attempted_at
                     and not job.duplicate_retry_at and not job.duplicate_payload_hash
                     and not job.historical_review):
                 # An older linked receipt cannot resolve a newer uncertain
                 # attempt or replace a complete-history review with one poll.
                 job.write({'state': 'accepted'})
-        if newly_queued and not self.env.context.get('eta_queue_cron'):
+            elif posted_now and job.state == 'queued':
+                dispatchable |= job
+        if dispatchable and not self.env.context.get('eta_queue_cron'):
             cron = self.env.ref('tradeline_eta_reliability.cron_eta_queue', raise_if_not_found=False)
             self.env['ir.config_parameter'].sudo().flush_model(['key', 'value'])
             self.env.cr.execute("SELECT value FROM ir_config_parameter WHERE key='tradeline_eta_reliability.enabled_database'")
@@ -78,7 +80,7 @@ class AccountMove(models.Model):
                 # No authority HTTP or manual commit in the posting transaction.
                 # The short postcommit attempt and native fallback share the
                 # same durable job, transport lock and uncertainty safeguards.
-                newly_queued._schedule_immediate_dispatch()
+                dispatchable._schedule_immediate_dispatch()
                 cron.sudo()._trigger()
 
     def action_send_electronic_invoice(self):

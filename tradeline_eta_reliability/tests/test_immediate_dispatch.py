@@ -10,6 +10,7 @@ from odoo.exceptions import AccessError, UserError
 from odoo.tests import TransactionCase, tagged
 from odoo.tests.common import new_test_user
 
+from ..models.correction_dispatch import dispatch_correction_after_commit
 from ..models.immediate_dispatch import PRIORITY_REQUEST_NAME, dispatch_after_commit
 from ..models.processing_window import EtaStopped
 
@@ -58,9 +59,9 @@ class TestImmediateDispatch(TransactionCase):
         callback = patch(MODULE + '.dispatch_after_commit')
         self.callback = callback.start(); self.addCleanup(callback.stop)
 
-    def invoice(self):
+    def invoice(self, partner=None):
         move = self.env['account.move'].create({'move_type': 'out_invoice', 'journal_id': self.journal.id,
-            'currency_id': self.env.ref('base.EGP').id, 'partner_id': self.partner.id,
+            'currency_id': self.env.ref('base.EGP').id, 'partner_id': (partner or self.partner).id,
             'invoice_date': fields.Date.today(), 'invoice_line_ids': [Command.create({
                 'name': 'Immediate QA item', 'account_id': self.income.id, 'quantity': 1,
                 'price_unit': 100, 'tax_ids': [Command.clear()]})]})
@@ -106,6 +107,58 @@ class TestImmediateDispatch(TransactionCase):
         dispatch[0]()
         self.callback.assert_called_once_with(self.env.registry, self.env.uid, tuple(move.eta_job_ids.ids))
         self.assertFalse(self.requests(move.eta_job_ids), 'Fresh jobs already have durable queue priority')
+
+    def test_partner_correction_schedules_only_committed_source_for_guarded_review(self):
+        move = self.invoice()
+        other = self.invoice(self.env['res.partner'].create({'name': 'Another customer'}))
+        checkpoint = fields.Datetime.now() - timedelta(minutes=2)
+        (move | other).eta_job_ids.write({'state': 'invalid', 'historical_fingerprint': 'before',
+            'historical_reviewed_at': checkpoint, 'historical_source_hash': 'before'})
+        callbacks = []
+        with patch.object(type(self.env.cr.postcommit), 'add', autospec=True,
+                          side_effect=lambda _owner, callback: callbacks.append(callback)):
+            move.partner_id.write({'street': 'Corrected billing street'})
+        dispatch = [c for c in callbacks if isinstance(c, partial) and c.func is dispatch_correction_after_commit]
+        self.assertEqual(len(dispatch), 1)
+        source = dispatch[0].args[2]
+        self.assertEqual(source[:2], ('res.partner', move.partner_id.ids))
+        self.assertEqual(move.eta_job_ids.state, 'invalid')
+        model, ids, stamp = source
+        with patch.object(type(self.Job), '_historical_source', return_value={'receiver': {'id': 'corrected'}}):
+            self.assertFalse(self.Job._requeue_changed_historical(source_edit=(model, ids, stamp - timedelta(seconds=1))))
+            activated = self.Job._requeue_changed_historical(source_edit=source)
+        self.assertEqual(activated, move.eta_job_ids)
+        self.assertEqual(move.eta_job_ids.state, 'review')
+        self.assertEqual(other.eta_job_ids.state, 'invalid')
+
+    def test_corrected_receipt_review_can_continue_to_send_in_one_dispatch(self):
+        job = self.invoice().eta_job_ids
+        job.write({'state': 'unknown', 'historical_fingerprint': 'before',
+                   'receipt_reconciliation_required': True, 'receipt_recheck_pending': True})
+
+        def process(owned, _client):
+            if owned.state == 'unknown':
+                owned.state = 'review'
+            elif owned.state == 'review':
+                owned.state = 'queued'
+            else:
+                owned.write({'state': 'accepted', 'next_attempt': fields.Datetime.now() + timedelta(minutes=2)})
+            return True
+
+        with self.dispatch_harness(processor=process, seconds=6) as harness:
+            self.assertEqual(job._dispatch_immediately(correction=True), 3)
+        self.assertEqual(harness.calls, job.ids * 3)
+        self.assertEqual(job.state, 'accepted')
+
+    def test_correction_dispatch_respects_eta_retry_deadline(self):
+        job = self.invoice().eta_job_ids
+        deadline = fields.Datetime.now() + timedelta(minutes=5)
+        job.write({'state': 'review', 'historical_fingerprint': 'before',
+                   'next_attempt': deadline, 'authority_retry_at': deadline})
+        with self.dispatch_harness() as harness:
+            self.assertEqual(job._dispatch_immediately(correction=True), 0)
+        self.assertFalse(harness.calls)
+        self.assertEqual(job.next_attempt, deadline)
 
     def test_repeated_sync_reuses_one_job_and_one_private_priority_request(self):
         move = self.invoice(); job = move.eta_job_ids
