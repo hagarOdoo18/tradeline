@@ -346,7 +346,7 @@ class EtaJob(models.Model):
             if self.attempted_at and checked - self.attempted_at >= RECEIPT_RECONCILIATION_AGE:
                 self._hold_unconfirmed_receipt()
             return
-        self._delay('Submission outcome needs reconciliation. No duplicate was sent.', seconds=900, state='unknown')
+        # self._delay('Submission outcome needs reconciliation. No duplicate was sent.', seconds=900, state='unknown')
         if (self.attempted_at and self.failures >= 3
                 and scan_end - self.attempted_at >= RECEIPT_RECONCILIATION_AGE):
             self._hold_unconfirmed_receipt()
