@@ -268,11 +268,11 @@ class EtaJobMonitoring(models.Model):
                                     if job.state == 'invalid' else _('Processing is held for correction or review.'))
                 action = ' '.join(actions) or _('Review the detailed error and correct the source issue before an accounting manager queues a verified retry.')
             base_reason = reason
-            if job.state == 'unknown' and not (job.last_error or '').startswith('ETA receipt search completed '):
-                reason = _('ETA receipt verification is pending for %(minutes)s minute(s) since the attempt. '
-                    'Last check: %(last)s. Next check: %(next)s.', minutes=minutes, last=last_check, next=next_check)
-                action = _('Check ETA status to request a receipt lookup now. Automatic verification continues; '
-                    'if no receipt can be established, Accounting or IT must review delivery before any resend.')
+            # if job.state == 'unknown' and not (job.last_error or '').startswith('ETA receipt search completed '):
+            #     reason = _('ETA receipt verification is pending for %(minutes)s minute(s) since the attempt. '
+            #         'Last check: %(last)s. Next check: %(next)s.', minutes=minutes, last=last_check, next=next_check)
+            #     action = _('Check ETA status to request a receipt lookup now. Automatic verification continues; '
+            #         'if no receipt can be established, Accounting or IT must review delivery before any resend.')
             if job.state in ('blocked', 'invalid', 'review', 'queued') and actions:
                 if any(word in lower for word in ('national id', 'receiver id', 'customer id', 'tax id')) or any(code.startswith('NI') for code in codes) or codes.intersection({'SF307', 'CF305'}):
                     reason = (_('This individual invoice is EGP 25,000 or more; ETA requires a valid 14-digit national ID, which is missing from the customer record.')
