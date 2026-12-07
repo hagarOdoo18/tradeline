@@ -625,11 +625,17 @@ class EtaJob(models.Model):
                 except EtaStopped:
                     return committed
                 job.invalidate_recordset()
-                job._defer_catalogue_lookup(pending)
-                if staff_operation is STAFF_SEND:
-                    client.staff_result = _('Product-code verification is continuing automatically. '
-                        'The ETA code-check request window is busy; the next check is in at least %s seconds. '
-                        'No new invoice was submitted during this check.', pending.retry_after)
+                manual_send = staff_operation is STAFF_SEND
+                if manual_send:
+                    job._defer_catalogue_lookup(pending, resume_staff_send=True)
+                else:
+                    job._defer_catalogue_lookup(pending)
+                if manual_send and job.state == 'review':
+                    env.ref('tradeline_eta_reliability.cron_eta_queue').sudo()._trigger(at=job.next_attempt)
+                    client.staff_result = _('Product-code verification is queued to resume automatically. '
+                        'No new invoice was submitted during this check.')
+                elif manual_send:
+                    client.staff_result = _('The ETA code-check request window was busy. Check the current invoice status.')
                 cr.commit()
                 env['ir.config_parameter'].sudo().set_param('tradeline_eta_reliability.last_processed_at', str(fields.Datetime.now()))
                 cr.commit()

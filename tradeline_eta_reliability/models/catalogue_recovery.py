@@ -1,6 +1,7 @@
 """Recover a code rejection only from scoped ETA publication and usage proof."""
 import hashlib
 import json
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
@@ -96,12 +97,12 @@ class EtaCatalogueRecovery(models.Model):
             cache_env.flush_all()
             cr.commit()
 
-    def _defer_catalogue_lookup(self, pending):
+    def _defer_catalogue_lookup(self, pending, *, resume_staff_send=False):
         self.ensure_one()
         now = fields.Datetime.now()
         due = max(self.next_attempt or now, now + timedelta(seconds=pending.retry_after))
         values = {'next_attempt': due}
-        if self.state == 'queued':
+        if self.state == 'queued' or (resume_staff_send and self._has_catalogue_rejection()):
             values.update(state='review', historical_review=True, historical_submission_verified=False)
         if not self.last_error and self.state != 'unknown':
             values['last_error'] = str(pending)
@@ -261,7 +262,11 @@ class EtaCatalogueRecovery(models.Model):
         if not lines or any(str(line.get('itemType', '')).lower() != 'egs' or not line.get('itemCode') for line in lines):
             return False
         proofs = []
-        for code in sorted({line['itemCode'] for line in lines}):
+        # Resolve the specific rejection first. With many lines the manual
+        # budget can otherwise expire repeatedly on already-approved products.
+        rejected = set(re.findall(r'ItemCode \[([^\]]+)\]',
+                                  json.dumps(receipt.get('validationResults') or {}), flags=re.IGNORECASE))
+        for code in sorted({line['itemCode'] for line in lines}, key=lambda code: (code not in rejected, code)):
             if not self._catalogue_code_approved(client, code):
                 return False
             _scope, key = self._catalogue_cache_key(code)
