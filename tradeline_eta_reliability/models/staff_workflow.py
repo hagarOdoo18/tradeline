@@ -307,6 +307,26 @@ class EtaStaffJob(models.Model):
         return {'type': 'ir.actions.act_window', 'name': _('Customer details'),
                 'res_model': 'res.partner', 'res_id': self.move_id.partner_id.id, 'view_mode': 'form'}
 
+    def _has_catalogue_rejection(self):
+        self.ensure_one()
+        move = self.move_id
+        return (self.state in ('blocked', 'invalid') and move.e_invoice_uuid
+                and move.e_invoice_status == 'Invalid' and 'CV302' in (self.last_error or ''))
+
+    def _defer_staff_send(self):
+        """Give a send blocked by the company lane a durable queue handoff."""
+        if not self._immediate_dispatch_enabled() or self.move_id.state != 'posted':
+            return False
+        if self._has_catalogue_rejection():
+            self.env.cr.execute('SELECT pg_try_advisory_xact_lock(741180,%s)', [self.id])
+            if not self.env.cr.fetchone()[0]:
+                return False
+            self.invalidate_recordset()
+            if self._has_catalogue_rejection() and self.move_id.state == 'posted':
+                self.write({'state': 'review', 'historical_review': True,
+                            'historical_submission_verified': False})
+        return self._request_priority_dispatch()
+
     def _staff_prepare_send(self):
         self.ensure_one()
         now = fields.Datetime.now()
@@ -320,8 +340,7 @@ class EtaStaffJob(models.Model):
         # An EGS code can be approved at ETA without changing the invoice's
         # itemCode. Verify that entitlement through the full receipt route;
         # the single-receipt gate requires a changed document body.
-        if (self.state == 'invalid' and self.move_id.e_invoice_uuid
-                and self.move_id.e_invoice_status == 'Invalid' and 'CV302' in (self.last_error or '')):
+        if self._has_catalogue_rejection():
             self.historical_review = True
         if self.state != 'unknown' and (self._has_authority_duplicate_review() or self.historical_review
                 or self.state in ('blocked', 'invalid') and self.historical_fingerprint
@@ -400,6 +419,8 @@ class EtaStaffJob(models.Model):
         company_id = self.company_id.id
         self.env.cr.execute('SELECT pg_try_advisory_lock(741182,%s)', [company_id])
         if not self.env.cr.fetchone()[0]:
+            if mode == 'send' and self._defer_staff_send():
+                return True, _('Another manual ETA operation is running. This invoice has priority in the automatic queue and will continue as soon as it can be processed safely.')
             return False, _('Another manual ETA operation is running for this company. Retry shortly.')
         client = None
         operations = 0

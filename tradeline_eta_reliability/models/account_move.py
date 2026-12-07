@@ -88,6 +88,10 @@ class AccountMove(models.Model):
         if any(m.state != 'posted' or m.move_type not in ('out_invoice', 'out_refund') for m in self):
             raise UserError(_('Only posted customer invoices and credit notes can be queued for ETA.'))
         self.check_access('write')
+        if len(self) == 1:
+            job = self.eta_job_ids.sudo()
+            if job and job._has_catalogue_rejection():
+                return self.action_eta_send_now()
         for move in self.filtered(lambda m: m.e_invoice_uuid and m.e_invoice_status == 'Invalid'):
             move._eta_queue_corrected_document()
         self._eta_enqueue(reconcile=True)

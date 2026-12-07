@@ -469,6 +469,39 @@ class TestEtaStaffWorkflow(TransactionCase):
             finally:
                 other.execute('SELECT pg_advisory_unlock(741182,%s)', [self.company.id])
 
+    def test_busy_manual_lane_queues_guarded_catalogue_recheck(self):
+        move = self.invoice()
+        job = move.eta_job_ids
+        self.env.ref('tradeline_eta_reliability.cron_eta_queue').active = True
+        deadline = fields.Datetime.now() + timedelta(seconds=30)
+        move.write({'e_invoice_uuid': 'original-rejection', 'e_invoice_status': 'Invalid',
+                    'e_invoice_sent': True, 'e_invoice_date': fields.Datetime.now()})
+        job.write({'state': 'invalid', 'attempts': 1, 'last_error': '{"errorCode":"CV302"}',
+                   'payload': 'retained-signed-request', 'next_attempt': deadline,
+                   'authority_retry_at': deadline})
+        with self.env.registry.cursor() as other:
+            other.execute('SELECT pg_advisory_lock(741182,%s)', [self.company.id])
+            try:
+                done, message = job._staff_dispatch('send')
+            finally:
+                other.execute('SELECT pg_advisory_unlock(741182,%s)', [self.company.id])
+        self.assertTrue(done)
+        self.assertIn('priority in the automatic queue', message)
+        self.assertEqual((job.state, job.staff_state), ('review', 'invalid'))
+        self.assertEqual((job.attempts, job.payload), (1, 'retained-signed-request'))
+        self.assertEqual((job.authority_retry_at, job.next_attempt), (deadline, deadline))
+        self.assertEqual(move.e_invoice_uuid, 'original-rejection')
+        job.next_attempt = False
+        self.assertEqual(self.Job._priority_dispatch_candidate('all'), job)
+
+    def test_invoice_toolbar_uses_same_guarded_catalogue_send(self):
+        move = self.invoice()
+        move.write({'e_invoice_uuid': 'original-rejection', 'e_invoice_status': 'Invalid'})
+        move.eta_job_ids.write({'state': 'invalid', 'last_error': '{"errorCode":"CV302"}'})
+        with patch.object(type(move), 'action_eta_send_now', return_value={'tag': 'same-flow'}) as send:
+            self.assertEqual(move.action_send_electronic_invoice(), {'tag': 'same-flow'})
+        send.assert_called_once()
+
     def test_client_initialization_failure_releases_the_manual_company_lock(self):
         job = self.invoice().eta_job_ids
         with patch(MODULE + '.EtaClient', side_effect=EtaError('Select an ETA environment.')), \

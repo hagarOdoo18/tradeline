@@ -325,6 +325,31 @@ class TestCatalogueBudget(TransactionCase):
         self.assertEqual(before, (self.job.move_id.invoice_date, self.job.move_id.date, self.job.move_id.amount_total,
                   self.job.move_id.e_invoice_json, self.job.payload, self.job.attempts))
 
+    def test_manual_catalogue_pending_rearms_the_rejected_job_after_rollback(self):
+        self.job.move_id.write({'e_invoice_uuid': 'original-rejection', 'e_invoice_status': 'Invalid'})
+        self.job.write({'state': 'invalid', 'last_error': '{"errorCode":"CV302"}',
+                        'payload': 'retained-signed-request', 'attempts': 1})
+        self.job._defer_catalogue_lookup(EtaCataloguePending(9, 'usage'), resume_staff_send=True)
+        self.assertEqual(self.job.state, 'review')
+        self.assertTrue(self.job.historical_review)
+        self.assertEqual((self.job.payload, self.job.attempts), ('retained-signed-request', 1))
+        self.assertEqual(self.job.move_id.e_invoice_uuid, 'original-rejection')
+        self.assertGreater(self.job.next_attempt, fields.Datetime.now())
+        self.assertFalse(self.job._catalogue_continuation_candidate('all') & self.job)
+        with patch('odoo.addons.tradeline_eta_reliability.models.catalogue_recovery.fields.Datetime.now',
+                   return_value=self.job.next_attempt):
+            self.assertEqual(self.job._catalogue_continuation_candidate('all'), self.job)
+
+    def test_catalogue_first_checks_exact_code_named_in_rejection(self):
+        doc = {'invoiceLines': [{'itemType': 'EGS', 'itemCode': item}
+                                for item in ('A-approved', 'Z-rejected')]}
+        receipt = {'validationResults': {'details': [{'errorCode': 'CV302',
+            'error': 'ItemCode [Z-rejected] does not exist in CodeType [egs]'}]}}
+        client = MagicMock()
+        with patch.object(type(self.job), '_catalogue_code_approved', return_value=False) as approved:
+            self.assertFalse(self.job._catalogue_rejection_resolved(client, doc, doc, receipt))
+        approved.assert_called_once_with(client, 'Z-rejected')
+
     def test_continuation_can_resume_beyond_the_ordinary_review_page(self):
         self.marker()
         with patch.object(type(self.job), '_due_jobs', return_value=[]):
