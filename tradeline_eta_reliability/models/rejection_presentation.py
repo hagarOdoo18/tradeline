@@ -152,7 +152,9 @@ class EtaReviewRejectionPresentation(models.Model):
                     corrections.append(_('Review and correct the reported invoice, customer or product issue.'))
                 job.staff_summary = _('ETA rejected an earlier submission. %s', ' '.join(reasons))
                 job.required_action = ' '.join(corrections) + ' ' + _(
-                    'Then use Sync invoice. It checks existing ETA receipts before sending a corrected version when safe.')
+                    'Save the correction to request automatic rechecking. '
+                    'Then use Sync invoice only if a manual check is needed. '
+                    'It checks existing ETA receipts before sending a corrected version when safe.')
             elif job.staff_state == 'blocked' and job._review_local_source_hold():
                 job.staff_summary = _('Invoice data needs correction before ETA processing can continue. This is a local data check, not a confirmed ETA rejection.')
                 job.required_action = _('Correct the missing product code or customer identification shown in the recorded issue. '
@@ -166,7 +168,8 @@ class EtaReviewRejectionPresentation(models.Model):
         self.flush_model(['state','staff_state'])
         last_id = scanned = changed = 0
         while True:
-            self.env.cr.execute("""SELECT id FROM tradeline_eta_job WHERE state IN ('review','queued') AND id>%s
+            self.env.cr.execute("""SELECT id FROM tradeline_eta_job
+                WHERE state IN ('review','queued','blocked','invalid') AND id>%s
                 ORDER BY id LIMIT 250 FOR UPDATE SKIP LOCKED""", [last_id])
             ids = [row[0] for row in self.env.cr.fetchall()]
             if not ids:

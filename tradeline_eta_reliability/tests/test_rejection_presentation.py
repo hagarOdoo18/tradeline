@@ -102,6 +102,21 @@ class TestEtaRejectionPresentation(TransactionCase):
         self.assertEqual(job.move_id.e_invoice_status, 'Invalid')
         self.assertFalse(job.attempts)
 
+    def test_existing_approval_conflict_is_review_not_a_stale_invalid_mirror(self):
+        job = self.review_job()
+        self.rejection(job)
+        for state in ('blocked', 'invalid'):
+            for reason in (
+                    'Existing Valid receipt differs from posted source: receiver.name. Reconcile these fields; nothing was resubmitted.',
+                    'Multiple currently Valid ETA receipts use this invoice number; Finance must reconcile them.',
+                    'This invoice number is repeated across Odoo companies using the same ETA taxpayer and environment.',
+                    'An authority receipt does not match this invoice number and UUID.'):
+                job.write({'state': state, 'last_error': reason})
+                before = job.read(['state', 'attempts', 'payload', 'payload_hash', 'next_attempt'])
+                self.assertEqual(job.staff_state, 'blocked')
+                self.assertEqual(job.move_id.e_invoice_status, 'Invalid')
+                self.assertEqual(job.read(list(before[0])), before)
+
     def test_old_invalid_receipt_cannot_hide_a_newer_unconfirmed_attempt(self):
         job = self.review_job(); self.rejection(job,latest=True)
         job.move_id.e_invoice_date = job.attempted_at-timedelta(days=1)
