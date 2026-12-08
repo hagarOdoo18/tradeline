@@ -82,6 +82,16 @@ class EtaStaffJob(models.Model):
                  'first_submission_candidate', 'receipt_reconciliation_required', 'correction_priority_at')
     def _compute_staff_display_state(self):
         for job in self:
+            if job.state in ('blocked', 'invalid') and (job.last_error or '').startswith((
+                    'Existing Valid receipt differs from posted source:',
+                    'Multiple currently Valid ETA receipts',
+                    'This invoice number is repeated across Odoo companies',
+                    'An authority receipt does not match this invoice number and UUID.',
+                    'Native and custom ETA receipts differ;')):
+                # A stale Invalid mirror must not relabel a discovered approval
+                # or receipt conflict as customer data awaiting correction.
+                job.staff_state = 'blocked'
+                continue
             if job.state not in ('review', 'unknown'):
                 job.staff_state = 'invalid' if job._staff_has_confirmed_rejection() else job.state
                 continue

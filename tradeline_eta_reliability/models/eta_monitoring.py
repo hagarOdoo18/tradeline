@@ -230,7 +230,7 @@ class EtaJobMonitoring(models.Model):
                 action = _('The worker checks for an existing ETA receipt before retrying the retained signed request. No manual resubmission is needed.')
             elif job.state == 'unknown':
                 reason = detail or _('The submission outcome is uncertain; a reliable ETA receipt has not been matched.')
-                action = _('Reconcile the existing ETA outcome first. Automatic checks continue; do not blindly resend.')
+                action = _('Use Check ETA status to reconcile the existing outcome. Automatic checks continue; do not blindly resend.')
             elif job.state == 'accepted':
                 reason = (_('ETA received this invoice; status checking is delayed: %s', detail)
                           if detail else _('ETA acknowledged this invoice %(minutes)s minute(s) ago and is processing validation. '
