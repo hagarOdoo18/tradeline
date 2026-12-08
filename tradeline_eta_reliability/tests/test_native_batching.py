@@ -391,6 +391,33 @@ class TestNativeBatching(TransactionCase):
                 self.assertEqual(self.Job._cron_process(), 1)
             self.assertEqual(run.calls, [expected.id])
 
+    def test_overdue_sends_and_slow_receipts_alternate_across_callbacks(self):
+        queued = self.fake_jobs(1, 'queued')[0]
+        queued.historical_fingerprint = 'verified-earlier'
+        queued.create_date = fields.Datetime.now() - timedelta(hours=6)
+        queued.historical_reviewed_at = fields.Datetime.now() - timedelta(hours=5)
+        unknown = self.fake_jobs(1, 'unknown')[0]
+        unknown.id = 2
+        params = self.env['ir.config_parameter'].sudo()
+        params.set_param('tradeline_eta_reliability.native_dispatch_next_class', 'queued')
+        # Simulate a live unresolved result that never leaves the due page.
+        # Each operation consumes a full callback, so in-memory turns fail.
+        for expected in (queued, unknown, queued, unknown):
+            with self.native_harness([unknown, queued], processor=lambda job: True, seconds=9) as run:
+                self.assertEqual(self.Job._cron_process(), 1)
+            self.assertEqual(run.calls, [expected.id])
+
+    def test_overdue_send_reservation_honors_retry_deadlines(self):
+        queued = self.fake_jobs(1, 'queued')[0]
+        queued.historical_fingerprint = 'verified-earlier'
+        queued.create_date = fields.Datetime.now() - timedelta(hours=6)
+        queued.next_attempt = fields.Datetime.now() + timedelta(minutes=10)
+        unknown = self.fake_jobs(1, 'unknown')[0]
+        unknown.id = 2
+        with self.native_harness([queued, unknown], seconds=9) as run:
+            self.assertEqual(self.Job._cron_process(), 1)
+        self.assertEqual(run.calls, [unknown.id])
+
     def test_busy_receipt_job_does_not_advance_persistent_priority(self):
         unknown = self.fake_jobs(1, 'unknown')[0]
         parameters = self.env['ir.config_parameter'].sudo()

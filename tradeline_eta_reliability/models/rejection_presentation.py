@@ -18,7 +18,7 @@ def review_dependencies(model):
         'move_id.e_invoice_date', 'move_id.e_invoice_sent', 'move_id.partner_id.vat',
         'move_id.partner_id.company_type', 'move_id.invoice_line_ids.product_id',
         'move_id.amount_total', 'move_id.amount_total_signed', 'move_id.currency_id',
-        'create_date', 'next_attempt', 'issue_date_policy']
+        'create_date', 'next_attempt', 'issue_date_policy', 'correction_priority_at']
     for name in ('e_invoicing_code', 'code_type'):
         if name in model.env['product.product']._fields:
             depends.append('move_id.invoice_line_ids.product_id.' + name)
@@ -32,7 +32,7 @@ class EtaReviewRejectionPresentation(models.Model):
     def _review_confirmed_rejection_sql(self):
         """Metadata only. A newer send cannot borrow an older Invalid receipt."""
         return SQL("""(
-            label_job.state='review'
+            label_job.state IN ('review','queued')
             AND label_job.duplicate_retry_at IS NULL
             AND COALESCE(label_job.duplicate_payload_hash,'')=''
             AND COALESCE(label_job.last_error,'') NOT LIKE %s
@@ -71,7 +71,7 @@ class EtaReviewRejectionPresentation(models.Model):
                                              'l10n_eg_uuid', 'e_invoice_date'])
         self.env.cr.execute(SQL("""SELECT label_job.id, CASE WHEN %s THEN 'invalid' ELSE 'review' END
             FROM tradeline_eta_job label_job JOIN account_move label_move ON label_move.id=label_job.move_id
-            WHERE label_job.id IN %s AND label_job.state='review'""",
+            WHERE label_job.id IN %s AND label_job.state IN ('review','queued')""",
             self._review_confirmed_rejection_sql(), tuple(self.ids)))
         return dict(self.env.cr.fetchall())
 
@@ -114,10 +114,11 @@ class EtaReviewRejectionPresentation(models.Model):
     @api.depends(review_dependencies)
     def _compute_staff_display_state(self):
         super()._compute_staff_display_state()
-        reviews = self.filtered(lambda job: job.state == 'review')
+        reviews = self.filtered(lambda job: job.state in ('review', 'queued'))
         labels = reviews._review_rejection_labels()
         for job in reviews:
-            if labels.get(job.id) == 'invalid':
+            if labels.get(job.id) == 'invalid' and not (
+                    job.correction_priority_at and job.staff_state == 'queued'):
                 job.staff_state = 'invalid'
             elif job.staff_state == 'blocked' and not (
                     job.attempts or job.attempted_at or job.payload_hash or job.submission_uuid
@@ -133,7 +134,7 @@ class EtaReviewRejectionPresentation(models.Model):
     @api.depends(lambda model: review_dependencies(model) + ['staff_state'])
     def _compute_monitoring(self):
         super()._compute_monitoring()
-        for job in self.filtered(lambda record: record.state == 'review'):
+        for job in self.filtered(lambda record: record.state in ('review', 'queued')):
             if job.staff_state == 'invalid':
                 _detail, codes = error_details(job.last_error or job.move_id.e_invoice_issue)
                 reasons, corrections = [], []
@@ -165,7 +166,7 @@ class EtaReviewRejectionPresentation(models.Model):
         self.flush_model(['state','staff_state'])
         last_id = scanned = changed = 0
         while True:
-            self.env.cr.execute("""SELECT id FROM tradeline_eta_job WHERE state='review' AND id>%s
+            self.env.cr.execute("""SELECT id FROM tradeline_eta_job WHERE state IN ('review','queued') AND id>%s
                 ORDER BY id LIMIT 250 FOR UPDATE SKIP LOCKED""", [last_id])
             ids = [row[0] for row in self.env.cr.fetchall()]
             if not ids:

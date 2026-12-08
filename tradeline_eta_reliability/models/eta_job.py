@@ -333,6 +333,8 @@ class EtaJob(models.Model):
             if self.attempted_at and checked - self.attempted_at >= RECEIPT_RECONCILIATION_AGE:
                 self._hold_unconfirmed_receipt()
             return
+        # A partial/conflicting lookup is not progress or permission to resend.
+        # Keep GET-only reconciliation, but yield the lane until its next check.
         self._delay('Submission outcome needs reconciliation. No duplicate was sent.', seconds=900, state='unknown')
         if (self.attempted_at and self.failures >= 3
                 and scan_end - self.attempted_at >= RECEIPT_RECONCILIATION_AGE):
@@ -754,6 +756,14 @@ class EtaJob(models.Model):
         uncertain = [job for job in due if job.state == 'unknown']
         stale = [job for job in due if job.state == 'accepted'
                  and (not job.checked_at or job.checked_at < now - timedelta(minutes=5))]
+        overdue_sends = [job for job in due if job.state == 'queued'
+                         and job.create_date <= now - timedelta(minutes=5)]
+        if overdue_sends and params.get_param(
+                'tradeline_eta_reliability.native_dispatch_next_class', 'queued') == 'queued':
+            # Receipt reconciliation must never authorize another POST, but
+            # it must not consume every turn either. Persist the alternation
+            # across callbacks: one slow GET can use the entire soft budget.
+            return min(overdue_sends, key=lambda job: (job.create_date, job.id))
         if uncertain or stale:
             # A slow uncertainty search may consume a whole callback. Persist
             # the turn so repeated callbacks cannot starve receipt validation.
@@ -860,6 +870,8 @@ class EtaJob(models.Model):
                 if company.id not in clients:
                     clients[company.id] = EtaClient(company)
                 client = clients[company.id]
+                dispatch_class = ('receipt' if job.state == 'queued' else 'queued'
+                                  if job.state in ('unknown', 'accepted') else None)
                 review_class = ('null' if job.next_attempt else 'dated') if job.state == 'review' else None
                 receipt_class = ('accepted' if job.state == 'unknown' else 'unknown') if job.state in ('unknown', 'accepted') else None
                 job_id = job.id
@@ -869,6 +881,10 @@ class EtaJob(models.Model):
                 self.env.cr.rollback()
                 if self._process_id(job_id, client):
                     processed += 1
+                    if dispatch_class:
+                        self.env['ir.config_parameter'].sudo().set_param(
+                            'tradeline_eta_reliability.native_dispatch_next_class', dispatch_class)
+                        self.env.cr.commit()
                     if review_class:
                         self.env['ir.config_parameter'].sudo().set_param(
                             'tradeline_eta_reliability.native_review_last_at', fields.Datetime.now())

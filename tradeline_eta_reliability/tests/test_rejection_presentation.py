@@ -84,6 +84,24 @@ class TestEtaRejectionPresentation(TransactionCase):
         self.assertIn('checks existing ETA receipts',job.required_action)
         self.assertEqual(job.state,'review'); self.assertTrue(job.historical_review)
 
+    def test_queued_historical_recheck_cannot_disguise_a_recorded_rejection(self):
+        job = self.review_job()
+        self.rejection(job, latest=True)
+        job.state = 'queued'
+        before = job.read(['state', 'attempts', 'attempted_at', 'payload', 'payload_hash', 'next_attempt'])
+        self.assertEqual(job.staff_state, 'invalid')
+        self.assertIn('earlier submission', job.staff_summary)
+        self.assertEqual(job.read(list(before[0])), before)
+
+    def test_source_correction_priority_shows_waiting_without_clearing_old_receipt(self):
+        job = self.review_job()
+        self.rejection(job)
+        job.correction_priority_at = fields.Datetime.now()
+        self.assertEqual(job.staff_state, 'queued')
+        self.assertEqual(job.move_id.e_invoice_uuid, 'current-rejected-receipt')
+        self.assertEqual(job.move_id.e_invoice_status, 'Invalid')
+        self.assertFalse(job.attempts)
+
     def test_old_invalid_receipt_cannot_hide_a_newer_unconfirmed_attempt(self):
         job = self.review_job(); self.rejection(job,latest=True)
         job.move_id.e_invoice_date = job.attempted_at-timedelta(days=1)

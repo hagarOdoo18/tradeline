@@ -658,6 +658,9 @@ class TestEtaReliability(TransactionCase):
         job._refresh(client)
         self.assertEqual(job.state, 'unknown')
         self.assertFalse(move.e_invoice_uuid)
+        self.assertGreaterEqual(job.next_attempt, fields.Datetime.now() + timedelta(seconds=895))
+        self.assertEqual(job.failures, 1)
+        self.assertTrue(all(call.args[0] == 'GET' for call in client.request.call_args_list))
 
     def test_wrong_identity_cannot_mark_valid(self):
         move = self.invoice()
