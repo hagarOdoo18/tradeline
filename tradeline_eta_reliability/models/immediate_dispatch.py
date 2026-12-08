@@ -36,6 +36,13 @@ def dispatch_after_commit(registry, uid, job_ids, priority_request_ids=None):
 class EtaImmediateDispatch(models.Model):
     _inherit = 'tradeline.eta.job'
 
+    correction_priority_at = fields.Datetime(readonly=True, copy=False, index='btree_not_null')
+
+    def write(self, vals):
+        if vals.get('state') in ('accepted', 'valid', 'invalid', 'blocked'):
+            vals = dict(vals, correction_priority_at=False)
+        return super().write(vals)
+
     @api.model
     def _immediate_dispatch_enabled(self):
         try:
@@ -78,7 +85,7 @@ class EtaImmediateDispatch(models.Model):
         except (ValueError, TypeError, KeyError):
             return False
 
-    def _request_priority_dispatch(self):
+    def _request_priority_dispatch(self, *, immediate=True):
         """A click changes scheduling priority, never a retry or uncertainty gate."""
         if not self._immediate_dispatch_enabled():
             return False
@@ -110,7 +117,8 @@ class EtaImmediateDispatch(models.Model):
         if active:
             # Register the direct attempt first. Waking an idle cron before it
             # would race for the same transport and could start maintenance.
-            active._schedule_immediate_dispatch(priority_request_ids=requests.ids)
+            if immediate:
+                active._schedule_immediate_dispatch(priority_request_ids=requests.ids)
             self.env.ref('tradeline_eta_reliability.cron_eta_queue').sudo()._trigger()
         return bool(active)
 
@@ -147,7 +155,13 @@ class EtaImmediateDispatch(models.Model):
         # A continuous backlog of stale status polls must not starve an
         # explicit send request. Fresh invoices, uncertain outcomes and newly
         # verified submissions above still retain their protective precedence.
-        return self._priority_dispatch_candidate(kind) or ordinary
+        correction = self.sudo().search(self._native_due_domain(kind, now) + [
+            ('correction_priority_at', '!=', False), ('move_id.state', '=', 'posted'),
+            '|', ('authority_retry_at', '=', False), ('authority_retry_at', '<=', now),
+            '|', ('company_id.eta_authority_retry_at', '=', False),
+                 ('company_id.eta_authority_retry_at', '<=', now),
+        ], order='correction_priority_at, id', limit=1)
+        return self._priority_dispatch_candidate(kind) or correction or ordinary
 
     def _dispatch_immediately(self, *, correction=False):
         """Bounded work on committed jobs; native scheduling remains the fallback."""

@@ -401,7 +401,8 @@ class EtaHistoricalRecovery(models.Model):
                                          job.authority_retry_at, job.duplicate_retry_at)))
             if job.state == 'unknown':
                 job.write({'receipt_recheck_pending': True, 'receipt_recheck_source_at': fields.Datetime.now(),
-                           'next_attempt': deadline})
+                           'next_attempt': deadline,
+                           'correction_priority_at': job.correction_priority_at or fields.Datetime.now()})
                 activated |= job
                 continue
             try:
@@ -415,7 +416,8 @@ class EtaHistoricalRecovery(models.Model):
                             'current_fingerprint': fingerprint, 'prior_error': job.last_error,
                             'source_last_editor': job.move_id.write_uid.id, 'at': str(fields.Datetime.now())}).encode(), 'public': False})
                     job.write({'state': 'review', 'historical_review': True, 'historical_submission_verified': False,
-                               'historical_fingerprint': fingerprint, 'next_attempt': deadline})
+                               'historical_fingerprint': fingerprint, 'next_attempt': deadline,
+                               'correction_priority_at': job.correction_priority_at or fields.Datetime.now()})
                     activated |= job
                 else:
                     job.historical_reviewed_at = fields.Datetime.now()

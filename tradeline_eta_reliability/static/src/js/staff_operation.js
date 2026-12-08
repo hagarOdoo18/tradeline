@@ -6,7 +6,7 @@ registry.category("actions").add("tradeline_eta_staff_operation", async (env, ac
     const { invoice_id, request_id, mode } = action.params;
     const remove = env.services.notification.add(
         mode === "send"
-            ? _t("Checking and sending this invoice to ETA now.")
+            ? _t("Send requested. Checking the invoice and ETA availability now.")
             : _t("Checking this invoice with ETA. This action does not send an invoice."),
         { title: mode === "send" ? _t("Send to ETA now") : _t("Check ETA status"), sticky: true, type: "info" }
     );

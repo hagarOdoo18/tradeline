@@ -10,7 +10,7 @@ import psycopg2
 import pytz
 import requests
 
-from odoo import api, fields, models, _
+from odoo import SUPERUSER_ID, api, fields, models, _
 from odoo.exceptions import AccessError, UserError
 
 from .client import EtaClient, EtaError, EtaCataloguePending, MAX_RETRY_SECONDS, SUBMISSION_PATH
@@ -229,7 +229,7 @@ class EtaJob(models.Model):
         # Keep the uncertain transport state and retained request. Explicit
         # checks still reconcile it, while regular cron skips this hold.
         self.write({'receipt_reconciliation_required': True, 'receipt_recheck_pending': False,
-                    'next_attempt': False})
+                    'next_attempt': False, 'correction_priority_at': False})
 
     def _refresh(self, client, *, apply_receipt=None):
         self.ensure_one()
@@ -358,7 +358,10 @@ class EtaJob(models.Model):
 
     def _prepare(self):
         self.ensure_one()
-        move = self.move_id.with_company(self.company_id)
+        # The owned queue worker can have a branch editor's UID even under
+        # sudo. Keep that UID for job audit, and use the service account just
+        # for Ahmed's guarded internal preparation/signing calls.
+        move = self.move_id.with_user(SUPERUSER_ID).with_company(self.company_id)
         if not move.invoice_date:
             raise UserError(_('Set the invoice date before ETA submission.'))
         duration = int(self.env['ir.config_parameter'].sudo().get_param(

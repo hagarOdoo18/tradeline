@@ -2,7 +2,7 @@
 import logging
 from functools import partial
 
-from odoo import api, models
+from odoo import api, fields, models
 
 _logger = logging.getLogger(__name__)
 
@@ -31,15 +31,15 @@ def dispatch_correction_after_commit(registry, uid, source_edit):
             jobs = Job._requeue_changed_historical(source_edit=source_edit)
             if not jobs:
                 return
+            now = fields.Datetime.now()
+            due_at = min(max(filter(None, (now, job.next_attempt, job.authority_retry_at,
+                                          job.company_id.eta_authority_retry_at)))
+                         for job in jobs)
+            env.ref('tradeline_eta_reliability.cron_eta_queue').sudo()._trigger(at=due_at)
             # Make the change durable before the ordinary isolated job worker
             # inspects it. No ETA request runs in the invoice save transaction.
             cr.commit()
             jobs._dispatch_immediately(correction=True)
-            cr.rollback()
-            env.invalidate_all()
-            due = Job.search([('id', 'in', jobs.ids)] + Job._native_due_domain())
-            if due and not due._request_priority_dispatch() and Job._immediate_dispatch_enabled():
-                env.ref('tradeline_eta_reliability.cron_eta_queue').sudo()._trigger()
     except Exception as exc:
         _logger.warning('ETA correction dispatch deferred (%s); scheduled recovery remains active',
                         type(exc).__name__)
