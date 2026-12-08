@@ -1,5 +1,16 @@
 # Reliable ETA processing
 
+## Approved issue-time serialization (18.0.1.0.67)
+
+For documents with recorded current-issue-time approval, a final local formatting
+hook puts the worker's frozen UTC timestamp into Ahmed's JSON before canonicalization
+and signing. It does not change the invoice's accounting date, amounts, identity
+or unapproved date treatment. Preparation and final preflight also require the
+signed payload's exact issue time to equal that approved frozen value; a legacy
+midnight signature is held rather than edited or posted. Receipt reconciliation,
+the signer digest check, durable attempt markers and retry deadlines are unchanged.
+Installing this release does not requeue or resend existing invoices.
+
 ## Fair queue and truthful waiting labels (18.0.1.0.66)
 
 Due queued documents older than five minutes alternate with receipt work across

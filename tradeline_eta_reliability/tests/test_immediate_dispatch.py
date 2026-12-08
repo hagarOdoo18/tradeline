@@ -1,4 +1,7 @@
 import json
+import base64
+import hashlib
+from asn1crypto import cms
 from contextlib import ExitStack, contextmanager
 from datetime import timedelta
 from functools import partial
@@ -13,6 +16,7 @@ from odoo.tests.common import new_test_user
 from ..models.correction_dispatch import dispatch_correction_after_commit
 from ..models.immediate_dispatch import PRIORITY_REQUEST_NAME, dispatch_after_commit
 from ..models.processing_window import EtaStopped
+from ..models.account_move import AccountMove
 
 MODULE = 'odoo.addons.tradeline_eta_reliability.models.immediate_dispatch'
 
@@ -151,6 +155,78 @@ class TestImmediateDispatch(TransactionCase):
             self.assertEqual(job._dispatch_immediately(correction=True), 3)
         self.assertEqual(harness.calls, job.ids * 3)
         self.assertEqual(job.state, 'accepted')
+
+    def test_approved_issue_time_reaches_real_json_canonical_and_signature(self):
+        move = self.invoice()
+        job = move.eta_job_ids
+        job.action_approve_current_issue_date()
+        frozen = fields.Datetime.now().replace(hour=22, minute=26, second=1, microsecond=0)
+        expected = frozen.strftime('%Y-%m-%dT%H:%M:%SZ')
+        before = move.read(['invoice_date', 'date', 'amount_total', 'amount_tax', 'line_ids'])
+        shape = len(move._get_eta_invoice_lines())
+        lines = ([], 0, 100, 100) + (({},) if shape == 5 else ())
+
+        def signer(*args, **kwargs):
+            self.assertIn('"DATETIMEISSUED""%s"' % expected, move.e_invoice_canonical)
+            digest = hashlib.sha256(move.e_invoice_canonical.encode()).digest()
+            signature = cms.ContentInfo({'content_type': 'signed_data', 'content': {
+                'version': 'v3', 'digest_algorithms': [{'algorithm': 'sha256'}],
+                'encap_content_info': {'content_type': 'data'}, 'signer_infos': [{
+                    'version': 'v3', 'sid': {'subject_key_identifier': b'issue-time-qa'},
+                    'digest_algorithm': {'algorithm': 'sha256'},
+                    'signed_attrs': [{'type': 'message_digest', 'values': [digest]}],
+                    'signature_algorithm': {'algorithm': 'rsassa_pkcs1v15'}, 'signature': b'qa-only'}]}})
+            return SimpleNamespace(status_code=200, text=base64.b64encode(signature.dump()).decode())
+
+        with patch.object(AccountMove, '_check_extra_fields', autospec=True,
+                          side_effect=lambda _move, document: document), \
+                patch.object(type(move), '_get_eta_invoice_lines', return_value=lines), \
+                patch.object(type(move), '_get_eta_personal_details', return_value={'address': {}}), \
+                patch.object(type(move), '_get_eta_tax_totals', return_value=[]), \
+                patch.object(type(move), 'inv_type', '', create=True), \
+                patch.object(type(move), 'reference_number', '', create=True), \
+                patch('odoo.addons.tradeline_eta_reliability.models.account_move.requests.get',
+                      side_effect=signer) as signing, \
+                patch.object(fields.Datetime, 'now', return_value=frozen):
+            job._prepare()
+        document = json.loads(job.payload)['documents'][0]
+        self.assertEqual(document['dateTimeIssued'], expected)
+        self.assertTrue(move._eta_validate_signature_digest(document['signatures'][0]['value']))
+        self.assertEqual(job.current_issue_datetime, frozen)
+        self.assertEqual(move.read(list(before[0])), before)
+        signing.assert_called_once()
+        self.assertFalse(job.attempts or job.attempted_at)
+
+    def test_cached_wrong_approved_time_cannot_reach_transport_or_change_retry_gates(self):
+        move = self.invoice()
+        job = move.eta_job_ids
+        job.action_approve_current_issue_date()
+        frozen = fields.Datetime.now().replace(hour=22, minute=26, second=1, microsecond=0)
+        payload = json.dumps({'documents': [{'internalID': move.name,
+            'dateTimeIssued': frozen.replace(minute=0, second=0).strftime('%Y-%m-%dT%H:%M:%SZ'),
+            'signatures': [{'value': 'retained-legacy-signature'}]}]})
+        deadline = fields.Datetime.now() + timedelta(minutes=10)
+        job.write({'current_issue_datetime': frozen, 'payload': payload,
+                   'payload_hash': hashlib.sha256(payload.encode()).hexdigest(),
+                   'authority_retry_at': deadline, 'next_attempt': deadline})
+        keep = ['payload', 'payload_hash', 'attempts', 'attempted_at', 'next_attempt', 'authority_retry_at']
+        before = job.read(keep)
+        client = MagicMock()
+        with self.assertRaisesRegex(UserError, 'approved ETA issue time'):
+            job._preflight_submission(client)
+        self.assertEqual(job.read(keep), before)
+        client.request.assert_not_called()
+
+    def test_issue_time_override_requires_approval_and_leaves_invoice_policy_unchanged(self):
+        move = self.invoice()
+        legacy = {'dateTimeIssued': '2026-12-08T00:00:00Z'}
+        with patch.object(AccountMove, '_check_extra_fields', autospec=True,
+                          side_effect=lambda _move, document: document):
+            self.assertEqual(move._check_extra_fields(dict(legacy)), legacy)
+            move.eta_job_ids.write({'issue_date_policy': 'current',
+                                   'current_issue_datetime': fields.Datetime.now()})
+            with self.assertRaisesRegex(UserError, 'Approve the current ETA issue date'):
+                move._check_extra_fields(dict(legacy))
 
     def test_branch_origin_does_not_block_owned_preview_or_preparation(self):
         move = self.invoice()
