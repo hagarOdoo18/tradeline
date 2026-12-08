@@ -61,6 +61,10 @@ class TestNativeBatching(TransactionCase):
         self.cron = self.env.ref('tradeline_eta_reliability.cron_eta_queue')
         self.cron.write({'active': True, 'nextcall': fields.Datetime.now() + timedelta(minutes=1)})
         self.env['ir.config_parameter'].sudo().set_param('tradeline_eta_reliability.enabled_database', self.env.cr.dbname)
+        # Scheduler-health fixtures must not depend on a reused QA database's
+        # retained alert-cohort date, including around UTC/Cairo midnight.
+        self.env['ir.config_parameter'].sudo().set_param(
+            'tradeline_eta_reliability.daily_alert_start_date', str(fields.Date.today() - timedelta(days=1)))
         guard = patch('requests.sessions.Session.request', side_effect=AssertionError('Native batch test attempted HTTP'))
         guard.start()
         self.addCleanup(guard.stop)
