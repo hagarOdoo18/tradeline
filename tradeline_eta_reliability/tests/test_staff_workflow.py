@@ -316,7 +316,7 @@ class TestEtaStaffWorkflow(TransactionCase):
         def source(row):
             invoice = row.move_id
             receiver = invoice._get_eta_personal_details(invoice.partner_id, invoice.amount_total)
-            lines, discount, sales, total = invoice._get_eta_invoice_lines()
+            lines = invoice._get_eta_invoice_lines()[0]
             return {'internalID':invoice.name, 'documentType':'I', 'dateTimeIssued':invoice._eta_issue_timestamp(),
                 'issuer':{'id':self.company.vat,'address':{'country':'EG'}}, 'receiver':receiver,
                 'invoiceLines':lines, 'netAmount':invoice.amount_untaxed, 'totalAmount':invoice.amount_total}
