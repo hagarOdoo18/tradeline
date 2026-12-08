@@ -5,7 +5,7 @@ from functools import partial
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from odoo import Command, fields
+from odoo import SUPERUSER_ID, Command, fields
 from odoo.exceptions import AccessError, UserError
 from odoo.tests import TransactionCase, tagged
 from odoo.tests.common import new_test_user
@@ -129,6 +129,8 @@ class TestImmediateDispatch(TransactionCase):
             activated = self.Job._requeue_changed_historical(source_edit=source)
         self.assertEqual(activated, move.eta_job_ids)
         self.assertEqual(move.eta_job_ids.state, 'review')
+        self.assertEqual(move.eta_job_ids.staff_state, 'queued')
+        self.assertTrue(move.eta_job_ids.correction_priority_at)
         self.assertEqual(other.eta_job_ids.state, 'invalid')
 
     def test_corrected_receipt_review_can_continue_to_send_in_one_dispatch(self):
@@ -150,6 +152,29 @@ class TestImmediateDispatch(TransactionCase):
         self.assertEqual(harness.calls, job.ids * 3)
         self.assertEqual(job.state, 'accepted')
 
+    def test_branch_origin_does_not_block_owned_preview_or_preparation(self):
+        move = self.invoice()
+        branch = new_test_user(self.env, login='eta-priority-branch', groups='account.group_account_invoice')
+        move = move.with_user(branch).sudo()
+        job = move.eta_job_ids
+        with self.assertRaises(AccessError):
+            move.action_generate_eta_json()
+        with self.assertRaises(AccessError):
+            move.action_sign_invoice()
+
+        def serializer_reached(owned):
+            self.assertEqual(owned.env.uid, SUPERUSER_ID)
+            self.assertEqual(owned.company_id, self.company)
+            raise UserError('serializer reached')
+
+        with patch.object(type(move), '_get_eta_invoice_lines', autospec=True, side_effect=serializer_reached):
+            with self.assertRaisesRegex(UserError, 'serializer reached'):
+                job._historical_source()
+            with self.assertRaisesRegex(UserError, 'serializer reached'):
+                job._prepare()
+        self.assertEqual(job.env.uid, branch.id)
+        self.assertFalse(job.attempts)
+
     def test_correction_dispatch_respects_eta_retry_deadline(self):
         job = self.invoice().eta_job_ids
         deadline = fields.Datetime.now() + timedelta(minutes=5)
@@ -159,6 +184,22 @@ class TestImmediateDispatch(TransactionCase):
             self.assertEqual(job._dispatch_immediately(correction=True), 0)
         self.assertFalse(harness.calls)
         self.assertEqual(job.next_attempt, deadline)
+
+    def test_corrected_receipt_recheck_retains_priority_until_due(self):
+        job = self.invoice().eta_job_ids
+        now = fields.Datetime.now()
+        job.write({'state': 'unknown', 'historical_fingerprint': 'before',
+                   'receipt_reconciliation_required': True, 'receipt_recheck_pending': True,
+                   'correction_priority_at': now - timedelta(hours=3),
+                   'next_attempt': now + timedelta(minutes=5)})
+        ordinary = self.invoice().eta_job_ids
+        ordinary.write({'state': 'review', 'historical_fingerprint': 'unrelated'})
+        self.assertNotEqual(self.Job._native_batch_candidate('all', 0), job)
+        job.next_attempt = now
+        self.assertEqual(self.Job._native_batch_candidate('all', 0), job)
+        job._hold_unconfirmed_receipt()
+        self.assertFalse(job.correction_priority_at)
+        self.assertNotEqual(self.Job._native_batch_candidate('all', 0), job)
 
     def test_repeated_sync_reuses_one_job_and_one_private_priority_request(self):
         move = self.invoice(); job = move.eta_job_ids

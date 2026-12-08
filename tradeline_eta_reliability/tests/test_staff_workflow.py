@@ -178,12 +178,16 @@ class TestEtaStaffWorkflow(TransactionCase):
 
     def test_same_invoice_worker_lock_prevents_a_second_manual_post(self):
         job = self.invoice().eta_job_ids
+        self.env.ref('tradeline_eta_reliability.cron_eta_queue').active = True
         with self.env.registry.cursor() as other:
             other.execute('SELECT pg_advisory_lock(741180,%s)', [job.id])
             try:
                 with self.owned_worker() as client:
                     done, message = job._staff_dispatch('send')
-                self.assertFalse(done); self.assertTrue(message); client.request.assert_not_called()
+                self.assertTrue(done)
+                self.assertIn('priority in the automatic ETA queue', message)
+                client.request.assert_not_called()
+                self.assertEqual(self.Job._priority_dispatch_candidate('all'), job)
             finally:
                 other.execute('SELECT pg_advisory_unlock(741180,%s)', [job.id])
 
@@ -482,7 +486,9 @@ class TestEtaStaffWorkflow(TransactionCase):
         with self.env.registry.cursor() as other:
             other.execute('SELECT pg_advisory_lock(741182,%s)', [self.company.id])
             try:
-                done, message = job._staff_dispatch('send')
+                with patch.object(self.env.cr, 'commit') as commit:
+                    done, message = job._staff_dispatch('send')
+                commit.assert_called_once_with()
             finally:
                 other.execute('SELECT pg_advisory_unlock(741182,%s)', [self.company.id])
         self.assertTrue(done)

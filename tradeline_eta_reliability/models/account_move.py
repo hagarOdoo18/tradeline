@@ -12,7 +12,7 @@ import pytz
 import requests
 from asn1crypto import cms
 
-from odoo import fields, models, _
+from odoo import SUPERUSER_ID, fields, models, _
 from odoo.exceptions import AccessError, UserError
 
 from .client import EtaClient, EtaError
@@ -106,7 +106,10 @@ class AccountMove(models.Model):
 
     def _eta_correction_document(self):
         self.ensure_one()
-        return self.with_company(self.company_id).action_generate_eta_json()[0]
+        # Guarded reconciliation can follow an ordinary branch edit. Only the
+        # internal serializer runs as the service user; public actions keep
+        # their central-accounting access checks.
+        return self.with_user(SUPERUSER_ID).with_company(self.company_id).action_generate_eta_json()[0]
 
     def _get_eta_personal_details(self, partner, order_total):
         domestic_person = partner.company_type == 'person' and partner.mobile_type == 'local'

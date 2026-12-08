@@ -79,7 +79,7 @@ class EtaStaffJob(models.Model):
                  'last_error', 'move_id.e_invoice_status', 'move_id.e_invoice_issue',
                  'move_id.e_invoice_uuid', 'move_id.l10n_eg_uuid', 'move_id.e_invoice_date',
                  'move_id.e_invoice_sent', 'move_id.eta_submission_pending', 'move_id.state',
-                 'first_submission_candidate', 'receipt_reconciliation_required')
+                 'first_submission_candidate', 'receipt_reconciliation_required', 'correction_priority_at')
     def _compute_staff_display_state(self):
         for job in self:
             if job.state not in ('review', 'unknown'):
@@ -87,13 +87,21 @@ class EtaStaffJob(models.Model):
                 continue
             saved = job._saved_receipt_queue_state() if not job.receipt_reconciliation_required else False
             move = job.move_id
+            correction_waiting = (
+                job.state == 'review' and job.correction_priority_at
+                and not (job.duplicate_retry_at or job.duplicate_payload_hash
+                         or job.receipt_reconciliation_required
+                         or move.l10n_eg_uuid and move.l10n_eg_uuid != move.e_invoice_uuid)
+                and (not move.e_invoice_sent and not move.e_invoice_uuid and not job.attempted_at
+                     or move.e_invoice_status == 'Invalid' and move.e_invoice_uuid))
             first_send = (
                 (job.state == 'review' or job.first_submission_candidate)
                 and not (job.attempts or job.attempted_at or job.payload_hash or job.submission_uuid
                          or job.duplicate_retry_at or job.duplicate_payload_hash or move.e_invoice_uuid
                          or move.l10n_eg_uuid or move.e_invoice_sent)
                 and (not job.last_error or job.last_error.startswith('Automatic authority-history scan is in progress')))
-            job.staff_state = saved or ('queued' if first_send else 'blocked')
+            job.staff_state = ('queued' if correction_waiting else
+                               saved or ('queued' if first_send else 'blocked'))
 
     @api.model
     def _reclassify_eta_verification_backlog(self):
@@ -325,7 +333,7 @@ class EtaStaffJob(models.Model):
             if self._has_catalogue_rejection() and self.move_id.state == 'posted':
                 self.write({'state': 'review', 'historical_review': True,
                             'historical_submission_verified': False})
-        return self._request_priority_dispatch()
+        return self._request_priority_dispatch(immediate=False)
 
     def _staff_prepare_send(self):
         self.ensure_one()
@@ -420,6 +428,7 @@ class EtaStaffJob(models.Model):
         self.env.cr.execute('SELECT pg_try_advisory_lock(741182,%s)', [company_id])
         if not self.env.cr.fetchone()[0]:
             if mode == 'send' and self._defer_staff_send():
+                self.env.cr.commit()
                 return True, _('Another manual ETA operation is running. This invoice has priority in the automatic queue and will continue as soon as it can be processed safely.')
             return False, _('Another manual ETA operation is running for this company. Retry shortly.')
         client = None
@@ -448,6 +457,9 @@ class EtaStaffJob(models.Model):
                         deadline = fields.Datetime.context_timestamp(self.with_context(tz='Africa/Cairo'), max(deadlines))
                         message = _('ETA requires waiting until %s (Cairo). Automatic recovery will continue after that time.',
                                     deadline.strftime('%d %b %Y %H:%M'))
+                    elif mode == 'send' and self._defer_staff_send():
+                        self.env.cr.commit()
+                        return True, _('This invoice has priority in the automatic ETA queue. It will continue as soon as it can be processed safely.')
                     return bool(operations), getattr(client, 'staff_error', False) or message
                 operations += 1
                 self.env.cr.rollback(); self.env.invalidate_all()

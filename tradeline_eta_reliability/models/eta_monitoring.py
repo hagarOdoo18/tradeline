@@ -158,7 +158,8 @@ class EtaJobMonitoring(models.Model):
         ], limit=1))
 
     @api.depends('state', 'last_error', 'create_date', 'attempted_at', 'next_attempt',
-                 'move_id.e_invoice_date', 'move_id.e_invoice_issue', 'issue_date_policy', 'duplicate_retry_at', 'safe_to_retry',
+                 'move_id.e_invoice_date', 'move_id.e_invoice_issue', 'issue_date_policy',
+                 'duplicate_retry_at', 'safe_to_retry', 'correction_priority_at', 'staff_state',
                  'move_id.amount_total_signed', 'move_id.partner_id.vat', 'move_id.partner_id.company_type')
     def _compute_monitoring(self):
         now = fields.Datetime.now()
@@ -228,6 +229,11 @@ class EtaJobMonitoring(models.Model):
                 reason = detail if date_review else _('ETA approved this invoice.')
                 action = (_('Finance must review the issue-date discrepancy against the existing approved receipt. Do not automatically cancel or resend it.')
                           if date_review else _('No submission action required.'))
+            elif job.state == 'review' and job.correction_priority_at and job.staff_state == 'queued':
+                reason = _('The correction is queued. The worker checks earlier ETA receipts before sending.')
+                if detail:
+                    reason = _('%(status)s Last recorded issue: %(detail)s', status=reason, detail=detail)
+                action = _('Automatic processing continues. Next check: %s.', next_check)
             elif job.state == 'review':
                 reason = detail or _('Waiting for the worker to verify older ETA receipts before restoring an approval, sending or holding for correction.')
                 if job._has_recorded_rejection():

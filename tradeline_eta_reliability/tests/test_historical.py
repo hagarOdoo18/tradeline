@@ -137,11 +137,13 @@ class TestHistoricalRecovery(TransactionCase):
     def test_existing_approval_is_restored_without_another_post(self):
         move = self.invoice(); before = (move.invoice_date, move.amount_total, move.state)
         move.write({'e_invoice_uuid': 'old-invalid-copy', 'e_invoice_status': 'Invalid', 'e_invoice_sent': True})
+        move.eta_job_ids.correction_priority_at = fields.Datetime.now()
         raw = {'uuid': 'original-approved', 'internalId': move.name, 'status': 'Valid', 'document': self.document(move)}
         job, client, _ = self.review(move, [raw])
         self.assertEqual((job.state, move.e_invoice_uuid), ('valid', 'original-approved'))
         self.assertEqual(before, (move.invoice_date, move.amount_total, move.state))
         self.assertEqual(move.l10n_eg_uuid, 'original-approved')
+        self.assertFalse(job.correction_priority_at)
         client.request.assert_not_called()
 
     def test_generated_amount_mismatch_is_stopped_before_authority_checks(self):
