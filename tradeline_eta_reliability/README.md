@@ -1,5 +1,21 @@
 # Reliable ETA processing
 
+## Fair queue and truthful waiting labels (18.0.1.0.66)
+
+Due queued documents older than five minutes alternate with receipt work across
+worker callbacks, even when one slow GET consumes a callback's entire budget.
+Fresh postings retain their existing precedence. This changes scheduling only:
+queued documents still enter the same history, source, signer and final preflight
+checks, and every retained retry deadline remains effective. Partial or conflicting
+receipt searches retain their request and defer the next GET instead of hot-looping.
+
+A queued historical check of an unchanged, proven ETA rejection keeps its
+needs-correction label; it does not claim a new send is ready. An eligible saved
+source correction shows Waiting to send while its guarded verification proceeds.
+The upgrade refreshes these labels only and never clears receipts, submission
+markers, attempts or cooldowns. Existing approvals with accounting or receipt
+conflicts remain review cases, not invitations to submit again.
+
 Received-document status checks and uncertain-delivery searches alternate across
 worker callbacks, including when one slow request consumes the entire batch.
 New invoices retain their existing priority. Rechecking a company cooldown keeps
