@@ -395,6 +395,17 @@ class TestNativeBatching(TransactionCase):
                 self.assertEqual(self.Job._cron_process(), 1)
             self.assertEqual(run.calls, [expected.id])
 
+    def test_due_accepted_receipt_does_not_wait_for_a_five_minute_stale_label(self):
+        unknown = self.fake_jobs(1, 'unknown')[0]
+        accepted = self.fake_jobs(1, 'accepted')[0]
+        accepted.id = 2
+        accepted.checked_at = fields.Datetime.now() - timedelta(seconds=60)
+        self.env['ir.config_parameter'].sudo().set_param(
+            'tradeline_eta_reliability.native_receipt_next_class', 'accepted')
+        with self.native_harness([unknown, accepted], seconds=9) as run:
+            self.assertEqual(self.Job._cron_process(), 1)
+        self.assertEqual(run.calls, [accepted.id])
+
     def test_overdue_sends_and_slow_receipts_alternate_across_callbacks(self):
         queued = self.fake_jobs(1, 'queued')[0]
         queued.historical_fingerprint = 'verified-earlier'

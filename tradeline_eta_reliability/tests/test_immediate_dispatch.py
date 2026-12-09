@@ -219,6 +219,9 @@ class TestImmediateDispatch(TransactionCase):
 
     def test_issue_time_override_requires_approval_and_leaves_invoice_policy_unchanged(self):
         move = self.invoice()
+        self.env.cr.execute('UPDATE account_move SET invoice_date=%s WHERE id=%s',
+                            [fields.Date.today() - timedelta(days=45), move.id])
+        move.invalidate_recordset(['invoice_date'])
         legacy = {'dateTimeIssued': '2026-12-08T00:00:00Z'}
         with patch.object(AccountMove, '_check_extra_fields', autospec=True,
                           side_effect=lambda _move, document: document):
@@ -227,6 +230,18 @@ class TestImmediateDispatch(TransactionCase):
                                    'current_issue_datetime': fields.Datetime.now()})
             with self.assertRaisesRegex(UserError, 'Approve the current ETA issue date'):
                 move._check_extra_fields(dict(legacy))
+
+    def test_new_invoice_uses_recorded_issue_time_across_cairo_utc_midnight(self):
+        move = self.invoice()
+        created = fields.Datetime.to_datetime(str(move.invoice_date - timedelta(days=1)) + ' 22:15:03')
+        self.env.cr.execute('UPDATE account_move SET create_date=%s WHERE id=%s', [created, move.id])
+        move.invalidate_recordset(['create_date'])
+        with patch.object(AccountMove, '_check_extra_fields', autospec=True,
+                          side_effect=lambda _move, document: document):
+            document = move._check_extra_fields({'dateTimeIssued': 'legacy-midnight'})
+        self.assertEqual(document['dateTimeIssued'], created.strftime('%Y-%m-%dT%H:%M:%SZ'))
+        self.assertEqual(move.eta_job_ids.issue_date_policy, 'invoice')
+        self.assertFalse(move.eta_job_ids.issue_date_approved_at)
 
     def test_branch_origin_does_not_block_owned_preview_or_preparation(self):
         move = self.invoice()

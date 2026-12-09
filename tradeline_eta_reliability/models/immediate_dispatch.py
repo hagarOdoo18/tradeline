@@ -148,8 +148,9 @@ class EtaImmediateDispatch(models.Model):
     def _native_batch_candidate(self, kind, turn):
         ordinary = super()._native_batch_candidate(kind, turn)
         now = fields.Datetime.now()
-        if ordinary and (ordinary.state == 'unknown'
-                or ordinary.state == 'queued' and not ordinary.historical_fingerprint
+        if ordinary and ordinary.state == 'unknown':
+            return self._prepost_verification_candidate(kind) or ordinary
+        if ordinary and (ordinary.state == 'queued' and not ordinary.historical_fingerprint
                 or ordinary.state == 'queued' and ordinary.historical_reviewed_at and ordinary.historical_reviewed_at >= now - timedelta(minutes=5)):
             return ordinary
         # A continuous backlog of stale status polls must not starve an

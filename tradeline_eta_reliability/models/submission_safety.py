@@ -6,6 +6,7 @@ from datetime import datetime
 
 from odoo import fields, models, _
 from odoo.exceptions import UserError
+from odoo.tools import SQL
 
 from .client import EtaError
 from .historical_recovery import fiscal, fiscal_equal
@@ -22,17 +23,68 @@ class EtaSubmissionSafety(models.Model):
 
     def _transmission_fingerprint(self):
         self.env.flush_all()
-        self.env.cr.execute('''SELECT md5(jsonb_build_array(m.name,m.invoice_date,m.currency_id,
+        # Re-read all source relations after the marker's commit. write_date is
+        # not accounting evidence: status, payment and internal notes can touch
+        # it without changing a tax document.
+        self.env.invalidate_all()
+        source_fields = (
+            'name', 'parent_id', 'company_type', 'is_company', 'vat', 'country_id', 'state_id',
+            'city', 'street', 'street2', 'zip', 'floor', 'room', 'landmark', 'additional_info',
+            'mobile_type', 'barcode', 'default_code', 'code_type', 'e_invoicing_code',
+            'eta_catalogue_product_id', 'eta_catalogue_identity_hash', 'hs_code', 'uom_id',
+            'ar_description', 'config_type', 'client_id', 'client_secret', 'signature_url',
+            'signature_label', 'signature_pin', 'activity_code_id', 'type_code_id', 'sub_type_code_id',
+            'eta_branch', 'eta_branch_code_id')
+
+        def source(alias):
+            # JSON lookup also supports optional partner/product fields supplied
+            # by other installed addons without depending on their SQL columns.
+            return SQL("""(SELECT jsonb_object_agg(k,v)
+                FROM jsonb_each(to_jsonb(%s)) AS source(k,v) WHERE k=ANY(%s))""",
+                SQL.identifier(alias), list(source_fields))
+
+        self.env.cr.execute(SQL('''SELECT jsonb_build_array(m.name,m.invoice_date,m.date,m.create_date,m.currency_id,
             m.partner_id,m.amount_total,m.amount_tax,m.amount_untaxed,m.amount_total_signed,
-            m.amount_untaxed_signed,m.state,m.move_type,m.company_id,m.write_date,
-            p.write_date,c.config_type,issuer.vat,issuer.write_date,
-            (SELECT jsonb_agg(jsonb_build_array(l.id,l.write_date,v.write_date,t.write_date) ORDER BY l.id)
+            m.amount_untaxed_signed,m.state,m.move_type,m.company_id,m.journal_id,
+            m.partner_shipping_id,m.fiscal_position_id,m.invoice_origin,m.ref,m.payment_reference,
+            m.e_invoice_credit_src,%s,%s,%s,%s,%s,%s,
+            (SELECT jsonb_agg(jsonb_build_array(l.id,l.account_id,l.partner_id,l.product_id,
+                l.quantity,l.price_unit,l.discount,l.debit,l.credit,l.balance,l.amount_currency,
+                l.currency_id,l.tax_line_id,l.tax_repartition_line_id,l.display_type,
+                CASE WHEN l.display_type='product' THEN l.name ELSE NULL END,%s,%s,%s,%s) ORDER BY l.id)
              FROM account_move_line l LEFT JOIN product_product v ON v.id=l.product_id
-             LEFT JOIN product_template t ON t.id=v.product_tmpl_id WHERE l.move_id=m.id))::text)
-            FROM account_move m JOIN res_partner p ON p.id=m.partner_id
-            JOIN res_company c ON c.id=m.company_id JOIN res_partner issuer ON issuer.id=c.partner_id
-            WHERE m.id=%s''', [self.move_id.id])
-        return self.env.cr.fetchone()[0]
+             LEFT JOIN product_template t ON t.id=v.product_tmpl_id
+             LEFT JOIN product_product cv ON cv.id=(to_jsonb(v)->>'eta_catalogue_product_id')::integer
+             LEFT JOIN product_template ct ON ct.id=cv.product_tmpl_id WHERE l.move_id=m.id))
+            FROM account_move m JOIN res_company c ON c.id=m.company_id
+            JOIN account_journal j ON j.id=m.journal_id
+            JOIN res_partner p ON p.id=m.partner_id LEFT JOIN res_partner pp ON pp.id=p.parent_id
+            JOIN res_partner issuer ON issuer.id=c.partner_id
+            LEFT JOIN res_partner ip ON ip.id=issuer.parent_id WHERE m.id=%s''',
+            source('c'), source('p'), source('pp'), source('issuer'), source('ip'), source('j'),
+            source('v'), source('t'), source('cv'), source('ct'), self.move_id.id))
+        ledger = self.env.cr.fetchone()[0]
+        taxes = []
+        for line in self.move_id.line_ids.sorted('id'):
+            product = line.product_id
+            unit = line.product_uom_id
+            taxes.append((line.id, sorted(line.tax_ids.ids), sorted(line.tax_tag_ids.ids),
+                unit.id, unit.name, unit.eta_uom_id.code,
+                [(item.id, [(value.id, value.name, value.attribute_id.name)
+                  for value in item.product_template_attribute_value_ids.sorted('id')])
+                 for item in (product | product.eta_catalogue_product_id).sorted('id')],
+                [(tax.id, tax.amount, tax.amount_type, tax.price_include, tax.sequence,
+                  tax.type_code_id.code, tax.sub_type_code_id.code)
+                 for tax in (line.tax_ids | line.tax_line_id).sorted('id')]))
+        # Credentials participate only in this digest; never persist/log the
+        # unhashed configuration or source document.
+        addresses = [(partner.id, partner.country_id.code, partner.state_id.name, partner.parent_id.name)
+                     for partner in (self.move_id.partner_id | self.company_id.partner_id).sorted('id')]
+        headers = (self.company_id.type_code_id.code, self.company_id.sub_type_code_id.code,
+                   self.company_id.activity_code_id.code, self.move_id.journal_id.eta_branch_code_id.code)
+        return hashlib.sha256(json.dumps([ledger, taxes, addresses, headers, self.payload_hash,
+            hashlib.sha256((self.payload or '').encode()).hexdigest(), str(self.current_issue_datetime or '')],
+            sort_keys=True, default=str, ensure_ascii=False).encode()).hexdigest()
 
     def _assert_eta_number_unique(self):
         self.ensure_one()

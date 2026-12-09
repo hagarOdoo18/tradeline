@@ -650,7 +650,8 @@ class TestHistoricalRecovery(TransactionCase):
             try:
                 job._submit(client)
             except EtaError as caught:
-                self.assertIn('Posted accounting changed before ETA transmission', str(caught))
+                self.assertIn('before document transmission', str(caught))
+                self.assertEqual(caught.prepost_abort['reason'], 'source_changed')
             else:
                 self.fail('A changed ledger identity reached ETA transmission')
         self.assertEqual(job.state, 'unknown'); self.assertTrue(job.attempted_at)

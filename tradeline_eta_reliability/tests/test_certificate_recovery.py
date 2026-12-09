@@ -129,7 +129,7 @@ class TestCertificateRecovery(TransactionCase):
         def generate():
             document = deepcopy(self.source)
             issued = self.job.current_issue_datetime
-            document['dateTimeIssued'] = issued.replace(tzinfo=timezone.utc).isoformat() if issued else document['dateTimeIssued']
+            document['dateTimeIssued'] = issued.strftime('%Y-%m-%dT%H:%M:%SZ') if issued else document['dateTimeIssued']
             self.move.write({'e_invoice_json': repr(document), 'e_invoice_canonical': self.canonical(document), 'invoice_signed': False})
         def sign(_url, data, **_kwargs):
             return SimpleNamespace(status_code=200,

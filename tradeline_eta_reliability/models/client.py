@@ -64,6 +64,15 @@ class EtaCataloguePending(EtaError):
         self.phase = phase
 
 
+class EtaPrePostAbort(EtaError):
+    """Raised only after the durable marker and before entering document POST."""
+
+    def __init__(self, binding, before, reason, after=None):
+        super().__init__('The pre-send safety check stopped before document transmission. '
+                         'Receipt verification will run before any retry.')
+        self.prepost_abort = dict(binding, before=before, after=after, reason=reason)
+
+
 class EtaClient:
     def __init__(self, company):
         if company.config_type not in ('prod', 'uat'):

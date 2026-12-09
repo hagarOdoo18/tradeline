@@ -13,7 +13,7 @@ import requests
 from odoo import SUPERUSER_ID, api, fields, models, _
 from odoo.exceptions import AccessError, UserError
 
-from .client import EtaClient, EtaError, EtaCataloguePending, MAX_RETRY_SECONDS, SUBMISSION_PATH
+from .client import EtaClient, EtaError, EtaCataloguePending, EtaPrePostAbort, MAX_RETRY_SECONDS, SUBMISSION_PATH
 from .processing_window import EtaStopped, check_processing_window
 
 _logger = logging.getLogger(__name__)
@@ -140,6 +140,7 @@ class EtaJob(models.Model):
     def _apply_remote(self, data):
         """Only accept the authority's identity-matched status; never invent success."""
         self.ensure_one()
+        first_acknowledgement = self.state != 'accepted'
         move = self.move_id
         uuid = data.get('uuid')
         if not uuid or data.get('internalId') != move.name:
@@ -169,7 +170,10 @@ class EtaJob(models.Model):
         self.write({'state': 'valid' if status == 'Valid' else 'accepted' if status == 'Submitted' else 'invalid',
                     'submission_uuid': data.get('submissionUUID') or self.submission_uuid,
                     'checked_at': fields.Datetime.now(), 'last_error': False, 'failures': 0,
-                    'next_attempt': fields.Datetime.now() + timedelta(minutes=2) if status == 'Submitted' else False,
+                    'next_attempt': max(filter(None, (
+                        fields.Datetime.now() + timedelta(seconds=60 if first_acknowledgement else 120),
+                        self.authority_retry_at, self.company_id.eta_authority_retry_at)))
+                        if status == 'Submitted' else False,
                     'duplicate_retry_at': False, 'duplicate_payload_hash': False,
                     'receipt_reconciliation_required': False, 'receipt_recheck_pending': False})
         native = move.edi_document_ids.filtered(lambda d: d.edi_format_id.code == 'eg_eta' and d.state == 'to_send')
@@ -418,16 +422,23 @@ class EtaJob(models.Model):
         # durably before a new POST, whose outcome may itself become unknown.
         self.write({'state': 'unknown', 'safe_to_retry': False, 'attempted_at': fields.Datetime.now(),
                     'attempts': self.attempts + 1})
+        binding = {'job': self.id, 'company': self.company_id.id, 'database': self.env.cr.dbname,
+                   'attempts': self.attempts, 'attempted_at': fields.Datetime.to_string(self.attempted_at),
+                   'payload_sha256': hashlib.sha256(self.payload.encode()).hexdigest()}
         # This method runs ONLY in the isolated worker cursor. The marker must
         # survive process death or a lost HTTP/commit response after the POST.
         self.env.cr.commit()
         # The durable marker releases the original accounting row lock. Own
         # the row again before HTTP, and retain the uncertain marker on any
         # conflict rather than send a document whose ledger changed meanwhile.
-        self.env.cr.execute('SELECT id FROM account_move WHERE id=%s FOR UPDATE NOWAIT', [move.id])
-        move.invalidate_recordset()
-        if self._transmission_fingerprint() != before:
-            raise EtaError('Posted accounting changed before ETA transmission; reconcile the retained request.')
+        try:
+            self.env.cr.execute('SELECT id FROM account_move WHERE id=%s FOR UPDATE NOWAIT', [move.id])
+            move.invalidate_recordset()
+            after = self._transmission_fingerprint()
+        except (psycopg2.Error, UserError, EtaError, ValueError) as exc:
+            raise EtaPrePostAbort(binding, before, 'prepost_check_unavailable') from exc
+        if after != before:
+            raise EtaPrePostAbort(binding, before, 'source_changed', after)
         try:
             body = client.request('POST', SUBMISSION_PATH, data=self.payload.encode())
         except (EtaError, requests.RequestException) as exc:
@@ -658,6 +669,11 @@ class EtaJob(models.Model):
                 except EtaStopped:
                     return committed
                 job.invalidate_recordset()
+                if isinstance(exc, EtaPrePostAbort) and not getattr(exc, 'eta_submission_failure', None):
+                    job._record_prepost_abort(exc)
+                    cr.commit()
+                    committed = True
+                    return True
                 if isinstance(exc, EtaError) and exc.status == 429:
                     job.authority_retry_at = exc.retry_at or fields.Datetime.now() + timedelta(seconds=exc.retry_after)
                     job.company_id.eta_authority_retry_at = job.authority_retry_at
@@ -754,8 +770,7 @@ class EtaJob(models.Model):
         if fresh:
             return min(fresh, key=lambda job: (job.create_date, job.id))
         uncertain = [job for job in due if job.state == 'unknown']
-        stale = [job for job in due if job.state == 'accepted'
-                 and (not job.checked_at or job.checked_at < now - timedelta(minutes=5))]
+        stale = [job for job in due if job.state == 'accepted']
         overdue_sends = [job for job in due if job.state == 'queued'
                          and job.create_date <= now - timedelta(minutes=5)]
         if overdue_sends and params.get_param(

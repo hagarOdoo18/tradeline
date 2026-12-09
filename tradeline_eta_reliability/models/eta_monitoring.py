@@ -270,7 +270,14 @@ class EtaJobMonitoring(models.Model):
                 elif 'CV302' in codes:
                     reason = _('An invoice product code needs ETA approval or correction.')
                 elif 'CF313' in codes or 'outside the configured eta submission window' in lower:
-                    reason = _('The invoice is outside the ETA submission date window. Review the permitted date treatment.')
+                    if job.issue_date_policy == 'current':
+                        reason = _('An earlier request failed its issue-time check. Current ETA issue-time treatment is approved.')
+                        action = (_('Guarded receipt verification and signing with the approved current ETA time will continue automatically.')
+                                  if job.state in ('queued', 'review') else
+                                  _('Use approved date recovery to verify existing receipts and regenerate the request. '
+                                    'Do not change the original accounting date.'))
+                    else:
+                        reason = _('The invoice is outside the ETA submission date window. Review the permitted date treatment.')
             if any(word in lower for word in ('communication failed', 'connection', 'timed out', 'timeout', 'unreadable response')) and job.state in ('queued', 'accepted', 'review'):
                 reason = (_('ETA communication could not be completed. The invoice details may be correct; the latest ETA result is unconfirmed.'))
                 action = _('Check ETA status now. Automatic recovery continues. A connection failure alone does not establish that ETA is down.')
