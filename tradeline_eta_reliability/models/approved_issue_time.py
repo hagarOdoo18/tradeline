@@ -1,7 +1,7 @@
 """Honor an already-approved issue time before canonicalization and signing."""
 import json
 
-from odoo import models, _
+from odoo import fields, models, _
 from odoo.exceptions import UserError
 
 
@@ -16,6 +16,14 @@ class EtaApprovedIssueMove(models.Model):
             # This hook precedes Ahmed's canonical JSON and signer. Do not patch
             # a signed payload, accounting date, or an unapproved date policy.
             invoice_params['dateTimeIssued'] = self._eta_issue_timestamp()
+        elif (job and job.issue_date_policy == 'invoice' and not (job.attempts or job.attempted_at)
+                and self.invoice_date and self.create_date):
+            # New invoices retain their recorded creation time on the original
+            # Cairo invoice day, including the hours before UTC midnight.
+            created_day = fields.Datetime.context_timestamp(
+                self.with_context(tz='Africa/Cairo'), self.create_date).date()
+            if created_day == self.invoice_date:
+                invoice_params['dateTimeIssued'] = self._eta_issue_timestamp()
         return invoice_params
 
 

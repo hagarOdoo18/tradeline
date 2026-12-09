@@ -63,6 +63,23 @@
             </form>
         </field>
     </record>
+    <record id="eta_job_guarded_recovery_controls" model="ir.ui.view">
+        <field name="name">tradeline.eta.job.guarded.recovery.controls</field>
+        <field name="model">tradeline.eta.job</field>
+        <field name="inherit_id" ref="eta_job_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//header/button[@name='action_approve_current_issue_date']" position="after">
+                <field name="safe_to_retry" invisible="1"/>
+                <button name="action_recover_prepost_aborts" type="object" string="Recover pre-send stop"
+                    groups="base.group_system" invisible="state != 'unknown'"
+                    confirm="Verify the exact pre-send-abort evidence and current invoice, then queue complete ETA receipt checks. A retry is allowed only after all safeguards pass."/>
+                <button name="action_recover_approved_date_holds" type="object" string="Retry approved date refusal"
+                    groups="tradeline_eta_reliability.group_eta_workspace"
+                    invisible="state != 'blocked' or issue_date_policy != 'current' or not safe_to_retry"
+                    confirm="Reconcile existing ETA receipts and regenerate using the already-approved ETA issue time. Accounting dates and amounts will not change."/>
+            </xpath>
+        </field>
+    </record>
     <record id="eta_job_search" model="ir.ui.view">
         <field name="name">tradeline.eta.job.search</field>
         <field name="model">tradeline.eta.job</field>

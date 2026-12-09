@@ -103,7 +103,10 @@ class EtaStaffJob(models.Model):
                          or job.receipt_reconciliation_required
                          or move.l10n_eg_uuid and move.l10n_eg_uuid != move.e_invoice_uuid)
                 and (not move.e_invoice_sent and not move.e_invoice_uuid and not job.attempted_at
-                     or move.e_invoice_status == 'Invalid' and move.e_invoice_uuid))
+                     or move.e_invoice_status == 'Invalid' and move.e_invoice_uuid
+                     or job.safe_to_retry and move.e_invoice_status == 'Error'
+                        and not (move.e_invoice_uuid or move.l10n_eg_uuid or move.e_invoice_sent)
+                        and (job.last_error or '').startswith('ETA rejected the submission (')))
             first_send = (
                 (job.state == 'review' or job.first_submission_candidate)
                 and not (job.attempts or job.attempted_at or job.payload_hash or job.submission_uuid

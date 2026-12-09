@@ -1,5 +1,32 @@
 # Reliable ETA processing
 
+## Proven pre-send stops and approved date recovery (18.0.1.0.68)
+
+The final transmission fingerprint hashes fiscal/source inputs, ledger lines,
+tax/unit/variant metadata and sender configuration, not bookkeeping timestamps or
+settlement status. Real changes still abort before POST. New aborts retain the
+durable attempt and a private, immutable, request-bound worker proof. Automatic
+GET-only verification must establish exact retained-source agreement and complete
+fresh ETA receipt absence before archiving the old marker and entering normal
+approved-time preparation, signing, final preflight and durable submission.
+Repeated source conflicts are bounded; an ambiguous network response never gains
+pre-send proof. Status checks cannot opt into or cancel this recovery.
+
+Administrators can explicitly request **Recover pre-send stop** for an older
+single-attempt hold with matching worker-authored abort history. Missing history,
+POST-failure diagnostics, changed source, receipt conflicts, copied evidence and
+multiple legacy attempts stay held. The release does not automatically opt in old
+unknown jobs. **Retry approved date refusal** similarly requires a proven
+date-only intake rejection and an existing issue-date approval; it retains the
+refused payload until complete-history reconciliation. Neither control waives an
+ETA/company retry deadline or enables another sender.
+
+Eligible new postings retain their original recorded issue time on their Cairo
+invoice day instead of UTC midnight. Newly acknowledged documents become due for
+their first GET after one minute, then retain two-minute pending polls; due GETs
+share the receipt lane without waiting for a five-minute stale label. Approval is
+still recorded only from ETA, never inferred from acknowledgement or elapsed time.
+
 ## Approved issue-time serialization (18.0.1.0.67)
 
 For documents with recorded current-issue-time approval, a final local formatting
