@@ -510,7 +510,13 @@ class TestEtaDraftCorrection(TransactionCase):
 
     def test_credit_serialization_references_original_authority_uuid(self):
         move, credit, replacement = self.prepare_valid_pair()
-        values = credit._check_extra_fields({'documentType': 'C'})
+        receiver = {'type': 'P', 'id': '29001010000000', 'address': {'country': 'EG'}}
+        move.e_invoice_json = repr({'internalID': move.name, 'receiver': receiver})
+        credit.action_post()
+        net, total = credit._eta_posted_amounts()
+        values = credit._check_extra_fields({
+            'documentType': 'C', 'receiver': receiver, 'netAmount': net, 'totalAmount': total,
+        })
         self.assertEqual(values['references'], [move.e_invoice_uuid])
         self.assertNotIn('references', replacement._check_extra_fields({'documentType': 'I'}))
 
