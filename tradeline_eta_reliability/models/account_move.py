@@ -216,7 +216,50 @@ class AccountMove(models.Model):
                     or abs(invoice_params['netAmount'] - expected_net) >= .005
                     or abs(invoice_params['totalAmount'] - expected_total) >= .005):
                 invoice_params = self._eta_reconcile_posted_document(invoice_params)
+        if self.state == 'posted' and self.move_type == 'out_refund' and self.e_invoice_credit_src:
+            self._eta_apply_credit_reference(invoice_params)
         return invoice_params
+
+    def _eta_saved_document(self):
+        self.ensure_one()
+        if not self.e_invoice_json:
+            return {}
+        try:
+            try:
+                document = json.loads(self.e_invoice_json)
+            except ValueError:
+                document = ast.literal_eval(self.e_invoice_json)
+                if isinstance(document, bytes):
+                    document = ast.literal_eval(document.decode('utf-8'))
+        except (ValueError, SyntaxError, TypeError):
+            return {}
+        return document if isinstance(document, dict) else {}
+
+    def _eta_apply_credit_reference(self, invoice_params):
+        # Retain the wire format of existing approved or acknowledged receipts.
+        # A reference added to a legacy document would change its fiscal identity.
+        if self.e_invoice_uuid and (self.e_invoice_status or '').lower() in ('submitted', 'valid'):
+            references = self._eta_saved_document().get('references')
+            if references:
+                invoice_params['references'] = references
+            return
+        original = self.reversed_entry_id
+        reference = self.e_invoice_credit_src
+        if (original.state != 'posted' or original.move_type != 'out_invoice'
+                or original.company_id != self.company_id or original.partner_id != self.partner_id
+                or not original.e_invoice_sent or (original.e_invoice_status or '').lower() != 'valid'
+                or original.e_invoice_uuid != reference):
+            raise UserError(_('The credit-note reference must match the original posted invoice and its Valid ETA receipt.'))
+        original_document = original._eta_saved_document()
+        original_receiver = original_document.get('receiver') or {}
+        receiver = invoice_params.get('receiver') or {}
+        if (original_document.get('internalID') != original.name
+                or not original_receiver or not receiver
+                or any(original_receiver.get(field) != receiver.get(field) for field in ('type', 'id'))
+                or (original_receiver.get('address') or {}).get('country')
+                != (receiver.get('address') or {}).get('country')):
+            raise UserError(_('Verify that the credit note uses the same ETA recipient as the original invoice.'))
+        invoice_params['references'] = [reference]
 
     def _eta_posted_amounts(self):
         """ETA is denominated in EGP, including when the sale currency differs."""

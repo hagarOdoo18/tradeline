@@ -218,6 +218,35 @@ class TestEtaReliability(TransactionCase):
         self.assertEqual(len(move.eta_job_ids), 1)
         self.assertEqual(move.eta_job_ids.state, 'queued')
 
+    def test_credit_note_serializes_only_its_verified_original_reference(self):
+        original = self.invoice()
+        recipient = {'type': 'P', 'id': '29001010000000', 'address': {'country': 'EG'}}
+        reference = 'VERIFIED-ORIGINAL-UUID'
+        original.write({'e_invoice_uuid': reference, 'e_invoice_status': 'Valid', 'e_invoice_sent': True,
+                        'e_invoice_json': repr({'internalID': original.name, 'receiver': recipient})})
+        refund = original._reverse_moves([{'e_invoice_credit_src': reference}], cancel=False)
+        refund.action_post()
+        net, total = refund._eta_posted_amounts()
+        params = {'netAmount': net, 'totalAmount': total, 'receiver': recipient}
+        self.assertEqual(refund._check_extra_fields(dict(params))['references'], [reference])
+        self.assertNotIn('references', original._check_extra_fields(dict(params)))
+        with self.assertRaisesRegex(UserError, 'same ETA recipient'):
+            refund._check_extra_fields(dict(params, receiver=dict(recipient, id='different')))
+        refund.e_invoice_credit_src = 'UNRELATED-UUID'
+        with self.assertRaisesRegex(UserError, 'original posted invoice'):
+            refund._check_extra_fields(dict(params))
+        legacy_document = {'internalID': refund.name}
+        refund.with_context(eta_queue_cron=True).write({
+            'e_invoice_credit_src': reference, 'e_invoice_status': 'Valid', 'e_invoice_sent': True,
+            'e_invoice_uuid': 'LEGACY-REFUND-UUID', 'e_invoice_json': repr(legacy_document),
+        })
+        self.assertEqual(refund.e_invoice_uuid, 'LEGACY-REFUND-UUID')
+        self.assertEqual(refund.e_invoice_status, 'Valid')
+        self.assertEqual(refund._eta_saved_document(), legacy_document)
+        self.assertNotIn('references', refund._check_extra_fields(dict(params)))
+        refund.e_invoice_json = repr(dict(params, references=[reference]))
+        self.assertEqual(refund._check_extra_fields(dict(params))['references'], [reference])
+
     def invoice_user(self):
         user = new_test_user(self.env, login='eta_invoice_clerk', groups='account.group_account_invoice',
             company_id=self.company.id, company_ids=[Command.set(self.company.ids)])
