@@ -1,0 +1,207 @@
+from collections import defaultdict
+from datetime import date
+
+from odoo import api, fields, models, _
+from odoo.exceptions import AccessError, ValidationError
+from odoo.osv import expression
+
+from .industry import classify
+from .products import family_for
+
+
+def archive_scope(company):
+    # Same operating-business split as tradeline_customer_intelligence.
+    markers = expression.OR([
+        [(field, "ilike", token)]
+        for field in ("source_journal_name", "source_journal_code", "source_team_name",
+                      "number", "source_name", "source_reference_number")
+        for token in ("xprs", "-x/")
+    ])
+    if "xprs" in company.lower():
+        return markers
+    if "tradeline" in company.lower():
+        return ["!"] + markers
+    return [("id", "=", 0)]
+
+
+def batches(model, domain, names):
+    last = 0
+    while True:
+        rows = model.search_read(domain + [("id", ">", last)], ["id", *names],
+                                 order="id", limit=8000, load=None)
+        if not rows:
+            break
+        yield rows
+        last = rows[-1]["id"]
+        if len(rows) < 8000:
+            break
+
+
+class BusinessDashboard(models.AbstractModel):
+    _name = "tradeline.business.dashboard"
+    _description = "Business sales"
+
+    @api.model
+    def report(self, start, end):
+        if not self.env.user.has_group("tradeline_executive_pocket_dashboard.group_exec_admin"):
+            raise AccessError(_("Executive Dashboard Admin access required."))
+        start, end = fields.Date.to_date(start), fields.Date.to_date(end)
+        if not start or not end or not date(2025, 1, 1) <= start <= end <= fields.Date.context_today(self):
+            raise ValidationError(_("Select dates between January 2025 and today."))
+        company = self.env.company
+        currency = company.currency_id
+        branches = self.env.user.branch_ids
+        customers, docs, notes = {}, [], []
+        incomplete = False
+        excluded_keys = set()
+        if start.year == 2025:
+            model = self.env["legacy.invoice"]
+            domain = [
+                ("company_id", "=", company.id), ("active", "=", True),
+                ("invoice_type", "in", ["out_invoice", "out_refund"]),
+                ("state", "in", ["open", "paid"]),
+                ("invoice_date", ">=", start), ("invoice_date", "<=", min(end, date(2025, 12, 31))),
+            ] + archive_scope(company.name)
+            if branches:
+                domain.append(("source_team_name", "in", branches.mapped("name")))
+                notes.append("2025 includes exact archive team / allowed branch name matches only.")
+            if not model.has_access("read") or not self.env["legacy.invoice.line"].has_access("read"):
+                incomplete = True
+                notes.append("2025 unavailable. Archive read permission required.")
+            elif not any(x in company.name.lower() for x in ("tradeline", "xprs")):
+                incomplete = True
+                notes.append("2025 unavailable. No operating company mapping.")
+            else:
+                foreign = expression.OR([
+                    [("currency_id", "!=", currency.id)],
+                    [("source_currency_name", "!=", False), ("source_currency_name", "!=", currency.name)],
+                ])
+                excluded = model.search(domain + foreign)
+                if excluded:
+                    for doc in excluded:
+                        root = doc.partner_id.commercial_partner_id
+                        excluded_keys.add(f"p{root.id}" if root else
+                                          f"legacy:{doc.source_db}:{doc.source_partner_id}")
+                    notes.append(f"Excluded {len(excluded)} archive documents outside {currency.name}. "
+                                 "Affected accounts require review before outreach.")
+                domestic = [("currency_id", "=", currency.id), "|",
+                            ("source_currency_name", "=", False),
+                            ("source_currency_name", "=", currency.name)]
+                self._collect(model, domain + domestic, True, customers, docs)
+                if not docs:
+                    incomplete = True
+                    notes.append("No matching archived business invoices in the selected period.")
+        if end.year >= 2026:
+            domain = [
+                ("company_id", "=", company.id), ("state", "=", "posted"),
+                ("move_type", "in", ["out_invoice", "out_refund"]),
+                ("invoice_date", ">=", max(start, date(2026, 1, 1))), ("invoice_date", "<=", end),
+            ]
+            if branches:
+                domain.append(("branch_id", "in", branches.ids))
+            self._collect(self.env["account.move"], domain, False, customers, docs)
+        if incomplete:
+            notes.append("Exclusive purchase patterns are paused because archive coverage is incomplete.")
+        for key, customer in customers.items():
+            customer["partial"] = key in excluded_keys or not customer["partner"]
+            aliases = customer.pop("aliases")
+            info = classify(customer["name"], customer["company"] or customer["archived"],
+                            customer["saved"], " / ".join(sorted(aliases)))
+            customer.update(info, aliases=sorted(aliases))
+        return dict(incomplete=incomplete, customers=customers, docs=docs, notes=notes, company=company.name,
+                    currency=currency.name, digits=currency.decimal_places)
+
+    def _collect(self, model, domain, old, customers, docs):
+        partners = self.env["res.partner"].with_context(active_test=False)
+        keys = ["partner_id", "source_partner_name", "source_partner_type",
+                "source_db", "source_partner_id"] if old else ["commercial_partner_id"]
+        # Inspect narrow header projections before loading any retail invoice lines.
+        for rows in batches(model, domain, keys):
+            field = keys[0]
+            ids = {r[field] for r in rows if r[field]}
+            if old:
+                contacts = partners.search_read([("id", "in", list(ids))], ["commercial_partner_id"], load=None)
+                mapping = {p["id"]: p["commercial_partner_id"] for p in contacts}
+            else:
+                mapping = {key: key for key in ids}
+            roots = partners.search_fetch([("id", "in", list(set(mapping.values())))],
+                                          ["name", "is_company", "industry_id"])
+            roots_by_id = {p.id: p for p in roots}
+            parents = {key: roots_by_id.get(value) for key, value in mapping.items()}
+            selected = {}
+            for row in rows:
+                partner = parents.get(row[field])
+                if not old and not partner:
+                    continue
+                alias = row.get("source_partner_name") or ""
+                name = (partner and partner.name) or alias or "Unnamed company"
+                company = bool(partner and partner.is_company)
+                archived = (row.get("source_partner_type") or "").lower() in ("company", "business")
+                saved = partner.industry_id.name if partner else ""
+                key = f"p{partner.id}" if partner else (
+                    f"legacy:{row['source_db']}:{row['source_partner_id'] or 'invoice-' + str(row['id'])}")
+                if key not in customers and not (company or archived or saved or classify(name, False, "", alias)):
+                    continue
+                customer = customers.setdefault(key, dict(
+                    name=name, partner=partner.id if partner else False, saved=saved,
+                    company=company, archived=False, aliases=set(),
+                    size=getattr(partner, "company_size", False) or "",
+                    devices=getattr(partner, "company_device", False) or 0))
+                customer["archived"] |= archived
+                if alias and alias != name:
+                    customer["aliases"].add(alias)
+                selected[row["id"]] = key
+            if selected:
+                self._documents(model.browse(list(selected)), selected, old, docs)
+            # Release prefetched fields between batches on large retail ledgers.
+            model.browse([r["id"] for r in rows]).invalidate_recordset()
+            roots.invalidate_recordset()
+
+    def _documents(self, records, selected, old, docs):
+        currency = self.env.company.currency_id
+        lines = defaultdict(list)
+        if old:
+            items = self.env["legacy.invoice.line"].search([("invoice_id", "in", records.ids)])
+        else:
+            items = self.env["account.move.line"].search([
+                ("move_id", "in", records.ids), ("display_type", "=", "product")])
+        for item in items:
+            lines[(item.invoice_id if old else item.move_id).id].append(item)
+        for record in records:
+            refund = (record.invoice_type if old else record.move_type) == "out_refund"
+            sign = -1 if refund else 1
+            total = record.amount_untaxed * sign if old else record.amount_untaxed_signed
+            rep = record.source_sales_rep_name if old else record.sales_rep_id.name
+            code = record.source_sales_rep_code if old else record.sales_rep_id.code
+            rep_id = record.source_sales_rep_id if old else record.sales_rep_id.id
+            source = "Archive" if old else "Odoo"
+            products = []
+            for line in lines[record.id]:
+                product = line.product_id
+                if old:
+                    name = line.product_name or line.name or line.item_code
+                    family = line.source_family_name
+                    category = line.source_sub_category_name or line.product_category_id.display_name
+                    net = line.price_subtotal * sign
+                else:
+                    name = product.display_name or line.name
+                    family = line.family_id.name or product.family_id.name
+                    category = line.categ_id.display_name or product.categ_id.display_name
+                    net = -line.balance
+                name, family, category = name or "Unnamed line", family or "", category or ""
+                bucket, basis = family_for(name, family, category)
+                products.append(dict(product=name, raw=family, category=category, family=bucket,
+                                     basis=basis, net=currency.round(net), qty=line.quantity * sign,
+                                     line=line.id, sku=(line.item_code if old else product.default_code) or ""))
+            delta = currency.round(total - sum(p["net"] for p in products))
+            mismatch = not products or not currency.is_zero(delta)
+            if mismatch:
+                products.append(dict(product="Unallocated invoice difference", family="Unresolved",
+                                     basis="Header less visible lines", category="", raw="", sku="",
+                                     net=delta, qty=0, line=0))
+            docs.append(dict(id=record.id, source=source, customer=selected[record.id],
+                             number=(record.number if old else record.name) or str(record.id),
+                             date=fields.Date.to_string(record.invoice_date), refund=refund,
+                             rep=rep or "", code=str(code or ""), repId=rep_id or 0,
+                             branch=(record.source_team_name if old else record.branch_id.name) or "",
+                             net=currency.round(total), mismatch=mismatch, items=products))

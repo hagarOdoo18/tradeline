@@ -1,0 +1,44 @@
+import assert from "node:assert/strict";
+import { prepare, rank } from "../static/src/rankings.js";
+
+const customers = {};
+const docs = [];
+function sale(id, industry, rep, family, qty, net, source = "Odoo") {
+    customers[id] = {name: id, industry, aliases: [], saved: industry};
+    docs.push({number:"INV"+docs.length,id: docs.length + 1, date: source === "Odoo" ? "2026-02-01" : "2025-12-31",
+        source, customer: id, rep, repId: rep === "A" ? 1 : 2, refund: qty < 0, net,
+        items: [{family, product: family, qty, net}]});
+}
+sale("phone", "Education", "A", "iPhone", 3, 30.01);
+sale("phone", "Education", "A", "iPhone", -1, -10.01);
+sale("mixed", "Health", "A", "iPhone", 1, 10);
+sale("mixed", "Health", "B", "Mac", 1, 20, "Archive");
+sale("bundle", "Health", "B", "iPhone", 1, 10);
+docs.at(-1).items.push({family:"Accessories / services",product:"Case",qty:1,net:2});
+sale("returned", "Education", "B", "iPhone", 1, 10);
+sale("returned", "Education", "B", "iPhone", -1, -10);
+sale("unclear", "Unclassified", "", "iPhone", 1, 10);
+docs.at(-1).mismatch = true;
+const data = {customers, docs, digits: 2};
+const profiles = prepare(data);
+const run = opts => rank(data, profiles, {dimension:"company", metric:"net", pins:{}, query:"", ...opts});
+assert.deepEqual(run({segment:"only"}).rows.map(r => r.key), ["phone"]);
+assert.deepEqual(run({segment:"mac",source:"Odoo"}).rows.map(r => r.key), ["phone","bundle"]);
+assert.equal(run({segment:"check"}).rows[0].key, "unclear");
+assert.equal(run({}).total.net, 72);
+assert.equal(run({}).total.count, 6);
+assert.equal(run({}).total.credits, 2);
+assert.equal(run({}).total.breadth, 2);
+assert.equal(run({pins:{industry:"Health",family:"iPhone"}}).total.net,20);
+const reps = run({dimension:"rep",metric:"breadth"});
+assert.equal(reps.rows[0].breadth,2);
+assert.equal(reps.rows.at(-1).rank,"—");
+assert.equal(run({dimension:"invoice",query:"Case"}).rows[0].net,2);
+for (const dimension of ["company","rep","month","invoice","industry","family","branch","product","category"]) {
+    assert.equal(run({dimension}).rows.reduce((n,r)=>n+r.cents,0),7200);
+}
+console.log("Ranking, scope, credit and cross-sell checks passed");
+assert.equal(run({dimension:"company",segment:"only"}).rows[0].leadingRep, "A · Odoo 1");
+const incomplete = prepare({...data, incomplete:true});
+assert.equal(incomplete.get("phone").mac, false);
+assert.equal(incomplete.get("phone").only, false);

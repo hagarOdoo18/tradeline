@@ -1,0 +1,146 @@
+/** @odoo-module **/
+
+export const dimensions = {
+    industry: "Industries", company: "Companies", rep: "Sales reps", family: "Families",
+    product: "Products", category: "Categories", branch: "Branches", month: "Months",
+    invoice: "Invoices",
+};
+
+export function prepare(data) {
+    const profiles = new Map();
+    const byCode = new Map();
+    for (const doc of data.docs) {
+        if (doc.code && doc.repId) {
+            if (!byCode.has(doc.code)) byCode.set(doc.code, new Map());
+            const groups = byCode.get(doc.code);
+            if (!groups.has(doc.source)) groups.set(doc.source, new Set());
+            groups.get(doc.source).add(doc.repId);
+        }
+    }
+    for (const doc of data.docs) {
+        const customer = data.customers[doc.customer];
+        if (!profiles.has(doc.customer)) {
+            profiles.set(doc.customer, {bought: new Set(), qty: Object.create(null), uncertain: Boolean(data.incomplete)});
+        }
+        const profile = profiles.get(doc.customer);
+        const unique = doc.code && byCode.has(doc.code) &&
+            [...byCode.get(doc.code).values()].every(ids => ids.size === 1);
+        const repKey = unique && doc.repId ? "#" + doc.code :
+            doc.repId ? doc.source + " " + doc.repId : "";
+        const rep = doc.rep ? doc.rep + " · " + (repKey || doc.source) : "Unassigned";
+        doc.keys = {
+            company: doc.customer, industry: customer.industry, rep,
+            invoice: doc.source + "-" + doc.id, branch: doc.branch || "Unassigned",
+            month: doc.date.slice(0, 7),
+        };
+        profile.uncertain ||= Boolean(doc.mismatch || customer.partial);
+        for (const item of doc.items) {
+            const family = item.family;
+            if (!doc.refund && (item.qty > 0 || item.net > 0)) profile.bought.add(family);
+            if (family === "Unresolved") profile.uncertain = true;
+            profile.qty[family] = (profile.qty[family] || 0) + item.qty;
+            item.keys = {family, category: item.category || "Missing category",
+                product: item.sku ? item.product + " · " + item.sku : item.product};
+        }
+    }
+    for (const p of profiles.values()) {
+        p.phone = p.bought.has("iPhone") && p.qty.iPhone > 0;
+        p.only = p.phone && p.bought.size === 1 && !p.uncertain;
+        p.mac = p.phone && !p.bought.has("Mac") && !p.uncertain;
+        p.check = p.phone && !p.bought.has("Mac") && p.uncertain;
+    }
+    return profiles;
+}
+
+function bucket(key, label, doc, customer) {
+    return {key, label, doc, customer, cents: 0, units: 0, count: 0, credits: 0,
+        saved: new Set(), suggested: new Set(), conflicts: new Set(),
+        industries: new Set(), companies: new Set(), mix: new Map(), reps: new Map(), last: "", items: []};
+}
+
+function add(row, doc, item, factor, customer) {
+    const amount = Math.round(item.net * factor);
+    row.cents += amount;
+    row.units += item.qty;
+    row.reps.set(doc.keys.rep, (row.reps.get(doc.keys.rep) || 0) + amount);
+    row.mix.set(item.family, (row.mix.get(item.family) || 0) + amount);
+    if (row.previous !== doc) {
+        row.previous = doc;
+        if (doc.refund) row.credits++;
+        else {
+            row.count++;
+            if (doc.date > row.last) row.last = doc.date;
+            if (doc.keys.industry !== "Unclassified") row.industries.add(doc.keys.industry);
+        }
+        row.companies.add(doc.customer);
+        if (customer.saved) row.saved.add(doc.customer);
+        if (customer.status === "Suggested") row.suggested.add(doc.customer);
+        if (customer.status === "Check industry") row.conflicts.add(doc.customer);
+    }
+}
+
+function finish(row, factor) {
+    row.net = row.cents / factor;
+    row.breadth = row.industries.size;
+    row.accounts = row.companies.size;
+    row.leadingRep = [...row.reps].sort((a, b) => b[1] - a[1])[0]?.[0] || "—";
+    row.top = [...row.mix].sort((a, b) => b[1] - a[1])[0]?.[0] || "—";
+    row.units = Math.round(row.units * 1000) / 1000;
+    return row;
+}
+
+export function rank(data, profiles, filters) {
+    const {dimension, pins, query, metric, segment, origin, source, flag} = filters;
+    const factor = 10 ** data.digits;
+    const groups = new Map();
+    const total = bucket();
+    const reviews = new Set(), leads = new Set(), missing = new Set();
+    const needle = query.toLowerCase().trim();
+    const tests = Object.entries(pins);
+    for (const doc of data.docs) {
+        const c = data.customers[doc.customer];
+        const profile = profiles.get(doc.customer);
+        if ((origin === "confirmed" && c.candidate) ||
+            (origin === "possible" && !c.candidate) ||
+            (origin === "current" && !c.company) ||
+            (origin === "archive" && !c.archived) ||
+            (source && doc.source !== source)) continue;
+        if (flag === "saved" ? !c.saved : flag === "review" ? !c.review : flag && flag !== c.status) continue;
+        if (segment && !profile[segment]) continue;
+        if (tests.some(([key, value]) => key in doc.keys && doc.keys[key] !== value)) continue;
+        const match = !needle || [c.name, ...c.aliases, c.industry, doc.keys.rep, doc.number, doc.branch]
+            .join(" ").toLowerCase().includes(needle);
+        for (const item of doc.items) {
+            if (tests.some(([key, value]) => key in item.keys && item.keys[key] !== value)) continue;
+            if (!match && ![item.product, item.sku, item.family, item.category]
+                .join(" ").toLowerCase().includes(needle)) continue;
+            const key = doc.keys[dimension] ?? item.keys[dimension];
+            if (!groups.has(key)) {
+                const label = dimension === "company" ? c.name : dimension === "invoice" ? doc.number : key;
+                groups.set(key, bucket(key, label, doc, c));
+            }
+            const row = groups.get(key);
+            add(row, doc, item, factor, c);
+            add(total, doc, item, factor, c);
+            if (dimension === "invoice") row.items.push(item);
+            if (profile.mac) leads.add(doc.customer);
+            if (c.review) reviews.add(doc.customer);
+            if (doc.mismatch) missing.add(doc.keys.invoice);
+        }
+    }
+    const rows = [...groups.values()].map(row => finish(row, factor));
+    rows.sort((a, b) => {
+        if (dimension === "rep" && (a.key === "Unassigned" || b.key === "Unassigned")) {
+            return a.key === "Unassigned" ? 1 : -1;
+        }
+        return (metric === "last" ? (dimension === "invoice" ? b.doc.date.localeCompare(a.doc.date) : b.last.localeCompare(a.last)) : b[metric] - a[metric]) ||
+            b.net - a.net || a.label.localeCompare(b.label);
+    });
+    const max = Math.max(1, rows[0]?.[metric] || 0);
+    rows.forEach((row, index) => {
+        row.rank = dimension === "rep" && row.key === "Unassigned" ? "—" : index + 1;
+        row.width = metric === "last" ? 0 : Math.min(100, Math.max(0, row[metric] * 100 / max));
+    });
+    return {rows, total: finish(total, factor), reviews: reviews.size, leads: leads.size,
+        missing: missing.size};
+}
