@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-from odoo import api, fields, models, _
+from odoo import fields, models, _
 from odoo.exceptions import UserError
 
 YES_NO_SELECTION = [
@@ -8,9 +8,9 @@ YES_NO_SELECTION = [
 ]
 
 
-class MacSurveyWizard(models.TransientModel):
-    _name = "tradeline.mac.survey.wizard"
-    _description = "Mac Device Survey Wizard"
+class CategorySurveyWizard(models.TransientModel):
+    _name = "tradeline.category.survey.wizard"
+    _description = "Category Survey Wizard"
 
     sale_order_id = fields.Many2one(
         comodel_name="sale.order",
@@ -48,7 +48,7 @@ class MacSurveyWizard(models.TransientModel):
             raise UserError(
                 _("Please enter the company name for business use.")
             )
-        self.env["tradeline.mac.survey.response"].create(
+        self.env["tradeline.category.survey.response"].create(
             {
                 "sale_order_id": self.sale_order_id.id,
                 "used_mac_before": self.used_mac_before,
@@ -61,5 +61,5 @@ class MacSurveyWizard(models.TransientModel):
             }
         )
         return self.sale_order_id.with_context(
-            mac_survey_submitted=True
+            survey_submitted=True
         ).action_confirm()

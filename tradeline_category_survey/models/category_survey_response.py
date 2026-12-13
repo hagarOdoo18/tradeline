@@ -8,9 +8,9 @@ YES_NO_SELECTION = [
 ]
 
 
-class MacSurveyResponse(models.Model):
-    _name = "tradeline.mac.survey.response"
-    _description = "Mac Device Survey Response"
+class CategorySurveyResponse(models.Model):
+    _name = "tradeline.category.survey.response"
+    _description = "Category Survey Response"
     _order = "create_date desc"
     _rec_name = "order_name"
 
@@ -70,7 +70,7 @@ class MacSurveyResponse(models.Model):
         (
             "unique_sale_order",
             "unique(sale_order_id)",
-            "A Mac survey response already exists for this sale order.",
+            "A survey response already exists for this sale order.",
         ),
     ]
 

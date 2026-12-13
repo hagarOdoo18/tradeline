@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="res_config_settings_view_form_category_survey" model="ir.ui.view">
+        <field name="name">res.config.settings.view.form.inherit.category.survey</field>
+        <field name="model">res.config.settings</field>
+        <field name="priority" eval="50"/>
+        <field name="inherit_id" ref="sale.res_config_settings_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//block[last()]" position="after">
+                <block title="Category Survey" id="category_survey_block">
+                    <setting string="Survey Categories"
+                             help="Sale orders containing a product from these product categories (or their sub-categories) require a mandatory survey before they can be confirmed.">
+                        <field name="survey_category_ids"
+                               widget="many2many_tags"/>
+                    </setting>
+                </block>
+            </xpath>
+        </field>
+    </record>
+</odoo>

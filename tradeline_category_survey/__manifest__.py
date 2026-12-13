@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
 {
-    "name": "Tradeline Mac Device Survey",
+    "name": "Tradeline Category Survey",
     "version": "18.0.1.0.0",
     "category": "Sales",
     "summary": (
-        "Collect a mandatory Mac device information survey before confirming a "
-        "sale order that contains Mac-category products."
+        "Collect a mandatory survey before confirming a sale order that "
+        "contains products from configured categories."
     ),
     "description": """
-Mac Device Survey
-=================
-When a sale order contains a product that belongs to a configured Mac product
+Category Survey
+===============
+When a sale order contains a product that belongs to a configured product
 category (or any of its sub-categories), the salesperson must complete a short
 mandatory survey before the order can be confirmed. Responses are stored and
 reportable.
@@ -18,7 +18,7 @@ reportable.
 Phase 1:
     * Fixed set of three questions (Mac Device Information).
     * Pop-up wizard enforced on ``action_confirm``.
-    * Configurable Mac product categories (Sales settings).
+    * Configurable trigger categories (Sales settings).
     * Response model with list / form / search views and a reporting menu.
 """,
     "author": "Tradeline",
@@ -28,8 +28,8 @@ Phase 1:
     ],
     "data": [
         "security/ir.model.access.csv",
-        "wizard/mac_survey_wizard_views.xml",
-        "views/mac_survey_response_views.xml",
+        "wizard/category_survey_wizard_views.xml",
+        "views/category_survey_response_views.xml",
         "views/res_config_settings_views.xml",
         "views/sale_order_views.xml",
     ],

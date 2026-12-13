@@ -1,23 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <record id="view_order_form_mac_survey" model="ir.ui.view">
-        <field name="name">sale.order.form.mac.survey</field>
+    <record id="view_order_form_category_survey" model="ir.ui.view">
+        <field name="name">sale.order.form.category.survey</field>
         <field name="model">sale.order</field>
         <field name="inherit_id" ref="sale.view_order_form"/>
         <field name="arch" type="xml">
             <xpath expr="//div[@name='button_box']" position="inside">
                 <button type="object"
-                        name="action_view_mac_survey"
+                        name="action_view_category_survey"
                         class="oe_stat_button"
-                        icon="fa-apple"
-                        invisible="not mac_survey_done">
+                        icon="fa-list-alt"
+                        invisible="not survey_done">
                     <div class="o_stat_info">
-                        <span class="o_stat_text">Mac</span>
                         <span class="o_stat_text">Survey</span>
                     </div>
                 </button>
-                <field name="mac_survey_required" invisible="1"/>
-                <field name="mac_survey_done" invisible="1"/>
+                <field name="survey_required" invisible="1"/>
+                <field name="survey_done" invisible="1"/>
             </xpath>
         </field>
     </record>

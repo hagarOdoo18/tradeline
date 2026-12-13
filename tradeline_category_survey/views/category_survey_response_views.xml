@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
     <!-- List -->
-    <record id="view_mac_survey_response_list" model="ir.ui.view">
-        <field name="name">tradeline.mac.survey.response.list</field>
-        <field name="model">tradeline.mac.survey.response</field>
+    <record id="view_category_survey_response_list" model="ir.ui.view">
+        <field name="name">tradeline.category.survey.response.list</field>
+        <field name="model">tradeline.category.survey.response</field>
         <field name="arch" type="xml">
-            <list string="Mac Device Surveys">
+            <list string="Category Surveys">
                 <field name="order_name"/>
                 <field name="partner_id"/>
                 <field name="used_mac_before"/>
@@ -20,11 +20,11 @@
     </record>
 
     <!-- Form -->
-    <record id="view_mac_survey_response_form" model="ir.ui.view">
-        <field name="name">tradeline.mac.survey.response.form</field>
-        <field name="model">tradeline.mac.survey.response</field>
+    <record id="view_category_survey_response_form" model="ir.ui.view">
+        <field name="name">tradeline.category.survey.response.form</field>
+        <field name="model">tradeline.category.survey.response</field>
         <field name="arch" type="xml">
-            <form string="Mac Device Survey">
+            <form string="Category Survey">
                 <sheet>
                     <group>
                         <group>
@@ -50,11 +50,11 @@
     </record>
 
     <!-- Search -->
-    <record id="view_mac_survey_response_search" model="ir.ui.view">
-        <field name="name">tradeline.mac.survey.response.search</field>
-        <field name="model">tradeline.mac.survey.response</field>
+    <record id="view_category_survey_response_search" model="ir.ui.view">
+        <field name="name">tradeline.category.survey.response.search</field>
+        <field name="model">tradeline.category.survey.response</field>
         <field name="arch" type="xml">
-            <search string="Mac Device Surveys">
+            <search string="Category Surveys">
                 <field name="order_name"/>
                 <field name="partner_id"/>
                 <field name="customer_company_name"/>
@@ -81,27 +81,27 @@
     </record>
 
     <!-- Action -->
-    <record id="action_mac_survey_response" model="ir.actions.act_window">
-        <field name="name">Mac Device Surveys</field>
-        <field name="res_model">tradeline.mac.survey.response</field>
+    <record id="action_category_survey_response" model="ir.actions.act_window">
+        <field name="name">Category Surveys</field>
+        <field name="res_model">tradeline.category.survey.response</field>
         <field name="view_mode">list,form</field>
-        <field name="search_view_id" ref="view_mac_survey_response_search"/>
+        <field name="search_view_id" ref="view_category_survey_response_search"/>
         <field name="context">{}</field>
         <field name="help" type="html">
             <p class="o_view_nocontent_smiling_face">
-                No Mac device surveys yet
+                No surveys yet
             </p>
             <p>
                 Surveys are captured automatically when a sale order that
-                contains a Mac product is confirmed.
+                contains a product from a configured category is confirmed.
             </p>
         </field>
     </record>
 
     <!-- Menu under Sales -->
-    <menuitem id="menu_mac_survey_response_root"
-              name="Mac Device Surveys"
+    <menuitem id="menu_category_survey_response_root"
+              name="Category Surveys"
               parent="sale.sale_order_menu"
-              action="action_mac_survey_response"
+              action="action_category_survey_response"
               sequence="90"/>
 </odoo>
