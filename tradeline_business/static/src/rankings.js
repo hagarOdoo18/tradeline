@@ -61,7 +61,7 @@ export function prepare(data) {
 
 function bucket(key, label, doc, customer) {
     return {key, label, doc, customer, cents: 0, units: 0, count: 0, credits: 0,
-        saved: new Set(), suggested: new Set(), conflicts: new Set(),
+        verified: new Set(), unknown: new Set(), saved: new Set(), suggested: new Set(), conflicts: new Set(),
         industries: new Set(), companies: new Set(), mix: new Map(), reps: new Map(), last: "", items: []};
 }
 
@@ -80,6 +80,8 @@ function add(row, doc, item, factor, customer) {
             if (doc.keys.industry !== "Unclassified") row.industries.add(doc.keys.industry);
         }
         row.companies.add(doc.customer);
+        if (customer.status === "Verified") row.verified.add(doc.customer);
+        if (customer.status === "Unknown") row.unknown.add(doc.customer);
         if (customer.saved) row.saved.add(doc.customer);
         if (customer.status === "Suggested") row.suggested.add(doc.customer);
         if (customer.status === "Check industry") row.conflicts.add(doc.customer);
@@ -108,6 +110,7 @@ export function rank(data, profiles, filters) {
     for (const doc of data.docs) {
         const c = data.customers[doc.customer];
         const profile = profiles.get(doc.customer);
+        if (filters.differences && !doc.mismatch) continue;
         if ((origin === "confirmed" && c.candidate) ||
             (origin === "possible" && !c.candidate) ||
             (origin === "current" && !c.company) ||

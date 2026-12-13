@@ -16,7 +16,8 @@ TABLES = {
     "customers": ("Companies", ["Company", "Industry", "Net sales", "Leading rep", "Next step",
                                 "Net iPhones", "iPhone orders", "Last iPhone", "Purchases",
                                 "Company flag", "Saved industry", "Name suggests", "Status",
-                                "Matched words", "Customer ID"]),
+                                "Matched words", "Customer ID", "Reviewed by", "Reviewed at (UTC)",
+                                "Previous industry", "Verified industry"]),
     "reps": ("Sales reps", RANK),
     "months": ("Months", ["Month", "Net sales"]),
     "sectors": ("Industries", ["Industry", "Net sales"]),
@@ -154,6 +155,10 @@ class BusinessExport(http.Controller):
             data = json.load(snapshot)
             if not data["lines"] or len(data["metrics"]) != 6:
                 raise ValueError()
+            # Older open tabs do not yet send the four audit fields.
+            for row in data["customers"]:
+                if len(row) == 15:
+                    row.extend([""] * 4)
             for key, (_, headers) in TABLES.items():
                 if any(len(row) != len(headers) for row in data[key]):
                     raise ValueError()

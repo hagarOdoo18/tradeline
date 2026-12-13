@@ -88,7 +88,11 @@ class ReviewService(models.AbstractModel):
         self.env["tradeline.business.review"].sudo().create(dict(
             company_id=self.env.company.id, partner_id=partner.id, reviewer_id=self.env.uid,
             customer_name=partner.name, previous=previous, industry_id=industry.id, chosen=industry.name))
-        return True
+        # Send the authoritative decision back without reloading the full invoice ledger.
+        updated = dict(partner=partner.id, name=partner.name, industryId=industry.id,
+                       saved=industry.name, industry=industry.name, candidate=not partner.is_company)
+        self._annotate_reviews({partner.id: updated})
+        return updated
 
 
 class BusinessMenu(models.Model):

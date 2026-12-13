@@ -9,7 +9,7 @@ import { dimensions, prepare, rank } from "./rankings";
 
 const defaults = () => ({
     dimension: "industry", metric: "net", pins: {}, source: "", query: "",
-    origin: "confirmed", flag: "", segment: "",
+    origin: "confirmed", flag: "", segment: "", differences: false,
 });
 
 class Business extends Component {
@@ -181,11 +181,25 @@ class Business extends Component {
             confirm: async () => {
                 s.saving = true;
                 try {
-                    await this.orm.call("tradeline.business.dashboard", "review_industry",
+                    const update = await this.orm.call("tradeline.business.dashboard", "review_industry",
                         [c.partner, selected.id, c.industryId, c.decision, c.name]);
-                    if (s.f.pins.industry === c.industry) delete s.f.pins.industry;
-                    this.notify.add(c.name + " · " + selected.name + " verified", {type:"success"});
-                    await this.refresh();
+                    if (!update?.audit || !this.data.customers[row.key]) {
+                        await this.refresh();
+                        return;
+                    }
+                    const current = this.data.customers[row.key];
+                    const oldIndustry = current.industry;
+                    const candidate = !current.archived && update.candidate;
+                    Object.assign(current, update, {candidate, company: !update.candidate, review: candidate});
+                    for (const doc of this.data.docs) {
+                        if (doc.customer === row.key) doc.keys.industry = update.industry;
+                    }
+                    s.revision++;
+                    s.editor = s.expanded = "";
+                    s.page = Math.min(s.page, Math.max(0, Math.ceil(this.report.rows.length / 30) - 1));
+                    const moved = oldIndustry !== update.industry && s.f.pins.industry === oldIndustry;
+                    this.notify.add(c.name + " · " + update.industry + " verified" +
+                        (moved ? ". Moved outside the selected industry." : ""), {type:"success"});
                 } finally {
                     s.saving = false;
                 }
@@ -229,7 +243,7 @@ class Business extends Component {
             const scope = [dimensions[f.dimension], this.metrics[f.metric] || (f.metric === "orders" ? "iPhone orders" : "Net iPhones"),
                 this.segmentLabel || "All purchases",
                 ({confirmed:"Odoo or archive companies",possible:"Possible businesses",current:"Odoo companies",archive:"Archive companies",all:"Including possible businesses"})[f.origin],
-                f.source, f.flag, f.query,
+                f.source, f.flag, f.query, f.differences ? "Reconciliation differences" : "",
                 ...this.pins.map(p => dimensions[p.key] + " / " + p.label)].filter(Boolean).join(" · ");
             const payload = {
                 company:this.data.company, currency:this.data.currency, digits:this.data.digits,
@@ -246,7 +260,8 @@ class Business extends Component {
                     const c = r.customer, p = this.profiles.get(r.key);
                     return [r.label, c.industry, r.net, r.leadingRep, opportunity(p),
                         p.qty.iPhone || 0, p.phoneOrders.size, p.lastPhone, [...p.bought].join(", "),
-                        this.companySource(c), c.saved, c.hints, c.status, c.evidence, r.key];
+                        this.companySource(c), c.saved, c.hints, c.status, c.evidence, r.key,
+                        c.audit?.by || "", c.audit?.date || "", c.audit?.previous || "", c.audit?.chosen || ""];
                 }),
                 lines:rows("invoice").flatMap(r => r.items.map(i => [
                     r.doc.date, r.label, r.doc.source, r.doc.refund ? "Credit" : "Invoice",

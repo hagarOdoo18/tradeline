@@ -78,7 +78,10 @@ class BusinessReportTest(TransactionCase):
         with self.assertRaises(AccessError):
             service.with_user(self.env.ref("base.public_user")).review_industry(*args)
         self.assertIn(industry.id, [row["id"] for row in service.review_choices(partner.id)])
-        service.review_industry(*args)
+        result = service.review_industry(*args)
+        self.assertEqual(result["status"], "Verified")
+        self.assertEqual(result["industryId"], industry.id)
+        self.assertEqual(result["audit"]["chosen"], industry.name)
         self.assertEqual(partner.industry_id, industry)
         with self.assertRaises(ValidationError):
             service.review_industry(*args)
@@ -99,6 +102,11 @@ class BusinessReportTest(TransactionCase):
         menu = self.env.ref("tradeline_business.business_root")
         self.assertTrue(self.service._is_administrator())
         self.assertFalse(service._is_administrator())
+        private = self.env["tradeline.business.review"]
+        self.assertTrue(self.env.ref("tradeline_business.access_business_review_private"))
+        for user in (self.admin, other, self.env.ref("base.public_user")):
+            for op in ("read", "write", "create", "unlink"):
+                self.assertFalse(private.with_user(user).has_access(op))
         self.assertIn(menu.id, menu.with_user(self.admin)._visible_menu_ids())
         self.assertNotIn(menu.id, menu.with_user(other)._visible_menu_ids(debug=True))
         self.assertNotIn(menu.id, menu.with_user(other)._visible_menu_ids())

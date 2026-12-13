@@ -11,7 +11,7 @@
     <form t-on-submit.prevent="refresh">
       <label>From <input required="required" type="date" min="2025-01-01" t-model="s.start" t-att-max="s.end" t-att-disabled="s.busy"/></label>
       <label>To <input required="required" type="date" t-model="s.end" t-att-max="today" t-att-min="s.start" t-att-disabled="s.busy"/></label>
-      <button class="primary" t-att-disabled="s.busy" t-esc="s.busy ? 'Loading…' : 'Refresh'"/>
+      <button class="primary" t-att-disabled="s.busy or s.saving" t-esc="s.busy ? 'Loading…' : 'Refresh'"/>
     </form>
     <button class="excel" t-on-click="excel" t-att-disabled="s.exporting or !d.rows.length or s.busy"><i class="fa fa-file-excel-o" aria-hidden="true"/> <t t-esc="s.exporting ? 'Preparing…' : 'Export Excel'"/></button>
   </header>
@@ -91,7 +91,7 @@
         <option value="confirmed">Odoo or archive</option><option value="current">Odoo company</option><option value="archive">Archive company</option><option value="possible">Possible businesses</option><option value="all">Include possible</option>
       </select></label>
       <label>Classification<select t-model="f.flag" t-on-change="changed">
-        <option value="">All classifications</option><option value="saved">Saved in Odoo</option><option value="Suggested">Name suggestion only</option><option value="Check industry">Check industry</option><option value="Ambiguous">Ambiguous name</option><option value="Unknown">Missing industry</option><option value="Verified">Verified by staff</option><option value="review">All needing review</option>
+        <option value="">All classifications</option><option value="saved">Saved in Odoo</option><option value="Suggested">Name suggestion only</option><option value="Check industry">Check industry</option><option value="Ambiguous">Ambiguous name</option><option value="Unknown">Missing industry</option><option value="Verified">Verified by Administrator</option><option value="review">All needing review</option>
       </select></label>
       <label>Buying pattern<select t-model="f.segment" t-on-change="changed">
         <option value="">All purchases</option><option value="only" t-att-disabled="data.incomplete">iPhone only</option><option value="mac" t-att-disabled="data.incomplete">iPhone, no Mac</option><option value="mixed">iPhone + others, no Mac</option><option value="tablet">iPad without Mac or active iPhone</option><option value="repeat">Repeat iPhone buyers, no Mac</option><option value="phone">All iPhone buyers</option><option value="check">Check before outreach</option>
@@ -105,8 +105,10 @@
       <b>Industry evidence</b>
       <button t-on-click="() => this.audit('saved')" t-att-class="{active: f.flag === 'saved'}">Saved in Odoo <b t-esc="t.saved.size"/></button>
       <button t-on-click="() => this.audit('Suggested')" t-att-class="{active: f.flag === 'Suggested'}">Name only <b t-esc="t.suggested.size"/></button>
+      <button t-on-click="() => this.audit('Unknown')" t-att-class="{active: f.flag === 'Unknown'}">Missing industry <b t-esc="t.unknown.size"/></button>
+      <button t-on-click="() => this.audit('Verified')" t-att-class="{active: f.flag === 'Verified'}">Verified <b t-esc="t.verified.size"/></button>
       <button t-on-click="() => this.audit('Check industry')" t-att-class="{active: f.flag === 'Check industry'}">Possible conflicts <b t-esc="t.conflicts.size"/></button>
-      <small>Conflicts are included in saved records.</small>
+      <small>Saved includes conflicts and verified records.</small>
     </div>
     <div t-if="pins.length or f.segment or f.flag or f.source or f.origin !== 'confirmed'" class="chips">
       <button t-if="f.segment" t-on-click="() => this.selectGroup(f.segment)"><t t-esc="segmentLabel"/> ×</button>
@@ -115,7 +117,7 @@
       <button t-if="f.origin !== 'confirmed'" t-on-click="() => {f.origin = 'confirmed'; this.changed()}">Company flag · <t t-esc="f.origin"/> ×</button>
       <button t-foreach="pins" t-as="pin" t-key="pin.key" t-on-click="() => {delete f.pins[pin.key]; this.changed()}"><t t-esc="pin.label"/> ×</button>
     </div>
-    <p class="alert" t-if="d.missing"><t t-esc="d.missing"/> documents with missing lines or differences. Check the invoice details.</p>
+    <p class="alert" t-if="d.missing or f.differences"><t t-esc="d.missing"/> documents with missing lines or differences. <button t-on-click="() => {f.differences = !f.differences; this.tab('invoice')}" t-esc="f.differences ? 'Show all documents' : 'Inspect differences'"/></p>
     <header class="rankHeader">
       <h2><t t-esc="tabs.find(pair => pair[0] === f.dimension)[1]"/> <span t-esc="d.rows.length"/></h2>
       <label>Rank by <select t-model="f.metric" t-on-change="changed"><option t-foreach="metrics" t-as="key" t-key="key" t-att-value="key" t-esc="key_value"/><option t-if="co" value="phones">Net iPhones</option><option t-if="co" value="orders">iPhone orders</option></select></label>
@@ -201,7 +203,8 @@
       </tbody>
     </table>
     </div>
-    <p t-if="!d.rows.length">No matching sales. Check the date range or reset filters.</p>
+    <p t-if="!d.rows.length and f.flag === 'review'">No reviews left in this selection. <button t-on-click="() => this.audit('Verified')">See verified accounts</button></p>
+    <p t-elif="!d.rows.length">No matching sales. Check the date range or reset filters.</p>
     <footer><button t-att-disabled="!s.page" t-on-click="() => s.page--">← Previous</button>
       <span>Page <t t-esc="s.page + 1"/> of <t t-esc="Math.max(1, Math.ceil(d.rows.length / 30))"/></span>
       <button t-att-disabled="(s.page + 1) * 30 >= d.rows.length" t-on-click="() => s.page++">Next →</button>
