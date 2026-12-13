@@ -48,9 +48,13 @@ class CategorySurveyWizard(models.TransientModel):
             raise UserError(
                 _("Please enter the company name for business use.")
             )
+        order = self.sale_order_id
         self.env["tradeline.category.survey.response"].create(
             {
-                "sale_order_id": self.sale_order_id.id,
+                "sale_order_id": order.id,
+                "order_name": order.name,
+                "partner_id": order.partner_id.id,
+                "company_id": order.company_id.id,
                 "used_mac_before": self.used_mac_before,
                 "use_for_business": self.use_for_business,
                 "customer_company_name": (

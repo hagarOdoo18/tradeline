@@ -14,29 +14,27 @@ class CategorySurveyResponse(models.Model):
     _order = "create_date desc"
     _rec_name = "order_name"
 
+    # Order source. A response is linked to exactly one order; the sale link is
+    # defined here, the POS link is added by the point-of-sale bridge module.
     sale_order_id = fields.Many2one(
         comodel_name="sale.order",
         string="Sale Order",
-        required=True,
         ondelete="cascade",
         index=True,
     )
-    order_name = fields.Char(
-        related="sale_order_id.name",
-        string="Order Reference",
-        store=True,
-    )
+    # Denormalised context, populated by whichever flow creates the response
+    # (sale wizard or POS order) so the model stays independent of the source.
+    order_name = fields.Char(string="Order Reference", index=True)
     partner_id = fields.Many2one(
-        related="sale_order_id.partner_id",
+        comodel_name="res.partner",
         string="Customer",
-        store=True,
         index=True,
     )
     company_id = fields.Many2one(
-        related="sale_order_id.company_id",
+        comodel_name="res.company",
         string="Company",
-        store=True,
         index=True,
+        default=lambda self: self.env.company,
     )
     # Q1 - Have you used a Mac before?
     used_mac_before = fields.Selection(
