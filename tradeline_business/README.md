@@ -30,3 +30,9 @@ The overview combines a monthly net sales chart, a product mix pie and the five 
 Opportunity shortcuts preserve search and scope filters. The group counts allow switching between groups, so they ignore the active buying pattern. Repeat iPhone buyers have more than one distinct iPhone invoice. iPad prospects have positive iPad quantity, no Mac purchase and no active iPhone balance. Verify first holds iPhone buyers with missing or unresolved history.
 
 Export Excel downloads a snapshot of the selected results via an authenticated POST. The workbook includes the chosen ranking, invoice evidence, company recommendations, rep reach and four Excel charts when data allows. The overview compares the net sales figure with the sum of exported lines. The workbook reflects the loaded browser selection and is not a signed accounting statement. Buying patterns, iPhone quantities and order counts span the loaded period even when the visible ranking is filtered. Use a narrower date range for exports exceeding Excel row limits.
+
+## Classification review
+
+Open Companies and expand a warning, or select Needs review. Check the linked documents with View invoices and credits. Open an invoice number to inspect the original. Choose Review industry to select an active Odoo industry, then confirm the update. To clear a false alarm, verify the existing value. Verified by staff filters decisions for the current company. Name changes and different saved industry IDs invalidate the displayed verification. A possible individual still requires a separate company-type check.
+
+Only executive dashboard admins with customer write access can confirm or change a saved industry. The customer industry is shared across reporting periods. The log captures reviewer, timestamp, previous value and selection. Historical invoices and archive rows remain unchanged. A customer or review change while the editor is open requires a refresh. Unlinked records must be linked before editing.

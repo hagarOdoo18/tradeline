@@ -108,6 +108,7 @@ class BusinessDashboard(models.AbstractModel):
             info = classify(customer["name"], customer["company"] or customer["archived"],
                             customer["saved"], " / ".join(sorted(aliases)))
             customer.update(info, aliases=sorted(aliases))
+        self._annotate_reviews(customers)
         return dict(incomplete=incomplete, customers=customers, docs=docs, notes=notes, company=company.name,
                     currency=currency.name, digits=currency.decimal_places)
 
@@ -144,6 +145,7 @@ class BusinessDashboard(models.AbstractModel):
                     continue
                 customer = customers.setdefault(key, dict(
                     name=name, partner=partner.id if partner else False, saved=saved,
+                    industryId=partner.industry_id.id if partner else False,
                     company=company, archived=False, aliases=set(),
                     size=getattr(partner, "company_size", False) or "",
                     devices=getattr(partner, "company_device", False) or 0))

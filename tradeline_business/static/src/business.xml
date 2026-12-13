@@ -31,7 +31,7 @@
   <div class="metrics">
     <button t-on-click="() => this.tab('invoice')">Net sales · <t t-esc="data.currency"/><strong t-esc="money(t.net)"/><small><t t-esc="t.count"/> invoices · <t t-esc="t.credits"/> credits ↗</small></button>
     <button t-on-click="() => this.tab('company')">Companies<strong t-esc="t.accounts"/><small><t t-esc="t.breadth"/> industries reached ↗</small></button>
-    <button t-on-click="() => {f.flag = 'review'; this.tab('company')}">Needs review<strong t-esc="d.reviews"/><small>Inspect classification ↗</small></button>
+    <button t-on-click="() => {f.flag = 'review'; this.tab('company')}">Needs review<strong t-esc="d.reviews"/><small>Review classifications ↗</small></button>
     <button class="lead" t-att-disabled="data.incomplete" t-on-click="() => this.selectGroup('mac')">Mac prospects<strong t-esc="data.incomplete ? '—' : d.leads"/><small t-esc="data.incomplete ? 'Incomplete coverage' : 'iPhone buyers without Mac ↗'"/></button>
   </div>
   <div class="quick">
@@ -91,7 +91,7 @@
         <option value="confirmed">Odoo or archive</option><option value="current">Odoo company</option><option value="archive">Archive company</option><option value="possible">Possible businesses</option><option value="all">Include possible</option>
       </select></label>
       <label>Classification<select t-model="f.flag" t-on-change="changed">
-        <option value="">All classifications</option><option value="saved">Saved in Odoo</option><option value="Suggested">Name suggestion only</option><option value="Check industry">Check industry</option><option value="Ambiguous">Ambiguous name</option><option value="Unknown">Missing industry</option><option value="review">All needing review</option>
+        <option value="">All classifications</option><option value="saved">Saved in Odoo</option><option value="Suggested">Name suggestion only</option><option value="Check industry">Check industry</option><option value="Ambiguous">Ambiguous name</option><option value="Unknown">Missing industry</option><option value="Verified">Verified by staff</option><option value="review">All needing review</option>
       </select></label>
       <label>Buying pattern<select t-model="f.segment" t-on-change="changed">
         <option value="">All purchases</option><option value="only" t-att-disabled="data.incomplete">iPhone only</option><option value="mac" t-att-disabled="data.incomplete">iPhone, no Mac</option><option value="mixed">iPhone + others, no Mac</option><option value="tablet">iPad without Mac or active iPhone</option><option value="repeat">Repeat iPhone buyers, no Mac</option><option value="phone">All iPhone buyers</option><option value="check">Check before outreach</option>
@@ -137,13 +137,14 @@
           <td t-esc="r.rank"/>
           <td class="title"><button t-on-click="() => this.drill(r)" t-esc="r.label"/>
             <small t-if="inv"><t t-esc="r.doc.source"/> · <t t-esc="r.doc.refund ? 'Credit' : 'Invoice'"/> · <t t-esc="r.doc.branch"/></small>
+            <button t-if="co and c.review" class="mobileWarning" t-on-click="() => this.expand(r)">⚠ Review</button>
             <small class="mobileRep" t-if="co and f.segment" t-esc="r.leadingRep"/>
             <small t-if="co" t-esc="c.partner ? 'Contact #' + c.partner : 'Unlinked archive account'"/>
             <i t-att-style="'width:' + r.width + '%'"/>
           </td>
           <t t-if="co and f.segment"><td class="next" t-esc="opportunity(profiles.get(r.key)) || 'Review product mix'"/><td><t t-esc="r.phones"/> / <t t-esc="r.orders"/></td></t><td t-if="co and !f.segment" t-esc="companySource(c)"/>
           <td t-if="co or inv" t-esc="c.industry"/>
-          <td t-if="co"><b t-att-class="{warn: c.review}" t-esc="c.status"/><small t-if="c.saved" t-esc="'Saved · ' + c.saved"/><small t-if="c.hints" t-esc="'Name · ' + c.hints"/></td>
+          <td t-if="co"><button class="flag" t-att-class="{warning: c.review}" t-on-click="() => this.expand(r)" t-att-aria-expanded="s.expanded === r.key ? 'true' : 'false'"><i t-if="c.review" class="fa fa-exclamation-triangle" aria-hidden="true"/> <t t-esc="warning(c)"/> <t t-esc="s.expanded === r.key ? '−' : '+'"/></button><small t-if="c.saved" t-esc="'Saved · ' + c.saved"/><small t-if="c.hints" t-esc="'Name · ' + c.hints"/></td>
           <td t-if="co"><button t-on-click="() => this.drill(r, 'rep')" t-esc="r.leadingRep"/></td>
           <td t-if="inv"><t t-esc="c.name"/><small t-esc="r.doc.keys.rep"/></td>
           <td><button t-on-click="() => this.drill(r, 'invoice')" t-esc="money(r.net)"/></td>
@@ -153,22 +154,40 @@
           <td t-if="f.dimension === 'rep'"><button t-on-click="() => this.drill(r, 'industry')" t-esc="r.breadth"/></td></t>
           <td t-if="f.dimension !== 'family'"><button t-on-click="() => this.drill(r, 'family')" t-esc="r.top"/></td>
           <td t-esc="inv ? r.doc.date : r.last || '—'"/>
-          <td><button t-if="inv or co" t-on-click="() => s.expanded = s.expanded === r.key ? '' : r.key" t-esc="s.expanded === r.key ? 'Close' : inv ? 'Lines' : 'Evidence'"/>
+          <td><button t-if="inv or co" t-on-click="() => this.expand(r)" t-esc="s.expanded === r.key ? 'Close' : inv ? 'Lines' : 'Evidence'"/>
           <button t-else="" t-on-click="() => this.drill(r, 'invoice')">Invoices ↗</button></td>
         </tr>
         <tr t-if="s.expanded === r.key" class="detail"><td colspan="15">
           <t t-if="co">
+            <div class="evidenceActions">
+              <button t-if="c.partner" t-on-click="() => this.contact(c)">Customer record ↗</button>
+              <button t-on-click="() => this.drill(r, 'invoice')">View invoices and credits</button>
+              <button t-on-click="() => this.drill(r, 'product')">Products</button>
+              <button t-on-click="() => this.drill(r, 'rep')">Sales reps</button>
+            </div>
+            <p class="warn" t-if="c.status === 'Check industry'">The name suggests a different industry. The saved industry still determines the ranking.</p>
+            <p class="warn" t-if="c.candidate">The contact is marked as an individual. Check the customer record separately before changing its company type.</p>
             <b t-esc="c.name"/> · <t t-esc="companySource(c)"/> · Saved industry <b t-esc="c.saved || 'Missing'"/> · Name suggests <b t-esc="c.hints || 'No match'"/> · Matched words <b t-esc="c.evidence || 'None'"/>
             <p class="warn" t-if="c.partial">Unlinked archive account or excluded foreign-currency history. Verify purchases before outreach.</p>
             <p t-if="c.aliases.length">Archive names · <t t-esc="c.aliases.join(', ')"/></p>
             <p>Size · <t t-esc="c.size || 'Unknown'"/>　 Recorded devices · <t t-esc="c.devices || 'Unknown'"/>　 Purchased families · <t t-esc="[...profiles.get(r.key).bought].join(', ')"/></p>
-            <button t-if="c.partner" t-on-click="() => this.contact(c)">Customer record ↗</button>
-            <button t-on-click="() => this.drill(r, 'rep')">Sales reps</button>
-            <button t-on-click="() => this.drill(r, 'product')">Products</button>
-            <button t-on-click="() => this.drill(r, 'invoice')">Invoices</button>
+            <p t-if="c.audit">Last review · <b t-esc="c.audit.by"/> · <t t-esc="c.audit.date"/> UTC · <t t-esc="c.audit.previous || 'Missing'"/> → <t t-esc="c.audit.chosen"/></p>
+            <p t-if="!c.partner">Link this archived account to an Odoo customer before editing its industry.</p>
+            <button t-elif="s.editor !== r.key" class="editIndustry" t-on-click="() => this.editIndustry(r)">Review industry</button>
+            <div t-elif="s.choices.length" class="editForm">
+              <label>Odoo industry
+                <select t-model="s.selection">
+                  <option value="">Choose an industry</option>
+                  <option t-foreach="s.choices" t-as="choice" t-key="choice.id" t-att-value="choice.id" t-esc="choice.name"/>
+                </select>
+              </label>
+              <button class="editIndustry" t-att-disabled="!s.selection or s.saving or s.busy" t-on-click="() => this.confirmIndustry(r)" t-esc="s.selection === String(c.industryId) ? 'Verify saved industry' : 'Update industry'"/>
+              <button t-on-click="() => s.editor = ''">Cancel</button>
+            </div>
+            <p t-else="">No editable industry choices. Check customer write access or the available industries.</p>
           </t>
           <t t-if="inv">
-            <b>Full invoice before tax · <t t-esc="money(r.doc.net)"/></b>
+            <button t-on-click="() => this.open(r.doc)">Open original document ↗</button><b>Full invoice before tax · <t t-esc="money(r.doc.net)"/></b>
             <span t-if="r.doc.mismatch" class="warn"> · Reconciliation required</span>
             <div class="item" t-foreach="r.items" t-as="line" t-key="line.line">
               <span><b t-esc="line.product"/><small t-esc="line.sku"/></span>

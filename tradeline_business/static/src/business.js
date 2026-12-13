@@ -1,5 +1,6 @@
 /** @odoo-module **/
 import { Component, onWillStart, useState, useRef } from "@odoo/owl";
+import { ConfirmationDialog } from "@web/core/confirmation_dialog/confirmation_dialog";
 import { download } from "@web/core/network/download";
 import { visuals, groups, opportunity } from "./insights";
 import { registry } from "@web/core/registry";
@@ -19,6 +20,8 @@ class Business extends Component {
         this.board = useRef("board");
         this.orm = useService("orm");
         this.action = useService("action");
+        this.dialog = useService("dialog");
+        this.notify = useService("notification");
         this.today = luxon.DateTime.local().toISODate();
         this.groups = groups;
         this.opportunity = opportunity;
@@ -27,6 +30,7 @@ class Business extends Component {
         this.metrics = {net: "Net sales", breadth: "Industries reached", accounts: "Accounts",
             count: "Invoices", units: "Net quantity", credits: "Credits", last: "Latest purchase"};
         this.s = useState({start: "2025-01-01", end: this.today, busy: false, f: defaults(),
+            editor: "", choices: [], selection: "", saving: false,
             charts: true, filters: false, exporting: false, page: 0, expanded: "", help: false, revision: 0});
         onWillStart(() => this.refresh());
     }
@@ -83,6 +87,7 @@ class Business extends Component {
     }
 
     changed() {
+        this.s.editor = "";
         this.s.page = 0;
         this.s.expanded = "";
     }
@@ -137,6 +142,55 @@ class Business extends Component {
     audit(flag) {
         this.s.f.flag = this.s.f.flag === flag ? "" : flag;
         this.tab("company");
+    }
+
+    expand(row) {
+        const s = this.s;
+        s.editor = "";
+        s.expanded = s.expanded === row.key ? "" : row.key;
+    }
+
+    warning(c) {
+        if (c.status === "Check industry") return "Industry conflict";
+        if (c.candidate) return "Check company type";
+        return ({Unknown:"Missing industry", Suggested:"Name suggestion", Ambiguous:"Ambiguous name"})[c.status] || c.status;
+    }
+
+    async editIndustry(row) {
+        const s = this.s;
+        const c = row.customer;
+        const options = await this.orm.call("tradeline.business.dashboard", "review_choices", [c.partner]);
+        if (s.expanded !== row.key) return;
+        s.choices = options;
+        s.selection = c.industryId ? String(c.industryId) : "";
+        s.editor = row.key;
+    }
+
+    confirmIndustry(row) {
+        const s = this.s;
+        const c = row.customer;
+        const selected = s.choices.find(choice => choice.id === Number(s.selection));
+        if (!selected || s.saving) return;
+        const same = selected.id === c.industryId;
+        this.dialog.add(ConfirmationDialog, {
+            title: same ? "Verify saved industry?" : "Update customer industry?",
+            body: same ? "Confirm " + selected.name + " for " + c.name + " and log your review." :
+                "Change " + c.name + " from " + (c.saved || "no industry") + " to " + selected.name +
+                " on the shared Odoo customer record? This changes historical dashboard groupings. Invoices stay unchanged.",
+            confirmLabel: same ? "Verify industry" : "Save industry",
+            confirm: async () => {
+                s.saving = true;
+                try {
+                    await this.orm.call("tradeline.business.dashboard", "review_industry",
+                        [c.partner, selected.id, c.industryId, c.decision, c.name]);
+                    if (s.f.pins.industry === c.industry) delete s.f.pins.industry;
+                    this.notify.add(c.name + " · " + selected.name + " verified", {type:"success"});
+                    await this.refresh();
+                } finally {
+                    s.saving = false;
+                }
+            },
+        });
     }
 
     open(doc) {
