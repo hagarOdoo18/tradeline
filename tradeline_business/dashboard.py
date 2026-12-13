@@ -1,11 +1,12 @@
 from collections import defaultdict
 from datetime import date
+from functools import lru_cache
 
 from odoo import api, fields, models, _
 from odoo.exceptions import ValidationError
 from odoo.osv import expression
 
-from .industry import classify
+from .industry import classify, has_signal
 from .products import family_for
 
 
@@ -27,13 +28,16 @@ def archive_scope(company):
 def batches(model, domain, names):
     last = 0
     while True:
-        rows = model.search_read(domain + [("id", ">", last)], ["id", *names],
-                                 order="id", limit=8000, load=None)
+        # Use the ORM's access-checked query without materializing retail invoice records.
+        query = model._search(domain + [("id", ">", last)], order="id", limit=32000)
+        columns = ["id", *names]
+        sql = query.select(*(model._field_to_sql(query.table, n, query) for n in columns))
+        rows = [dict(zip(columns, row)) for row in model.env.execute_query(sql)]
         if not rows:
             break
         yield rows
         last = rows[-1]["id"]
-        if len(rows) < 8000:
+        if len(rows) < 32000:
             break
 
 
@@ -102,11 +106,16 @@ class BusinessDashboard(models.AbstractModel):
         if incomplete:
             notes.append("Exclusive purchase patterns are paused because archive coverage is incomplete.")
         for key, customer in customers.items():
+            customer["types"] = sorted(customer["types"])
+            customer["typeConflict"] = bool(
+                ("Individual" in customer["types"] and (customer["company"] or "Business" in customer["types"]))
+                or ("Business" in customer["types"] and customer["partner"] and not customer["company"]))
             customer["partial"] = key in excluded_keys or not customer["partner"]
             aliases = customer.pop("aliases")
-            info = classify(customer["name"], customer["company"] or customer["archived"],
+            info = classify(customer["name"], customer["company"] or "Business" in customer["types"],
                             customer["saved"], " / ".join(sorted(aliases)))
             customer.update(info, aliases=sorted(aliases))
+            customer["review"] |= customer["typeConflict"]
         self._annotate_reviews(customers)
         return dict(incomplete=incomplete, customers=customers, docs=docs, notes=notes, company=company.name,
                     currency=currency.name, digits=currency.decimal_places)
@@ -114,7 +123,8 @@ class BusinessDashboard(models.AbstractModel):
     def _collect(self, model, domain, old, customers, docs):
         partners = self.env["res.partner"].with_context(active_test=False)
         keys = ["partner_id", "source_partner_name", "source_partner_type",
-                "source_db", "source_partner_id"] if old else ["commercial_partner_id"]
+                "source_db", "source_partner_id"] if old else ["commercial_partner_id", "company_type"]
+        eligible = lru_cache(maxsize=32768)(has_signal)
         # Inspect narrow header projections before loading any retail invoice lines.
         for rows in batches(model, domain, keys):
             field = keys[0]
@@ -136,22 +146,29 @@ class BusinessDashboard(models.AbstractModel):
                 alias = row.get("source_partner_name") or ""
                 name = (partner and partner.name) or alias or "Unnamed company"
                 company = bool(partner and partner.is_company)
-                archived = (row.get("source_partner_type") or "").lower() in ("company", "business")
+                kind = (row.get("source_partner_type" if old else "company_type") or "").strip().lower()
+                corporate = kind in ("company", "business")
+                individual = kind in ("person", "individual")
+                archived = old and corporate
                 saved = partner.industry_id.name if partner else ""
                 key = f"p{partner.id}" if partner else (
                     f"legacy:{row['source_db']}:{row['source_partner_id'] or 'invoice-' + str(row['id'])}")
-                if key not in customers and not (company or archived or saved or classify(name, False, "", alias)):
+                if key not in customers and not (company or corporate or saved or eligible(name, alias)):
                     continue
-                customer = customers.setdefault(key, dict(
-                    name=name, partner=partner.id if partner else False, saved=saved,
-                    industryId=partner.industry_id.id if partner else False,
-                    company=company, archived=False, aliases=set(),
-                    size=getattr(partner, "company_size", False) or "",
-                    devices=getattr(partner, "company_device", False) or 0))
+                if key not in customers:
+                    customers[key] = dict(
+                        name=name, partner=partner.id if partner else False, saved=saved,
+                        industryId=partner.industry_id.id if partner else False,
+                        company=company, archived=False, aliases=set(), types=set(),
+                        size=getattr(partner, "company_size", False) or "",
+                        devices=getattr(partner, "company_device", False) or 0)
+                customer = customers[key]
                 customer["archived"] |= archived
+                label = "Business" if corporate else "Individual" if individual else "Unspecified"
+                customer["types"].add(label)
                 if alias and alias != name:
                     customer["aliases"].add(alias)
-                selected[row["id"]] = key
+                selected[row["id"]] = (key, label, corporate or (not kind and company))
             if selected:
                 self._documents(model.browse(list(selected)), selected, old, docs)
             # Release prefetched fields between batches on large retail ledgers.
@@ -200,7 +217,8 @@ class BusinessDashboard(models.AbstractModel):
                 products.append(dict(product="Unallocated invoice difference", family="Unresolved",
                                      basis="Header less visible lines", category="", raw="", sku="",
                                      net=delta, qty=0, line=0))
-            docs.append(dict(id=record.id, source=source, customer=selected[record.id],
+            docs.append(dict(id=record.id, source=source, customer=selected[record.id][0],
+                             customerType=selected[record.id][1], business=selected[record.id][2],
                              number=(record.number if old else record.name) or str(record.id),
                              date=fields.Date.to_string(record.invoice_date), refund=refund,
                              rep=rep or "", code=str(code or ""), repId=rep_id or 0,

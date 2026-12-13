@@ -1,5 +1,5 @@
 /** @odoo-module **/
-import { Component, onWillStart, useState, useRef } from "@odoo/owl";
+import { Component, onMounted, onWillDestroy, useState, useRef } from "@odoo/owl";
 import { ConfirmationDialog } from "@web/core/confirmation_dialog/confirmation_dialog";
 import { download } from "@web/core/network/download";
 import { visuals, groups, opportunity } from "./insights";
@@ -8,7 +8,7 @@ import { useService } from "@web/core/utils/hooks";
 import { dimensions, prepare, rank } from "./rankings";
 
 const defaults = () => ({
-    dimension: "industry", metric: "net", pins: {}, source: "", query: "",
+    dimension: "company", metric: "net", pins: {}, source: "", query: "",
     origin: "confirmed", flag: "", segment: "", differences: false,
 });
 
@@ -29,16 +29,27 @@ class Business extends Component {
         this.tabs = Object.entries(dimensions);
         this.metrics = {net: "Net sales", breadth: "Industries reached", accounts: "Accounts",
             count: "Invoices", units: "Net quantity", credits: "Credits", last: "Latest purchase"};
-        this.s = useState({start: "2025-01-01", end: this.today, busy: false, f: defaults(),
+        this.s = useState({start: "2025-01-01", end: this.today, busy: true, failure: false, input: "", f: defaults(),
             editor: "", choices: [], selection: "", saving: false,
             charts: true, filters: false, exporting: false, page: 0, expanded: "", help: false, revision: 0});
-        onWillStart(() => this.refresh());
+        onMounted(() => { this.s.busy = false; this.refresh(); });
+        onWillDestroy(() => clearTimeout(this.searchTimer));
+    }
+
+    search(ev) {
+        this.s.input = ev.target.value;
+        clearTimeout(this.searchTimer);
+        this.searchTimer = setTimeout(() => {
+            this.s.f.query = this.s.input;
+            this.changed();
+        }, 220);
     }
 
     async refresh() {
         const s = this.s;
         if (s.busy) return;
         s.busy = true;
+        s.failure = false;
         try {
             const dates = [s.start, s.end];
             const data = await this.orm.call("tradeline.business.dashboard", "report", dates);
@@ -48,6 +59,8 @@ class Business extends Component {
             this.format = new Intl.NumberFormat("en-US", {maximumFractionDigits: data.digits});
             s.revision++;
             this.changed();
+        } catch {
+            s.failure = true;
         } finally {
             s.busy = false;
         }
@@ -75,11 +88,13 @@ class Business extends Component {
 
     get pins() {
         return Object.entries(this.s.f.pins).map(([key, value]) => ({
-            key, label: key === "company" ? this.data.customers[value].name : value,
+            key, label: key === "company" ? this.data.customers[value]?.name || "Account outside period" : value,
         }));
     }
 
     reset() {
+        clearTimeout(this.searchTimer);
+        this.s.input = "";
         this.s.f = defaults();
         this.s.charts = true;
         this.s.filters = false;
@@ -151,46 +166,50 @@ class Business extends Component {
     }
 
     warning(c) {
-        if (c.status === "Check industry") return "Industry conflict";
-        if (c.candidate) return "Check company type";
-        return ({Unknown:"Missing industry", Suggested:"Name suggestion", Ambiguous:"Ambiguous name"})[c.status] || c.status;
+        return c.comparison;
     }
 
-    async editIndustry(row) {
+    async editIndustry(row, quick = false) {
         const s = this.s;
         const c = row.customer;
+        const revision = s.revision;
+        s.expanded = row.key;
+        s.editor = "";
         const options = await this.orm.call("tradeline.business.dashboard", "review_choices", [c.partner]);
-        if (s.expanded !== row.key) return;
+        if (s.expanded !== row.key || s.revision !== revision) return;
         s.choices = options;
-        s.selection = c.industryId ? String(c.industryId) : "";
+        const proposed = options.find(o => o.name.toLowerCase() === c.industry.toLowerCase());
+        s.selection = String(proposed?.id || c.industryId || "");
         s.editor = row.key;
+        if (quick && proposed) this.confirmIndustry(row, true);
     }
 
-    confirmIndustry(row) {
+    confirmIndustry(row, sync = false) {
         const s = this.s;
         const c = row.customer;
-        const selected = s.choices.find(choice => choice.id === Number(s.selection));
-        if (!selected || s.saving) return;
+        const selected = s.choices.find(choice => String(choice.id) === String(s.selection));
+        if (!selected || s.saving || s.busy) return;
         const same = selected.id === c.industryId;
         this.dialog.add(ConfirmationDialog, {
-            title: same ? "Verify saved industry?" : "Update customer industry?",
-            body: same ? "Confirm " + selected.name + " for " + c.name + " and log your review." :
+            title: sync && selected.local ? "Create industry and update Odoo?" : !sync ? "Save Tradeline classification?" : same ? "Verify saved industry?" : "Update customer industry?",
+            body: !sync ? "Rank " + c.name + " under " + selected.name + " across all periods. The Odoo customer record stays unchanged." : same ? "Confirm " + selected.name + " for " + c.name + " and log your review." :
+                (selected.local ? "Create the shared Odoo industry “" + selected.name + "”. " : "") +
                 "Change " + c.name + " from " + (c.saved || "no industry") + " to " + selected.name +
                 " on the shared Odoo customer record? This changes historical dashboard groupings. Invoices stay unchanged.",
-            confirmLabel: same ? "Verify industry" : "Save industry",
+            confirmLabel: sync && selected.local ? "Create and update" : !sync ? "Save for Tradeline" : same ? "Verify industry" : "Save industry",
             confirm: async () => {
                 s.saving = true;
                 try {
                     const update = await this.orm.call("tradeline.business.dashboard", "review_industry",
-                        [c.partner, selected.id, c.industryId, c.decision, c.name]);
+                        [c.partner, selected.id, c.industryId, c.decision, c.name, sync, Boolean(sync && selected.local)]);
                     if (!update?.audit || !this.data.customers[row.key]) {
                         await this.refresh();
                         return;
                     }
                     const current = this.data.customers[row.key];
                     const oldIndustry = current.industry;
-                    const candidate = !current.archived && update.candidate;
-                    Object.assign(current, update, {candidate, company: !update.candidate, review: candidate});
+                    const candidate = !current.types.includes("Business") && update.candidate;
+                    Object.assign(current, update, {candidate, company: !update.candidate, review: candidate || current.typeConflict || update.comparison !== "Match"});
                     for (const doc of this.data.docs) {
                         if (doc.customer === row.key) doc.keys.industry = update.industry;
                     }
@@ -204,6 +223,18 @@ class Business extends Component {
                     s.saving = false;
                 }
             },
+        });
+    }
+
+    originals(source) {
+        const rows = this.report.rows.filter(r => r.doc.source === source);
+        if (!rows.length) return;
+        if (rows.length === 1) return this.open(rows[0].doc);
+        return this.action.doAction({
+            type: "ir.actions.act_window", name: source + " invoices and credits · full documents",
+            res_model: source === "Odoo" ? "account.move" : "legacy.invoice",
+            domain: [["id", "in", rows.map(r => r.doc.id)]],
+            views: [[false, "list"], [false, "form"]], context: {create: false},
         });
     }
 
@@ -242,7 +273,7 @@ class Business extends Component {
             const chart = this.chart;
             const scope = [dimensions[f.dimension], this.metrics[f.metric] || (f.metric === "orders" ? "iPhone orders" : "Net iPhones"),
                 this.segmentLabel || "All purchases",
-                ({confirmed:"Odoo or archive companies",possible:"Possible businesses",current:"Odoo companies",archive:"Archive companies",all:"Including possible businesses"})[f.origin],
+                ({confirmed:"Business invoices with company fallback for missing types",possible:"Possible businesses",current:"Odoo companies",archive:"Archive companies",all:"Including possible businesses"})[f.origin],
                 f.source, f.flag, f.query, f.differences ? "Reconciliation differences" : "",
                 ...this.pins.map(p => dimensions[p.key] + " / " + p.label)].filter(Boolean).join(" · ");
             const payload = {
@@ -261,13 +292,13 @@ class Business extends Component {
                     return [r.label, c.industry, r.net, r.leadingRep, opportunity(p),
                         p.qty.iPhone || 0, p.phoneOrders.size, p.lastPhone, [...p.bought].join(", "),
                         this.companySource(c), c.saved, c.hints, c.status, c.evidence, r.key,
-                        c.audit?.by || "", c.audit?.date || "", c.audit?.previous || "", c.audit?.chosen || ""];
+                        c.audit?.by || "", c.audit?.date || "", c.audit?.previous || "", c.audit?.chosen || "", c.origin, c.comparison, c.types.join(", "), c.typeConflict ? "Review" : ""];
                 }),
                 lines:rows("invoice").flatMap(r => r.items.map(i => [
                     r.doc.date, r.label, r.doc.source, r.doc.refund ? "Credit" : "Invoice",
                     r.customer.name, r.customer.industry, r.doc.keys.rep, r.doc.branch,
                     i.product, i.sku, i.family, i.raw, i.category, i.basis, i.qty, i.net,
-                    r.doc.id, i.line, r.doc.customer])),
+                    r.doc.id, i.line, r.doc.customer, r.doc.customerType])),
             };
             await download({url:"/tradeline_business/excel",
                 data:{snapshot:new Blob([JSON.stringify(payload)], {type:"application/json"})}});
@@ -281,13 +312,13 @@ class Business extends Component {
         const records = [["Rank", dimensions[dim], "Net " + this.data.currency, "Invoices",
             "Credits", "Net quantity", "Accounts", "Industries", "Leading family", "Latest purchase",
             "Company flag", "Odoo industry", "Name suggests", "Status", "Customer ID",
-            "Invoice source", "Invoice ID", "Leading rep by net sales", "Start", "End"]];
+            "Invoice source", "Invoice ID", "Leading rep by net sales", "Start", "End", "Tradeline industry", "Classified by", "Comparison", "Invoice customer type"]];
         for (const r of this.report.rows) {
             const c = ["company", "invoice"].includes(dim) ? r.customer : null;
             const doc = dim === "invoice" ? r.doc : null;
             records.push([r.rank, r.label, r.net, r.count, r.credits, r.units, r.accounts, r.breadth,
                 r.top, r.last, c && this.companySource(c), c?.saved, c?.hints, c?.status,
-                c && r.doc.customer, doc?.source, doc?.id, doc?.keys.rep || r.leadingRep, ...this.dates]);
+                c && r.doc.customer, doc?.source, doc?.id, doc?.keys.rep || r.leadingRep, ...this.dates, c?.industry, c?.origin, c?.comparison, doc?.customerType || c?.types.join(", ")]);
         }
         const cell = v => {
             const text = String(v ?? "");
