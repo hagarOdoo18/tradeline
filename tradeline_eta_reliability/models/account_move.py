@@ -285,6 +285,8 @@ class AccountMove(models.Model):
                 != (receiver.get('address') or {}).get('country')):
             raise UserError(_('Verify that the credit note uses the same ETA recipient as the original invoice.'))
         invoice_params['references'] = [reference]
+        from .credit_precision import restore_prices
+        restore_prices(original_document, invoice_params)
 
     def _eta_posted_amounts(self):
         """ETA is denominated in EGP, including when the sale currency differs."""
