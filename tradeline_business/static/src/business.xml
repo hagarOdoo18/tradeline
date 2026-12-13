@@ -178,10 +178,10 @@
               <label>Odoo industry
                 <select t-model="s.selection">
                   <option value="">Choose an industry</option>
-                  <option t-foreach="s.choices" t-as="choice" t-key="choice.id" t-att-value="choice.id" t-esc="choice.name"/>
+                  <option t-foreach="s.choices" t-as="choice" t-key="choice.id" t-att-value="choice.id + ''" t-att-selected="s.selection === (choice.id + '')" t-esc="choice.name"/>
                 </select>
               </label>
-              <button class="editIndustry" t-att-disabled="!s.selection or s.saving or s.busy" t-on-click="() => this.confirmIndustry(r)" t-esc="s.selection === String(c.industryId) ? 'Verify saved industry' : 'Update industry'"/>
+              <button class="editIndustry" t-att-disabled="!s.selection or s.saving or s.busy" t-on-click="() => this.confirmIndustry(r)" t-esc="s.selection === (c.industryId + '') ? 'Verify saved industry' : 'Update industry'"/>
               <button t-on-click="() => s.editor = ''">Cancel</button>
             </div>
             <p t-else="">No editable industry choices. Check customer write access or the available industries.</p>
