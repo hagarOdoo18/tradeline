@@ -16,7 +16,9 @@ TABLES = {
     "customers": ("Companies", ["Company", "Industry", "Net sales", "Leading rep", "Next step",
                                 "Net iPhones", "iPhone orders", "Last iPhone", "Purchases",
                                 "Company flag", "Saved industry", "Name suggests", "Status",
-                                "Matched words", "Customer ID"]),
+                                "Matched words", "Customer ID", "Reviewed by", "Reviewed at (UTC)",
+                                "Previous industry", "Verified industry", "Classified by", "Comparison",
+                                "Invoice customer type", "Type discrepancy"]),
     "reps": ("Sales reps", RANK),
     "months": ("Months", ["Month", "Net sales"]),
     "sectors": ("Industries", ["Industry", "Net sales"]),
@@ -25,7 +27,7 @@ TABLES = {
     "lines": ("Invoice lines", ["Date", "Document", "Source", "Type", "Company", "Industry",
                                 "Sales rep", "Branch", "Product", "SKU", "Family", "Raw family",
                                 "Category", "Basis", "Net qty", "Net sales", "Document ID",
-                                "Line ID", "Customer ID"]),
+                                "Line ID", "Customer ID", "Invoice customer type"]),
 }
 GREEN = "#007C48"
 INK = "#122A22"
@@ -154,6 +156,13 @@ class BusinessExport(http.Controller):
             data = json.load(snapshot)
             if not data["lines"] or len(data["metrics"]) != 6:
                 raise ValueError()
+            # Support open tabs from before the review and comparison columns.
+            for row in data["customers"]:
+                if len(row) in (15, 19):
+                    row.extend([""] * (23 - len(row)))
+            for row in data["lines"]:
+                if len(row) == 19:
+                    row.append("")
             for key, (_, headers) in TABLES.items():
                 if any(len(row) != len(headers) for row in data[key]):
                     raise ValueError()

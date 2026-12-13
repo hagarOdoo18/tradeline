@@ -45,6 +45,7 @@ class BusinessReportTest(TransactionCase):
         docs = [doc for doc in result["docs"] if doc["customer"] == key]
         self.assertEqual(result["customers"][key]["industry"], "Education")
         self.assertEqual(sorted(doc["net"] for doc in docs), [-20, -10, 100, 200])
+        self.assertTrue(all(doc["customerType"] == "Business" and doc["business"] for doc in docs))
         self.assertFalse(any(doc["mismatch"] for doc in docs))
         self.assertEqual(sum(item["net"] for doc in docs for item in doc["items"]), 270)
 
@@ -66,8 +67,52 @@ class BusinessReportTest(TransactionCase):
         self.assertTrue(account["partial"])
         docs = [d for d in result["docs"] if d["customer"] == key]
         self.assertEqual(len(docs), 1)
+        self.assertEqual(docs[0]["customerType"], "Individual")
+        self.assertFalse(docs[0]["business"])
         self.assertTrue(docs[0]["mismatch"])
         self.assertEqual(docs[0]["items"][0]["net"], 123)
+
+    def test_billing_contact_and_parent_disagree(self):
+        self.env.company.name = "Tradeline QA"
+        parent = self.env["res.partner"].create({"name": "Hill Bank", "is_company": True})
+        child = self.env["res.partner"].create({"name": "Buyer", "parent_id": parent.id})
+        move = self.env["account.move"].create({
+            "move_type": "out_invoice", "partner_id": child.id, "invoice_date": "2026-01-03",
+            "invoice_line_ids": [Command.create({
+                "name": "Test", "quantity": 1, "price_unit": 120, "tax_ids": [Command.clear()],
+            })],
+        })
+        move.action_post()
+        result = self.service.report("2026-01-01", "2026-01-31")
+        doc = next(d for d in result["docs"] if d["id"] == move.id)
+        self.assertEqual(doc["customerType"], "Individual")
+        self.assertFalse(doc["business"])
+        self.assertTrue(result["customers"][doc["customer"]]["typeConflict"])
+
+    def test_create_sector_needs_explicit_confirmation(self):
+        from odoo.exceptions import ValidationError
+        partner = self.env["res.partner"].create({"name": "Hill Works", "is_company": True})
+        args = (partner.id, "local:Business services", False, 0, partner.name, True)
+        with self.assertRaises(ValidationError):
+            self.service.review_industry(*args)
+        self.assertFalse(partner.industry_id)
+        result = self.service.review_industry(*args, create_sector=True)
+        self.assertEqual(result["comparison"], "Match")
+        self.assertEqual(partner.industry_id.name, "Business services")
+
+    def test_local_decision(self):
+        partner = self.env["res.partner"].create({"name": "QA Tech", "is_company": True})
+        result = self.service.review_industry(partner.id, "local:Education", False, 0, partner.name, False)
+        self.assertEqual(result["comparison"], "Missing in Odoo")
+        self.assertEqual(result["industry"], "Education")
+        self.assertFalse(partner.industry_id)
+        other = self.env["res.partner.industry"].create({"name": "Other industry QA"})
+        partner.industry_id = other
+        current = dict(partner=partner.id, name=partner.name, industryId=other.id, saved=other.name, candidate=False)
+        self.service._annotate_reviews({"account": current})
+        self.assertEqual(current["industry"], "Education")
+        self.assertEqual(current["comparison"], "Different")
+        self.assertTrue(current["review"])
 
     def test_classification_review(self):
         from odoo.exceptions import AccessError, ValidationError
@@ -78,7 +123,10 @@ class BusinessReportTest(TransactionCase):
         with self.assertRaises(AccessError):
             service.with_user(self.env.ref("base.public_user")).review_industry(*args)
         self.assertIn(industry.id, [row["id"] for row in service.review_choices(partner.id)])
-        service.review_industry(*args)
+        result = service.review_industry(*args)
+        self.assertEqual(result["status"], "Verified")
+        self.assertEqual(result["industryId"], industry.id)
+        self.assertEqual(result["audit"]["chosen"], industry.name)
         self.assertEqual(partner.industry_id, industry)
         with self.assertRaises(ValidationError):
             service.review_industry(*args)
@@ -99,6 +147,11 @@ class BusinessReportTest(TransactionCase):
         menu = self.env.ref("tradeline_business.business_root")
         self.assertTrue(self.service._is_administrator())
         self.assertFalse(service._is_administrator())
+        private = self.env["tradeline.business.review"]
+        self.assertTrue(self.env.ref("tradeline_business.access_business_review_private"))
+        for user in (self.admin, other, self.env.ref("base.public_user")):
+            for op in ("read", "write", "create", "unlink"):
+                self.assertFalse(private.with_user(user).has_access(op))
         self.assertIn(menu.id, menu.with_user(self.admin)._visible_menu_ids())
         self.assertNotIn(menu.id, menu.with_user(other)._visible_menu_ids(debug=True))
         self.assertNotIn(menu.id, menu.with_user(other)._visible_menu_ids())

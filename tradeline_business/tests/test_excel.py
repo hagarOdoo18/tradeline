@@ -15,7 +15,7 @@ class BusinessExcelTest(TransactionCase):
             metrics=[50, 1, 1, 0, 1, 0],
             ranking=[[1, "=1+2", 50, 1, 0, 1, 1, 1, "iPhone", "2025-02-03", "A", 1, 1]],
             customers=[], reps=[], months=[["2025-02", 50]], sectors=[["Education", 50]],
-            families=[["iPhone", 50]], mix=[["iPhone", 50]], lines=[[""] * 15 + [50, 1, 2, "p1"]],
+            families=[["iPhone", 50]], mix=[["iPhone", 50]], lines=[[""] * 15 + [50, 1, 2, "p1", "Business"]],
         )
         with ZipFile(BytesIO(workbook(data))) as archive:
             charts = [name for name in archive.namelist() if name.startswith("xl/charts/chart")]

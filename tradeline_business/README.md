@@ -4,9 +4,9 @@ Install `tradeline_business` on Odoo 18. Open Tradeline Business as the Administ
 
 ## Review an industry
 
-Select a sector to rank families. Click an account count for the company list. Use Evidence for company flags, saved industry, name matches and the customer record. Name suggestions are read-only. A saved value may come from manual entry, an import or an automated update. The field does not identify the author.
+The default Companies view uses invoice customer type. The 2025 value comes from `source_partner_type`. Odoo stores `company_type` as a related field on the billing contact, so it can change. Explicit individual documents are excluded from business sales even if their parent is a company. A missing type falls back to the commercial customer. Possible businesses shows excluded documents with company signals. Type conflicts pause exclusive buying recommendations.
 
-The default population includes companies flagged on a linked commercial partner or in the selected archive history. Possible businesses include individuals with an industry or a matching business name. Choose Include possible to see both. Unlinked archive IDs stay separate. Industry is the current partner value applied to the entire period. Suggestions and conflicts use the English and Arabic vocabulary in industry.py. Ambiguous names without a saved industry remain unclassified.
+Rankings use the latest applicable Administrator decision or the local bilingual classifier. It checks specific activity terms, then brands, then broad terms. Each tier requires a single sector. A public brand reference describes the business and does not prove the invoice belongs to it. No customer data is sent to an AI provider. Unknown or conflicting evidence remains open for research. Odoo industry is a comparison field only. Match includes normalized synonyms. Missing in Odoo applies even when Tradeline also needs research. Classification and comparison filters can overlap.
 
 ## Build an outreach list
 
@@ -33,6 +33,8 @@ Export Excel downloads a snapshot of the selected results via an authenticated P
 
 ## Classification review
 
-Open Companies and expand a warning, or select Needs review. Check the linked documents with View invoices and credits. Open an invoice number to inspect the original. Choose Review industry to select an active Odoo industry, then confirm the update. To clear a false alarm, verify the existing value. Verified by staff filters decisions for the current company. Name changes and different saved industry IDs invalidate the displayed verification. A possible individual still requires a separate company-type check.
+Select a comparison to expand the evidence. Invoices opens matching documents. Original opens the full Odoo record. Products and ranking totals can represent a subset of the invoice lines.
 
-Only the Administrator account with customer write access can confirm or change a saved industry. The customer industry is shared across reporting periods. The log captures reviewer, timestamp, previous value and selection. Historical invoices and archive rows remain unchanged. A customer or review change while the editor is open requires a refresh. Unlinked records must be linked before editing.
+Correct Tradeline records an Administrator decision for the commercial customer in this operating company. Save for Tradeline only leaves the Odoo customer unchanged. A later Odoo industry change appears as a discrepancy and the local decision continues to drive rankings. A customer rename invalidates that decision. Link unassociated archive accounts before editing.
+
+Update Odoo asks for confirmation before changing the shared customer field. If a sector does not exist, the dialog explicitly asks to create the industry too. History records reviewer, time, previous Odoo value and chosen sector. These changes apply across report periods. Invoices and archive rows stay unchanged.

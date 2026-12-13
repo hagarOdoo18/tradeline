@@ -171,3 +171,23 @@
     .tlb .detail td {position:relative}
     .tlb .detail td>* {max-width:calc(100vw - 96px)}
 }
+.tlb .flag.conflict {background:#ffe5e2;color:#9e231a}
+.tlb .loadingPanel h1 {margin-bottom:24px}
+.tlb .skeleton {display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.tlb .skeleton span,.tlb .reloading {
+    background:linear-gradient(105deg,#e6ebe9 35%,#fafcfb 48%,#e6ebe9 62%);
+    background-size:250% 100%;animation:tlbSweep 1.7s ease-in-out infinite;
+    border-radius:14px;min-height:98px
+}
+.tlb .skeleton span:nth-child(5),.tlb .skeleton span:nth-child(6) {grid-column:span 2;min-height:245px}
+.tlb .skeleton span:nth-child(n+7) {grid-column:1/-1;min-height:40px}
+.tlb .reloading {position:sticky;top:0;z-index:8;min-height:0;padding:8px;text-align:center;color:var(--green)}
+@keyframes tlbSweep {from{background-position:100% 0}to{background-position:0 0}}
+@media (prefers-reduced-motion:reduce){.tlb .skeleton span,.tlb .reloading{animation:none}}
+@media(max-width:720px){.tlb .skeleton{grid-template-columns:repeat(2,1fr);gap:10px}}
+.tlb .shortcuts {display:flex;gap:9px;flex-wrap:wrap;margin-top:3px}
+.tlb .shortcuts button {color:var(--green);padding:3px 0;border:0;background:transparent;font-size:12px;font-weight:550}
+.tlb .shortcuts button:hover {text-decoration:underline}
+.tlb td.title {white-space:normal;min-width:190px;max-width:320px;overflow-wrap:anywhere}
+.tlb td.title .shortcuts button {color:var(--green);font-size:12px;font-weight:550}
+@media(max-width:720px){.tlb td.title {min-width:135px;max-width:160px}}
