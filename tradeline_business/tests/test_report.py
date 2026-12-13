@@ -1,0 +1,68 @@
+from odoo import Command
+from odoo.tests.common import TransactionCase, tagged
+
+
+@tagged("post_install", "-at_install")
+class BusinessReportTest(TransactionCase):
+    def test_sources(self):
+        self.env.company.name = "Tradeline QA"
+        self.env.user.groups_id = [Command.link(self.env.ref(
+            "tradeline_executive_pocket_dashboard.group_exec_admin").id)]
+        customer = self.env["res.partner"].create({"name": "River School", "is_company": True})
+        product = self.env["product.product"].create({"name": "iPhone 16", "type": "consu"})
+        archive = self.env["legacy.invoice"]
+        for i, (kind, state) in enumerate([
+            ("out_invoice", "paid"), ("out_refund", "open"), ("out_invoice", "cancel"),
+            ("out_invoice", "open"), ("out_invoice", "draft"),
+        ], 1):
+            invoice = archive.create({
+                "source_db": "qa", "source_id": i, "partner_id": customer.id,
+                "source_team_name": self.env.user.branch_ids[:1].name,
+                "source_partner_name": customer.name, "source_partner_type": "company",
+                "invoice_date": "2025-12-31", "amount_untaxed": 100 if i == 1 else 20,
+                "state": state, "invoice_type": kind, "number": ("XPRS" if i == 4 else "TL") + str(i),
+            })
+            self.env["legacy.invoice.line"].create({
+                "source_id": i, "invoice_id": invoice.id, "quantity": 1,
+                "product_id": product.id, "source_family_name": "iPhone",
+                "price_subtotal": invoice.amount_untaxed,
+            })
+        for kind, amount in [("out_invoice", 200), ("out_refund", 10)]:
+            move = self.env["account.move"].create({
+                "move_type": kind, "partner_id": customer.id, "invoice_date": "2026-01-02",
+                "invoice_line_ids": [Command.create({
+                    "product_id": product.id, "quantity": 1, "price_unit": amount,
+                    "tax_ids": [Command.clear()],
+                })],
+            })
+            move.action_post()
+        result = self.env["tradeline.business.dashboard"].report("2025-01-01", "2026-01-31")
+        key = f"p{customer.id}"
+        docs = [doc for doc in result["docs"] if doc["customer"] == key]
+        self.assertEqual(result["customers"][key]["industry"], "Education")
+        self.assertEqual(sorted(doc["net"] for doc in docs), [-20, -10, 100, 200])
+        self.assertFalse(any(doc["mismatch"] for doc in docs))
+        self.assertEqual(sum(item["net"] for doc in docs for item in doc["items"]), 270)
+
+
+    def test_unlinked_archive_and_currency(self):
+        self.env.company.name = "Tradeline QA"
+        self.env.user.groups_id = [Command.link(self.env.ref(
+            "tradeline_executive_pocket_dashboard.group_exec_admin").id)]
+        for i, currency in enumerate([self.env.company.currency_id.name, "OTHER"], 501):
+            self.env["legacy.invoice"].create({
+                "source_db": "qa", "source_id": i, "source_partner_id": 555,
+                "source_team_name": self.env.user.branch_ids[:1].name,
+                "source_partner_name": "Academy LLC", "source_partner_type": "person",
+                "invoice_date": "2025-12-15", "amount_untaxed": 123,
+                "state": "open", "invoice_type": "out_invoice", "source_currency_name": currency,
+            })
+        result = self.env["tradeline.business.dashboard"].report("2025-12-01", "2025-12-31")
+        key = "legacy:qa:555"
+        account = result["customers"][key]
+        self.assertTrue(account["candidate"])
+        self.assertTrue(account["partial"])
+        docs = [d for d in result["docs"] if d["customer"] == key]
+        self.assertEqual(len(docs), 1)
+        self.assertTrue(docs[0]["mismatch"])
+        self.assertEqual(docs[0]["items"][0]["net"], 123)

@@ -1,0 +1,70 @@
+.tlb {
+    --ink:#161819; --green:#00783b; --rule:#e4e6e6; --muted:#606967;
+    background:#f5f6f6; color:var(--ink); padding:clamp(12px,2vw,36px);
+    height:100%; overflow:auto; font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+    font-variant-numeric:tabular-nums;
+}
+.tlb * {box-sizing:border-box}
+.tlb header,.tlb form,.tlb footer,.tlb .chips,.tlb .filters,.tlb nav {display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.tlb header {margin-bottom:16px}
+.tlb h1,.tlb h2 {margin:0 auto 0 0;font-weight:650;letter-spacing:-.045em;color:var(--ink)}
+.tlb h1 {display:flex;align-items:center;font-size:28px;gap:13px}
+.tlb h1 img {width:156px;height:auto;mix-blend-mode:multiply}
+.tlb h2 {font-size:22px}
+.tlb h2 span {color:var(--muted);font-size:16px;font-weight:400;margin-left:6px}
+.tlb .sub,.tlb small,.tlb p,.tlb label,.tlb footer {color:var(--muted);font-size:13px;font-weight:450}
+.tlb .sub {justify-content:space-between}
+.tlb small {display:block;margin-top:4px;font-size:12px}
+.tlb button,.tlb input,.tlb select {background:white;border:1px solid #d8dcdc;border-radius:9px;padding:8px 11px;font:inherit;color:var(--ink);max-width:100%;min-width:0}
+.tlb button,.tlb select {cursor:pointer}
+.tlb button {font-weight:550}
+.tlb button:hover,.tlb button:focus-visible {border-color:var(--green);color:var(--green)}
+.tlb button:disabled {opacity:.45;cursor:default}
+.tlb .primary,.tlb nav .active {background:#141616;color:#fff;border-color:#141616}
+.tlb .primary:hover,.tlb nav .active:hover {background:var(--green);color:white}
+.tlb .metrics {display:grid;gap:14px;margin-bottom:18px;grid-template-columns:repeat(4,minmax(0,1fr))}
+.tlb section,.tlb .metrics button {min-width:0;border:1px solid var(--rule);border-radius:18px;padding:20px;background:white;box-shadow:0 3px 10px #14231904;text-align:left}
+.tlb .metrics strong {display:block;font-size:clamp(20px,2vw,34px);line-height:1.25;letter-spacing:-.045em;margin:9px 0 5px;overflow-wrap:anywhere}
+.tlb .metrics button:hover {border-color:var(--green)}
+.tlb .metrics .lead {background:#10291f;color:white;border-color:#10291f}
+.tlb .lead small {color:#a4e8bc}
+.tlb .lead strong {color:#65eb98}
+.tlb nav {gap:4px;border-bottom:1px solid var(--rule);padding-bottom:14px}
+.tlb nav button {border:none}
+.tlb .filters {align-items:end;margin:18px 0;gap:10px}
+.tlb .filters label {flex:1 1 138px;font-size:12px}
+.tlb .filters label:first-child {flex:1.6 1 200px}
+.tlb .filters select,.tlb .filters input {display:block;width:100%;height:38px;font-size:13px;margin-top:5px}
+.tlb .chips {margin-bottom:16px}
+.tlb .chips button,.tlb .detail td {background:#effaf3;color:#17472e}
+.tlb .scroll {overflow:auto;max-height:60vh}
+.tlb table {border-collapse:separate;border-spacing:0;width:100%;font-size:13px;color:var(--ink)}
+.tlb th,.tlb td {text-align:left;padding:12px 10px;border-bottom:1px solid var(--rule);white-space:nowrap}
+.tlb thead th {background:#f4f6f5;position:sticky;top:0;font-weight:550;color:#525b56;z-index:1}
+.tlb .title,.tlb .detail td {white-space:normal;min-width:154px;max-width:300px}
+.tlb .title i {display:block;background:#1bb665;height:3px;border-radius:5px;margin-top:6px}
+.tlb td button {text-align:left;background:none;padding:0;border:none;color:var(--green)}
+.tlb td button:hover {text-decoration:underline}
+.tlb td.title button {color:var(--ink);font-weight:650;font-size:14px}
+.tlb tbody tr:hover {background:#fafcfb}
+.tlb .item {display:grid;grid-template-columns:3fr 2fr 2fr 1fr 1fr;gap:16px;border-top:1px solid #d6e6dc;padding:10px 0;margin-top:8px}
+.tlb .detail button {margin-right:22px}
+.tlb .alert,.tlb .warn {color:#995300}
+.tlb .alert {background:#fff4dc;padding:10px;border-radius:8px}
+.tlb .help {margin-bottom:16px}
+.tlb footer {justify-content:flex-end;padding-top:16px}
+@media(max-width:900px){
+    .tlb .metrics {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+    .tlb section,.tlb .metrics button {padding:12px;border-radius:12px}
+    .tlb nav {flex-wrap:nowrap;overflow:auto;white-space:nowrap}
+    .tlb .filters label:first-child {flex-basis:100%}
+    .tlb h1 {font-size:24px}
+    .tlb h1 img {width:134px}
+    .tlb footer {justify-content:space-between;gap:4px}
+}
+.tlb .audit {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 20px;font-size:13px}
+.tlb .audit button {background:#f3f6f5;padding:5px 10px;border-color:transparent}
+.tlb .audit button:hover,.tlb .audit .active {background:#e0f7e9;color:#07542e}
+.tlb .audit b {margin-right:4px}
+.tlb .audit button b {margin:0 0 0 6px;color:var(--green)}
+.tlb .audit small {margin:0}
