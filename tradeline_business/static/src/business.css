@@ -158,3 +158,16 @@
     .tlb .title {position:sticky;left:0;background:white;z-index:1}
     .tlb thead th {z-index:2}
 }
+.tlb .flag {padding:5px 9px;border-radius:7px;background:#e5f7eb;color:#07582c}
+.tlb .flag.warning,.tlb .mobileWarning {background:#fff0cd;color:#844300}
+.tlb .mobileWarning {display:none}
+.tlb .detail td {background:#f0f8f4;padding:16px}
+.tlb .evidenceActions,.tlb .editForm {display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+.tlb .detail .editIndustry {background:#006e41;color:white;padding:8px 14px}
+.tlb .editForm select {width:260px;max-width:100%;margin:4px 8px}
+.tlb .detail p {margin:9px 0}
+@media(max-width:900px){
+    .tlb td.title .mobileWarning {display:block;font-size:12px;margin-top:4px;padding:4px 7px;color:#844300}
+    .tlb .detail td {position:relative}
+    .tlb .detail td>* {max-width:calc(100vw - 96px)}
+}

@@ -66,3 +66,27 @@ class BusinessReportTest(TransactionCase):
         self.assertEqual(len(docs), 1)
         self.assertTrue(docs[0]["mismatch"])
         self.assertEqual(docs[0]["items"][0]["net"], 123)
+
+    def test_classification_review(self):
+        from odoo.exceptions import AccessError, ValidationError
+        self.env.user.groups_id = [Command.link(self.env.ref(
+            "tradeline_executive_pocket_dashboard.group_exec_admin").id)]
+        service = self.env["tradeline.business.dashboard"]
+        partner = self.env["res.partner"].create({"name": "North Bank", "is_company": True})
+        industry = self.env["res.partner.industry"].create({"name": "Retail QA"})
+        args = (partner.id, industry.id, False, 0, partner.name)
+        with self.assertRaises(AccessError):
+            service.with_user(self.env.ref("base.public_user")).review_industry(*args)
+        self.assertIn(industry.id, [row["id"] for row in service.review_choices(partner.id)])
+        service.review_industry(*args)
+        self.assertEqual(partner.industry_id, industry)
+        with self.assertRaises(ValidationError):
+            service.review_industry(*args)
+        customer = dict(partner=partner.id, name=partner.name, industryId=industry.id, candidate=False)
+        service._annotate_reviews({"account": customer})
+        self.assertEqual(customer["status"], "Verified")
+        self.assertFalse(customer["review"])
+        self.assertEqual(customer["audit"]["by"], self.env.user.name)
+        service.review_industry(partner.id, industry.id, industry.id, customer["decision"], partner.name)
+        with self.assertRaises(ValidationError):
+            service.review_industry(partner.id, industry.id, industry.id, customer["decision"], partner.name)
