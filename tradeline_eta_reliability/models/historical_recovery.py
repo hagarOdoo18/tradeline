@@ -1012,6 +1012,13 @@ class EtaHistoricalRecovery(models.Model):
                         or 'CF320' in codes and not (classification_changed or country_changed)):
                     self._historical_hold(json.dumps(receipt.get('validationResults', {}), ensure_ascii=False), authority=True)
                     return
+                if codes == {'DR315'} and isinstance(old, dict) and move.move_type == 'out_refund':
+                    from .credit_precision import restore_prices
+                    corrected = deepcopy(old)
+                    if (move.e_invoice_credit_src and old.get('references') == [move.e_invoice_credit_src]
+                            and restore_prices(move.reversed_entry_id._eta_saved_document(), corrected)
+                            and fiscal_equal(fiscal(corrected), fiscal(proposed), monetary_tolerance=Decimal('0.000001'))):
+                        continue
                 if (isinstance(old, dict) and fiscal_equal(fiscal(old), fiscal(proposed))
                         and not (codes and codes.issubset({'CF313', '4043', 'CV302'}))
                         and not optional_id and not certificate_retry):
