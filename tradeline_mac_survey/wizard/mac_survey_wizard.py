@@ -1,0 +1,65 @@
+# -*- coding: utf-8 -*-
+from odoo import api, fields, models, _
+from odoo.exceptions import UserError
+
+YES_NO_SELECTION = [
+    ("yes", "Yes"),
+    ("no", "No"),
+]
+
+
+class MacSurveyWizard(models.TransientModel):
+    _name = "tradeline.mac.survey.wizard"
+    _description = "Mac Device Survey Wizard"
+
+    sale_order_id = fields.Many2one(
+        comodel_name="sale.order",
+        string="Sale Order",
+        required=True,
+        ondelete="cascade",
+    )
+    partner_id = fields.Many2one(
+        related="sale_order_id.partner_id",
+        string="Customer",
+        readonly=True,
+    )
+    # Q1 - Have you used a Mac before?
+    used_mac_before = fields.Selection(
+        selection=YES_NO_SELECTION,
+        string="Have you used a Mac before?",
+        required=True,
+    )
+    # Q2 - Will you be using the Mac for business?
+    use_for_business = fields.Selection(
+        selection=YES_NO_SELECTION,
+        string="Will you be using the Mac for business?",
+        required=True,
+    )
+    # Q3 - What is your company name? (required when Q2 = yes)
+    customer_company_name = fields.Char(
+        string="What is your company name?",
+    )
+
+    def action_submit(self):
+        self.ensure_one()
+        if self.use_for_business == "yes" and not (
+            self.customer_company_name and self.customer_company_name.strip()
+        ):
+            raise UserError(
+                _("Please enter the company name for business use.")
+            )
+        self.env["tradeline.mac.survey.response"].create(
+            {
+                "sale_order_id": self.sale_order_id.id,
+                "used_mac_before": self.used_mac_before,
+                "use_for_business": self.use_for_business,
+                "customer_company_name": (
+                    self.customer_company_name
+                    if self.use_for_business == "yes"
+                    else False
+                ),
+            }
+        )
+        return self.sale_order_id.with_context(
+            mac_survey_submitted=True
+        ).action_confirm()

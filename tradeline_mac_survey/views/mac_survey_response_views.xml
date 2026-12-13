@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- List -->
+    <record id="view_mac_survey_response_list" model="ir.ui.view">
+        <field name="name">tradeline.mac.survey.response.list</field>
+        <field name="model">tradeline.mac.survey.response</field>
+        <field name="arch" type="xml">
+            <list string="Mac Device Surveys">
+                <field name="order_name"/>
+                <field name="partner_id"/>
+                <field name="used_mac_before"/>
+                <field name="use_for_business"/>
+                <field name="customer_company_name" optional="show"/>
+                <field name="response_user_id" optional="show"/>
+                <field name="response_date"/>
+                <field name="company_id" groups="base.group_multi_company"
+                       optional="hide"/>
+            </list>
+        </field>
+    </record>
+
+    <!-- Form -->
+    <record id="view_mac_survey_response_form" model="ir.ui.view">
+        <field name="name">tradeline.mac.survey.response.form</field>
+        <field name="model">tradeline.mac.survey.response</field>
+        <field name="arch" type="xml">
+            <form string="Mac Device Survey">
+                <sheet>
+                    <group>
+                        <group>
+                            <field name="sale_order_id"/>
+                            <field name="partner_id"/>
+                            <field name="company_id"
+                                   groups="base.group_multi_company"/>
+                        </group>
+                        <group>
+                            <field name="response_user_id"/>
+                            <field name="response_date"/>
+                        </group>
+                    </group>
+                    <group string="Mac Device Information">
+                        <field name="used_mac_before"/>
+                        <field name="use_for_business"/>
+                        <field name="customer_company_name"
+                               invisible="use_for_business != 'yes'"/>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <!-- Search -->
+    <record id="view_mac_survey_response_search" model="ir.ui.view">
+        <field name="name">tradeline.mac.survey.response.search</field>
+        <field name="model">tradeline.mac.survey.response</field>
+        <field name="arch" type="xml">
+            <search string="Mac Device Surveys">
+                <field name="order_name"/>
+                <field name="partner_id"/>
+                <field name="customer_company_name"/>
+                <field name="response_user_id"/>
+                <filter name="used_mac_yes" string="Used Mac Before"
+                        domain="[('used_mac_before', '=', 'yes')]"/>
+                <filter name="business_yes" string="Business Use"
+                        domain="[('use_for_business', '=', 'yes')]"/>
+                <separator/>
+                <filter name="filter_response_date" string="Answered On"
+                        date="response_date"/>
+                <group expand="0" string="Group By">
+                    <filter name="group_used_mac" string="Used Mac Before"
+                            context="{'group_by': 'used_mac_before'}"/>
+                    <filter name="group_business" string="Business Use"
+                            context="{'group_by': 'use_for_business'}"/>
+                    <filter name="group_partner" string="Customer"
+                            context="{'group_by': 'partner_id'}"/>
+                    <filter name="group_user" string="Answered By"
+                            context="{'group_by': 'response_user_id'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+
+    <!-- Action -->
+    <record id="action_mac_survey_response" model="ir.actions.act_window">
+        <field name="name">Mac Device Surveys</field>
+        <field name="res_model">tradeline.mac.survey.response</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_mac_survey_response_search"/>
+        <field name="context">{}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">
+                No Mac device surveys yet
+            </p>
+            <p>
+                Surveys are captured automatically when a sale order that
+                contains a Mac product is confirmed.
+            </p>
+        </field>
+    </record>
+
+    <!-- Menu under Sales -->
+    <menuitem id="menu_mac_survey_response_root"
+              name="Mac Device Surveys"
+              parent="sale.sale_order_menu"
+              action="action_mac_survey_response"
+              sequence="90"/>
+</odoo>
