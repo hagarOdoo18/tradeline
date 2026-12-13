@@ -22,3 +22,11 @@ Choose Companies and select iPhone only or iPhone, no Mac. Click the leading rep
 ## Verification
 
 Run the Odoo test tag `/tradeline_business` on an isolated database, and run `node tradeline_business/tests/rankings.mjs` with Node 24. Before release, reconcile a known 2025 branch and a current month with accounting, confirm archive branch labels and sign conventions, check device and accessory samples and time the full report on a representative data volume.
+
+## Beta overview and exports
+
+The overview combines a monthly net sales chart, a product mix pie and the five highest revenue industries. Click a month, sector or pie slice to drill down. The pie uses only positive family totals. Credits remain in the net sales totals and rankings. Net sales per invoice divides net sales after credits by the number of distinct invoices.
+
+Opportunity shortcuts preserve search and scope filters. The group counts allow switching between groups, so they ignore the active buying pattern. Repeat iPhone buyers have more than one distinct iPhone invoice. iPad prospects have positive iPad quantity, no Mac purchase and no active iPhone balance. Verify first holds iPhone buyers with missing or unresolved history.
+
+Export Excel downloads a snapshot of the selected results via an authenticated POST. The workbook includes the chosen ranking, invoice evidence, company recommendations, rep reach and four Excel charts when data allows. The overview compares the net sales figure with the sum of exported lines. The workbook reflects the loaded browser selection and is not a signed accounting statement. Buying patterns, iPhone quantities and order counts span the loaded period even when the visible ranking is filtered. Use a narrower date range for exports exceeding Excel row limits.

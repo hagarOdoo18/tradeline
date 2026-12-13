@@ -42,3 +42,17 @@ assert.equal(run({dimension:"company",segment:"only"}).rows[0].leadingRep, "A ·
 const incomplete = prepare({...data, incomplete:true});
 assert.equal(incomplete.get("phone").mac, false);
 assert.equal(incomplete.get("phone").only, false);
+
+const chartReport = run({segment:"only"});
+assert.equal(chartReport.segments.only,1);
+assert.equal(chartReport.segments.mixed,1);
+assert.equal(chartReport.segments.check,1);
+assert.equal(chartReport.rows[0].phones,2);
+assert.equal(chartReport.rows[0].orders,1);
+assert.equal(chartReport.trend.get("2026-02"),2000);
+assert.equal(chartReport.sectors.get("Education"),2000);
+const {visuals} = await import("../static/src/insights.js");
+const charts = visuals(run({}),["2025-12-01","2026-02-28"],2,"");
+assert.deepEqual(charts.months.map(m=>m.value),[20,0,52]);
+assert.equal(charts.slices.reduce((a,r)=>a+r.percent,0).toFixed(1),"100.0");
+assert.equal(charts.industries.reduce((a,r)=>a+r.value,0),72);

@@ -13,8 +13,10 @@
       <label>To <input required="required" type="date" t-model="s.end" t-att-max="today" t-att-min="s.start" t-att-disabled="s.busy"/></label>
       <button class="primary" t-att-disabled="s.busy" t-esc="s.busy ? 'Loading…' : 'Refresh'"/>
     </form>
+    <button class="excel" t-on-click="excel" t-att-disabled="s.exporting or !d.rows.length or s.busy"><i class="fa fa-file-excel-o" aria-hidden="true"/> <t t-esc="s.exporting ? 'Preparing…' : 'Export Excel'"/></button>
   </header>
   <header class="sub"><span><t t-esc="data.company"/> · <t t-esc="data.currency"/> before tax · <t t-esc="dates.join(' — ')"/> <b t-if="dates[0] !== s.start or dates[1] !== s.end"> · Refresh to apply dates</b></span>
+    <button t-on-click="() => s.charts = !s.charts" t-esc="s.charts ? 'Hide charts' : 'Show charts'"/>
     <button t-on-click="() => s.help = !s.help">How rankings work <t t-esc="s.help ? '−' : '+'"/></button>
   </header>
   <section t-if="s.help" class="help">
@@ -30,12 +32,61 @@
     <button t-on-click="() => this.tab('invoice')">Net sales · <t t-esc="data.currency"/><strong t-esc="money(t.net)"/><small><t t-esc="t.count"/> invoices · <t t-esc="t.credits"/> credits ↗</small></button>
     <button t-on-click="() => this.tab('company')">Companies<strong t-esc="t.accounts"/><small><t t-esc="t.breadth"/> industries reached ↗</small></button>
     <button t-on-click="() => {f.flag = 'review'; this.tab('company')}">Needs review<strong t-esc="d.reviews"/><small>Inspect classification ↗</small></button>
-    <button class="lead" t-att-disabled="data.incomplete" t-on-click="() => {f.segment = 'mac'; this.tab('company')}">Mac prospects<strong t-esc="data.incomplete ? '—' : d.leads"/><small t-esc="data.incomplete ? 'Incomplete coverage' : 'iPhone buyers without Mac ↗'"/></button>
+    <button class="lead" t-att-disabled="data.incomplete" t-on-click="() => this.selectGroup('mac')">Mac prospects<strong t-esc="data.incomplete ? '—' : d.leads"/><small t-esc="data.incomplete ? 'Incomplete coverage' : 'iPhone buyers without Mac ↗'"/></button>
   </div>
-  <section class="board">
+  <div class="quick">
+    <div><h2>Mac opportunities</h2><small>Buying patterns across all reps</small></div>
+    <button t-att-disabled="data.incomplete and g[0] !== 'check'" t-foreach="groups" t-as="g" t-key="g[0]" t-att-class="{selected: f.segment === g[0]}" t-on-click="() => this.selectGroup(g[0])">
+      <strong t-esc="data.incomplete and g[0] !== 'check' ? '—' : d.segments[g[0]]"/><t t-esc="g[1]"/><small t-esc="g[2]"/>
+    </button>
+  </div>
+  <div t-if="s.charts and d.rows.length" class="graphs">
+    <section>
+      <header><h2>Monthly sales</h2><button t-on-click="() => this.tab('month')">Months ↗</button></header>
+      <small t-if="data.incomplete">Coverage gaps may appear as zero.</small>
+      <small t-elif="peak">Peak · <b t-esc="peak.label"/> · <t t-esc="money(peak.value)"/> <t t-esc="data.currency"/>　 Select a point for invoices</small>
+      <svg class="trend" viewBox="0 0 500 130" aria-label="Monthly net sales">
+        <path d="M8 10H492 M8 63H492 M8 117H492" stroke="#e5ebe7"/>
+        <line x1="8" x2="492" t-att-y1="chart.zero" t-att-y2="chart.zero" stroke="#bfcac3"/>
+        <polyline t-att-points="chart.points" fill="none" stroke="#00804a" stroke-width="3" stroke-linejoin="round"/>
+        <g t-foreach="chart.months" t-as="m" t-key="m.key" role="button" tabindex="0" t-on-click="() => this.focus('month', m.key)" t-on-keydown="ev => ev.key === 'Enter' and this.focus('month', m.key)">
+          <title><t t-esc="m.label"/> · <t t-esc="money(m.value)"/></title>
+          <circle t-att-cx="m.x" t-att-cy="m.y" r="4.5" fill="#00804a" stroke="white" stroke-width="1.5"/>
+          <circle t-att-cx="m.x" t-att-cy="m.y" r="10" fill="transparent"/>
+        </g>
+      </svg>
+      <div class="axis"><span t-foreach="chart.months.filter((m,i) => i === 0 || i === chart.months.length - 1 || (i % Math.ceil(chart.months.length / 4) === 0 and i &lt; chart.months.length - 2))" t-as="m" t-key="m.key" t-esc="m.label"/></div>
+    </section>
+    <section>
+      <header><h2>Product mix</h2><button t-on-click="() => this.tab('family')">Families ↗</button></header>
+      <small>Share of positive family sales</small>
+      <div class="mix" t-if="chart.slices.length">
+        <div class="pie" title="Select a slice to see its buyers" t-on-click="pickSlice" t-att-style="'background:' + chart.fill"/>
+        <div><button t-foreach="chart.slices" t-as="slice" t-key="slice_index" t-att-title="money(slice.value)" t-on-click="() => slice.other ? this.tab('family') : this.focus('family', slice.key)">
+          <i t-att-style="'background:' + slice.color"/><span t-esc="slice.key"/><b t-esc="slice.percent.toFixed(1) + '%'"/>
+        </button></div>
+      </div>
+      <p t-else="">No positive family sales.</p>
+    </section>
+    <section>
+      <header><h2>Top industries</h2><button t-on-click="() => this.tab('industry')">View all ↗</button></header>
+      <small>Net <t t-esc="data.currency"/> · Select an industry for its products</small>
+      <button class="sector" t-foreach="chart.industries.slice(0,5)" t-as="sector" t-key="sector.key" t-on-click="() => this.focus('industry', sector.key)" t-att-title="money(sector.value)">
+        <span t-esc="sector.key"/><b t-esc="compact.format(sector.value)"/><i t-att-style="'width:' + sector.width + '%'" t-att-class="{loss: sector.value &lt; 0}"/>
+      </button>
+    </section>
+  </div>
+  <section class="board" t-ref="board">
+    <label class="mobileDimension">Rankings
+      <select t-att-value="f.dimension" t-on-change="ev => this.tab(ev.target.value)">
+        <option t-foreach="tabs" t-as="pair" t-key="pair[0]" t-att-value="pair[0]" t-att-selected="pair[0] === f.dimension" t-esc="pair[1]"/>
+      </select>
+    </label>
     <nav><button t-foreach="tabs" t-as="pair" t-key="pair[0]" t-att-class="{active: pair[0] === f.dimension}" t-on-click="() => this.tab(pair[0])" t-esc="pair[1]"/></nav>
     <div class="filters">
       <label>Search<input type="search" placeholder="Company, rep, SKU, invoice…" t-model="f.query" t-on-input="changed"/></label>
+      <button t-on-click="() => s.filters = !s.filters" t-att-class="{selected:s.filters}" t-esc="s.filters ? 'Fewer filters' : 'More filters'"/>
+      <t t-if="s.filters">
       <label>Company flag<select t-model="f.origin" t-on-change="changed">
         <option value="confirmed">Odoo or archive</option><option value="current">Odoo company</option><option value="archive">Archive company</option><option value="possible">Possible businesses</option><option value="all">Include possible</option>
       </select></label>
@@ -43,31 +94,38 @@
         <option value="">All classifications</option><option value="saved">Saved in Odoo</option><option value="Suggested">Name suggestion only</option><option value="Check industry">Check industry</option><option value="Ambiguous">Ambiguous name</option><option value="Unknown">Missing industry</option><option value="review">All needing review</option>
       </select></label>
       <label>Buying pattern<select t-model="f.segment" t-on-change="changed">
-        <option value="">All purchases</option><option value="only" t-att-disabled="data.incomplete">iPhone only</option><option value="mac" t-att-disabled="data.incomplete">iPhone, no Mac</option><option value="phone">All iPhone buyers</option><option value="check">Check before outreach</option>
+        <option value="">All purchases</option><option value="only" t-att-disabled="data.incomplete">iPhone only</option><option value="mac" t-att-disabled="data.incomplete">iPhone, no Mac</option><option value="mixed">iPhone + others, no Mac</option><option value="tablet">iPad without Mac or active iPhone</option><option value="repeat">Repeat iPhone buyers, no Mac</option><option value="phone">All iPhone buyers</option><option value="check">Check before outreach</option>
       </select></label>
       <label>Invoice source<select t-model="f.source" t-on-change="changed"><option value="">Both sources</option><option value="Archive">2025 archive</option><option value="Odoo">Current Odoo</option></select></label>
+      </t>
       <button t-on-click="reset">Reset</button>
+      <div class="avg" t-if="t.count">Net sales per invoice <b t-esc="money(t.net / t.count)"/></div>
     </div>
-    <div class="audit">
+    <div class="audit" t-att-class="{compact: co and f.segment and !s.filters}">
       <b>Industry evidence</b>
       <button t-on-click="() => this.audit('saved')" t-att-class="{active: f.flag === 'saved'}">Saved in Odoo <b t-esc="t.saved.size"/></button>
       <button t-on-click="() => this.audit('Suggested')" t-att-class="{active: f.flag === 'Suggested'}">Name only <b t-esc="t.suggested.size"/></button>
       <button t-on-click="() => this.audit('Check industry')" t-att-class="{active: f.flag === 'Check industry'}">Possible conflicts <b t-esc="t.conflicts.size"/></button>
       <small>Conflicts are included in saved records.</small>
     </div>
-    <div t-if="pins.length" class="chips">
+    <div t-if="pins.length or f.segment or f.flag or f.source or f.origin !== 'confirmed'" class="chips">
+      <button t-if="f.segment" t-on-click="() => this.selectGroup(f.segment)"><t t-esc="segmentLabel"/> ×</button>
+      <button t-if="f.flag" t-on-click="() => this.audit(f.flag)"><t t-esc="f.flag"/> ×</button>
+      <button t-if="f.source" t-on-click="() => {f.source = ''; this.changed()}"><t t-esc="f.source"/> ×</button>
+      <button t-if="f.origin !== 'confirmed'" t-on-click="() => {f.origin = 'confirmed'; this.changed()}">Company flag · <t t-esc="f.origin"/> ×</button>
       <button t-foreach="pins" t-as="pin" t-key="pin.key" t-on-click="() => {delete f.pins[pin.key]; this.changed()}"><t t-esc="pin.label"/> ×</button>
     </div>
     <p class="alert" t-if="d.missing"><t t-esc="d.missing"/> documents with missing lines or differences. Check the invoice details.</p>
-    <header>
+    <header class="rankHeader">
       <h2><t t-esc="tabs.find(pair => pair[0] === f.dimension)[1]"/> <span t-esc="d.rows.length"/></h2>
-      <label>Rank by <select t-model="f.metric" t-on-change="changed"><option t-foreach="metrics" t-as="key" t-key="key" t-att-value="key" t-esc="key_value"/></select></label>
+      <label>Rank by <select t-model="f.metric" t-on-change="changed"><option t-foreach="metrics" t-as="key" t-key="key" t-att-value="key" t-esc="key_value"/><option t-if="co" value="phones">Net iPhones</option><option t-if="co" value="orders">iPhone orders</option></select></label>
       <button t-on-click="exportRows">Export CSV ↓</button>
     </header>
+    <small class="scope" t-if="co and f.segment">iPhone quantities and orders use the full loaded period across reps. Sales reflect the filters above.</small>
     <div class="scroll">
     <table>
       <thead><tr><th>#</th><th t-esc="inv ? 'Document' : 'Ranking'"/>
-        <th t-if="co">Company flag</th><th t-if="co or inv">Industry</th><th t-if="co">Classification</th><th t-if="co">Leading rep</th>
+        <t t-if="co and f.segment"><th>Next step</th><th>Net iPhones / orders</th></t><th t-if="co and !f.segment">Company flag</th><th t-if="co or inv">Industry</th><th t-if="co">Classification</th><th t-if="co">Leading rep</th>
         <th t-if="inv">Company / rep</th>
         <th>Net sales</th><th>Net qty</th>
         <t t-if="!inv"><th>Invoices / credits</th><th t-if="!co">Accounts</th><th t-if="f.dimension === 'rep'">Industries</th></t>
@@ -75,14 +133,15 @@
       <tbody>
       <t t-foreach="d.rows.slice(s.page * 30, s.page * 30 + 30)" t-as="r" t-key="r.key">
         <t t-set="c" t-value="r.customer"/>
-        <tr>
+        <tr t-att-class="{prospect: co and f.segment}">
           <td t-esc="r.rank"/>
           <td class="title"><button t-on-click="() => this.drill(r)" t-esc="r.label"/>
             <small t-if="inv"><t t-esc="r.doc.source"/> · <t t-esc="r.doc.refund ? 'Credit' : 'Invoice'"/> · <t t-esc="r.doc.branch"/></small>
+            <small class="mobileRep" t-if="co and f.segment" t-esc="r.leadingRep"/>
             <small t-if="co" t-esc="c.partner ? 'Contact #' + c.partner : 'Unlinked archive account'"/>
             <i t-att-style="'width:' + r.width + '%'"/>
           </td>
-          <td t-if="co" t-esc="companySource(c)"/>
+          <t t-if="co and f.segment"><td class="next" t-esc="opportunity(profiles.get(r.key)) || 'Review product mix'"/><td><t t-esc="r.phones"/> / <t t-esc="r.orders"/></td></t><td t-if="co and !f.segment" t-esc="companySource(c)"/>
           <td t-if="co or inv" t-esc="c.industry"/>
           <td t-if="co"><b t-att-class="{warn: c.review}" t-esc="c.status"/><small t-if="c.saved" t-esc="'Saved · ' + c.saved"/><small t-if="c.hints" t-esc="'Name · ' + c.hints"/></td>
           <td t-if="co"><button t-on-click="() => this.drill(r, 'rep')" t-esc="r.leadingRep"/></td>
@@ -97,7 +156,7 @@
           <td><button t-if="inv or co" t-on-click="() => s.expanded = s.expanded === r.key ? '' : r.key" t-esc="s.expanded === r.key ? 'Close' : inv ? 'Lines' : 'Evidence'"/>
           <button t-else="" t-on-click="() => this.drill(r, 'invoice')">Invoices ↗</button></td>
         </tr>
-        <tr t-if="s.expanded === r.key" class="detail"><td colspan="12">
+        <tr t-if="s.expanded === r.key" class="detail"><td colspan="15">
           <t t-if="co">
             <b t-esc="c.name"/> · <t t-esc="companySource(c)"/> · Saved industry <b t-esc="c.saved || 'Missing'"/> · Name suggests <b t-esc="c.hints || 'No match'"/> · Matched words <b t-esc="c.evidence || 'None'"/>
             <p class="warn" t-if="c.partial">Unlinked archive account or excluded foreign-currency history. Verify purchases before outreach.</p>
