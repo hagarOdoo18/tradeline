@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<odoo>
+<!-- Preserve the configured delivery schedule on application upgrades. -->
+<odoo noupdate="1">
     <function model="tradeline.executive.report.schedule" name="_configure_delivery_cron"/>
 </odoo>
