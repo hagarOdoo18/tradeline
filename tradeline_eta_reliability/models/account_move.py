@@ -235,6 +235,29 @@ class AccountMove(models.Model):
             return {}
         return document if isinstance(document, dict) else {}
 
+    def _eta_reviewed_foreign_reversal(self, original, document, receiver):
+        # An administrator can authorize replay of one signed foreign address
+        # for a full reversal. Bind consent to both records and both identities.
+        saved = document.get('receiver') or {}
+        if (saved.get('type') != 'F' or receiver.get('type') != 'F'
+                or not saved.get('name') or saved.get('name') != receiver.get('name')
+                or saved.get('id') != 'NA' or (receiver.get('id') or '').upper() != 'NA'
+                or self.currency_id != original.currency_id
+                or self.amount_total != original.amount_total
+                or document.get('totalAmount') != self.amount_total
+                or document.get('documentType') != 'I'
+                or document.get('internalID') != original.name):
+            return False
+        country = (receiver.get('address') or {}).get('country')
+        old = (saved.get('address') or {}).get('country')
+        if not country or not old or 'EG' in (country, old) or country == old:
+            return False
+        binding = [self.id, self.name, original.id, original.name, original.e_invoice_uuid,
+                   self.amount_total, saved, country, self.partner_id.id, self.company_id.id]
+        digest = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
+        key = 'tradeline_eta_reliability.reviewed_foreign_reversal.%s' % self.id
+        return self.env['ir.config_parameter'].sudo().get_param(key) == digest
+
     def _eta_apply_credit_reference(self, invoice_params):
         # Retain the wire format of existing approved or acknowledged receipts.
         # A reference added to a legacy document would change its fiscal identity.
@@ -253,6 +276,8 @@ class AccountMove(models.Model):
         original_document = original._eta_saved_document()
         original_receiver = original_document.get('receiver') or {}
         receiver = invoice_params.get('receiver') or {}
+        if self._eta_reviewed_foreign_reversal(original, original_document, receiver):
+            invoice_params['receiver'] = receiver = original_receiver
         if (original_document.get('internalID') != original.name
                 or not original_receiver or not receiver
                 or any(original_receiver.get(field) != receiver.get(field) for field in ('type', 'id'))
