@@ -7,7 +7,7 @@
   <t t-set="inv" t-value="f.dimension === 'invoice'"/>
   <t t-set="co" t-value="f.dimension === 'company'"/>
   <header>
-    <h1><img src="/tradeline_executive_pocket_dashboard/static/description/tradeline_logo.png" alt="Tradeline"/> Business</h1>
+    <h1><img src="/tradeline_business/static/description/tradeline_logo.png" alt="Tradeline"/> Business</h1>
     <form t-on-submit.prevent="refresh">
       <label>From <input required="required" type="date" min="2025-01-01" t-model="s.start" t-att-max="s.end" t-att-disabled="s.busy"/></label>
       <label>To <input required="required" type="date" t-model="s.end" t-att-max="today" t-att-min="s.start" t-att-disabled="s.busy"/></label>

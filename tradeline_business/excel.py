@@ -148,7 +148,7 @@ def workbook(data):
 class BusinessExport(http.Controller):
     @http.route("/tradeline_business/excel", type="http", auth="user", methods=["POST"])
     def export_excel(self, snapshot, **kwargs):
-        if not request.env.user.has_group("tradeline_executive_pocket_dashboard.group_exec_admin"):
+        if not request.env["tradeline.business.dashboard"]._is_administrator():
             raise Forbidden()
         try:
             data = json.load(snapshot)

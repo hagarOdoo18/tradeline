@@ -4,8 +4,8 @@
         <field name="tag">tradeline_business.dashboard</field>
     </record>
     <menuitem id="business_root" name="Tradeline Business" sequence="6"
-        groups="tradeline_executive_pocket_dashboard.group_exec_admin"
-        web_icon="tradeline_executive_pocket_dashboard,static/description/tradeline_logo.png"/>
+        groups="base.group_system"
+        web_icon="tradeline_business,static/description/tradeline_logo.png"/>
     <menuitem id="business_report" name="Business sales" parent="business_root"
-        action="dashboard" groups="tradeline_executive_pocket_dashboard.group_exec_admin"/>
+        action="dashboard" groups="base.group_system"/>
 </odoo>
