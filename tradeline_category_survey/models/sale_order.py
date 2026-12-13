@@ -35,6 +35,8 @@ class SaleOrder(models.Model):
 
     def _order_has_survey_product(self):
         self.ensure_one()
+        if not self.company_id.survey_enabled:
+            return False
         category_ids = set(self._survey_category_ids().ids)
         if not category_ids:
             return False
@@ -48,6 +50,7 @@ class SaleOrder(models.Model):
     @api.depends(
         "order_line.product_id",
         "order_line.product_id.categ_id",
+        "company_id.survey_enabled",
         "company_id.survey_category_ids",
     )
     def _compute_survey_required(self):

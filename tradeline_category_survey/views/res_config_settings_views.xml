@@ -8,10 +8,19 @@
         <field name="arch" type="xml">
             <xpath expr="//block[last()]" position="after">
                 <block title="Category Survey" id="category_survey_block">
-                    <setting string="Survey Categories"
-                             help="Sale orders containing a product from these product categories (or their sub-categories) require a mandatory survey before they can be confirmed.">
-                        <field name="survey_category_ids"
-                               widget="many2many_tags"/>
+                    <setting id="category_survey_setting"
+                             string="Category Survey"
+                             help="Require a mandatory survey before confirming orders that contain products from selected categories.">
+                        <field name="survey_enabled"/>
+                        <div class="content-group mt16"
+                             invisible="not survey_enabled">
+                            <label for="survey_category_ids"
+                                   string="Survey Categories"
+                                   class="o_light_label"/>
+                            <field name="survey_category_ids"
+                                   widget="many2many_tags"
+                                   options="{'no_create': True}"/>
+                        </div>
                     </setting>
                 </block>
             </xpath>
