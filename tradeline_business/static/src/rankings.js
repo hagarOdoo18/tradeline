@@ -20,7 +20,7 @@ export function prepare(data) {
     for (const doc of data.docs) {
         const customer = data.customers[doc.customer];
         if (!profiles.has(doc.customer)) {
-            profiles.set(doc.customer, {bought: new Set(), qty: Object.create(null), uncertain: Boolean(data.incomplete)});
+            profiles.set(doc.customer, {bought: new Set(), phoneOrders: new Set(), lastPhone: "", qty: Object.create(null), uncertain: Boolean(data.incomplete)});
         }
         const profile = profiles.get(doc.customer);
         const unique = doc.code && byCode.has(doc.code) &&
@@ -37,6 +37,10 @@ export function prepare(data) {
         for (const item of doc.items) {
             const family = item.family;
             if (!doc.refund && (item.qty > 0 || item.net > 0)) profile.bought.add(family);
+            if (family === "iPhone" && !doc.refund && item.qty > 0) {
+                profile.phoneOrders.add(doc.keys.invoice);
+                if (profile.lastPhone < doc.date) profile.lastPhone = doc.date;
+            }
             if (family === "Unresolved") profile.uncertain = true;
             profile.qty[family] = (profile.qty[family] || 0) + item.qty;
             item.keys = {family, category: item.category || "Missing category",
@@ -47,6 +51,9 @@ export function prepare(data) {
         p.phone = p.bought.has("iPhone") && p.qty.iPhone > 0;
         p.only = p.phone && p.bought.size === 1 && !p.uncertain;
         p.mac = p.phone && !p.bought.has("Mac") && !p.uncertain;
+        p.mixed = p.mac && !p.only;
+        p.tablet = p.bought.has("iPad") && p.qty.iPad > 0 && !p.bought.has("Mac") && !p.phone && !p.uncertain;
+        p.repeat = p.mac && p.phoneOrders.size > 1;
         p.check = p.phone && !p.bought.has("Mac") && p.uncertain;
     }
     return profiles;
@@ -95,6 +102,7 @@ export function rank(data, profiles, filters) {
     const groups = new Map();
     const total = bucket();
     const reviews = new Set(), leads = new Set(), missing = new Set();
+    const trend = new Map(), sectors = new Map(), patterns = new Map();
     const needle = query.toLowerCase().trim();
     const tests = Object.entries(pins);
     for (const doc of data.docs) {
@@ -106,7 +114,7 @@ export function rank(data, profiles, filters) {
             (origin === "archive" && !c.archived) ||
             (source && doc.source !== source)) continue;
         if (flag === "saved" ? !c.saved : flag === "review" ? !c.review : flag && flag !== c.status) continue;
-        if (segment && !profile[segment]) continue;
+
         if (tests.some(([key, value]) => key in doc.keys && doc.keys[key] !== value)) continue;
         const match = !needle || [c.name, ...c.aliases, c.industry, doc.keys.rep, doc.number, doc.branch]
             .join(" ").toLowerCase().includes(needle);
@@ -114,6 +122,11 @@ export function rank(data, profiles, filters) {
             if (tests.some(([key, value]) => key in item.keys && item.keys[key] !== value)) continue;
             if (!match && ![item.product, item.sku, item.family, item.category]
                 .join(" ").toLowerCase().includes(needle)) continue;
+            if (!patterns.has(doc.customer)) patterns.set(doc.customer, profile);
+            if (segment && !profile[segment]) continue;
+            const cents = Math.round(item.net * factor);
+            trend.set(doc.keys.month, (trend.get(doc.keys.month) || 0) + cents);
+            sectors.set(c.industry, (sectors.get(c.industry) || 0) + cents);
             const key = doc.keys[dimension] ?? item.keys[dimension];
             if (!groups.has(key)) {
                 const label = dimension === "company" ? c.name : dimension === "invoice" ? doc.number : key;
@@ -128,7 +141,14 @@ export function rank(data, profiles, filters) {
             if (doc.mismatch) missing.add(doc.keys.invoice);
         }
     }
-    const rows = [...groups.values()].map(row => finish(row, factor));
+    const rows = [...groups.values()].map(row => {
+        if (dimension === "company") {
+            const p = profiles.get(row.key);
+            row.phones = p.qty.iPhone || 0;
+            row.orders = p.phoneOrders.size;
+        }
+        return finish(row, factor);
+    });
     rows.sort((a, b) => {
         if (dimension === "rep" && (a.key === "Unassigned" || b.key === "Unassigned")) {
             return a.key === "Unassigned" ? 1 : -1;
@@ -141,6 +161,10 @@ export function rank(data, profiles, filters) {
         row.rank = dimension === "rep" && row.key === "Unassigned" ? "—" : index + 1;
         row.width = metric === "last" ? 0 : Math.min(100, Math.max(0, row[metric] * 100 / max));
     });
-    return {rows, total: finish(total, factor), reviews: reviews.size, leads: leads.size,
+    const segments = {};
+    for (const key of ["only", "mixed", "tablet", "check", "repeat", "mac"]) {
+        segments[key] = [...patterns.values()].filter(p => p[key]).length;
+    }
+    return {rows, segments, trend, sectors, total: finish(total, factor), reviews: reviews.size, leads: leads.size,
         missing: missing.size};
 }

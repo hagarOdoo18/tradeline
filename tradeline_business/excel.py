@@ -1,0 +1,167 @@
+"""Format the current browser selection as an Excel report without persisting data."""
+import io
+import json
+
+import xlsxwriter
+from werkzeug.exceptions import BadRequest, Forbidden
+
+from odoo import http
+from odoo.http import content_disposition, request
+
+
+RANK = ["Rank", "Name", "Net sales", "Invoices", "Credits", "Net qty", "Accounts",
+        "Industries", "Top family", "Last sale", "Leading rep"]
+TABLES = {
+    "ranking": ("Rankings", RANK + ["Net iPhones", "iPhone orders"]),
+    "customers": ("Companies", ["Company", "Industry", "Net sales", "Leading rep", "Next step",
+                                "Net iPhones", "iPhone orders", "Last iPhone", "Purchases",
+                                "Company flag", "Saved industry", "Name suggests", "Status",
+                                "Matched words", "Customer ID"]),
+    "reps": ("Sales reps", RANK),
+    "months": ("Months", ["Month", "Net sales"]),
+    "sectors": ("Industries", ["Industry", "Net sales"]),
+    "families": ("Families", ["Product family", "Net sales"]),
+    "mix": ("Product mix", ["Positive families", "Net sales"]),
+    "lines": ("Invoice lines", ["Date", "Document", "Source", "Type", "Company", "Industry",
+                                "Sales rep", "Branch", "Product", "SKU", "Family", "Raw family",
+                                "Category", "Basis", "Net qty", "Net sales", "Document ID",
+                                "Line ID", "Customer ID"]),
+}
+GREEN = "#007C48"
+INK = "#122A22"
+COLORS = [GREEN, "#54C992", "#506C9B", "#ECAD50", "#9673C0", "#B8C2CA"]
+
+
+def workbook(data):
+    buffer = io.BytesIO()
+    book = xlsxwriter.Workbook(buffer, {"strings_to_formulas": False, "strings_to_urls": False,
+                                        "constant_memory": len(data["lines"]) > 30000})
+    digits = max(0, min(int(data["digits"]), 6))
+    number = "#,##0" + ("." + "0" * digits if digits else "")
+    number += ";[Red](" + number + ");0"
+    title = book.add_format(dict(bold=True, font_size=17, font_color=INK, bottom=2, bottom_color=GREEN))
+    sub = book.add_format(dict(font_color="#51635D", font_size=10))
+    heading = book.add_format(dict(bg_color=INK, font_color="white", bold=True, valign="vcenter"))
+    alert = book.add_format(dict(font_color="#8B4A08", text_wrap=True, valign="vcenter"))
+    big = [book.add_format(dict(bold=True, font_size=14, font_color=GREEN, bg_color="#E7F7EE",
+                                num_format=fmt, align="left", valign="vcenter"))
+           for fmt in (number, "#,##0")]
+    styles = [{kind: book.add_format(dict(bg_color=color, font_color=INK, num_format=fmt,
+                                          valign="vcenter"))
+               for kind, fmt in (("money", number), ("plain", "General"), ("qty", "#,##0.###"))}
+              for color in ("#FFFFFF", "#F1F6F4")]
+    context = f"{data['company']}   /   {data['period']}   /   {data['currency']} before tax"
+
+    def sheet(name, label, last):
+        ws = book.add_worksheet(name)
+        ws.hide_gridlines(2)
+        ws.set_landscape()
+        ws.fit_to_pages(1, 0)
+        ws.set_margins(0.3, 0.3, 0.5, 0.5)
+        ws.set_footer("&LTradeline Business&R&P / &N")
+        ws.set_tab_color(GREEN if name == "Overview" else "#83B5A0")
+        ws.set_column(0, 0, 2)
+        ws.set_row(1, 29)
+        ws.merge_range(1, 1, 1, last, label, title)
+        ws.write_string(2, 1, context, sub)
+        return ws
+
+    main = sheet("Overview", "Tradeline Business   /   Performance", 7)
+    main.set_column(1, 7, 22)
+    main.write_string(3, 1, data["scope"], sub)
+    main.set_row(5, 23)
+    main.write_row(5, 1, ["Net sales", "Companies", "Invoices", "Credits", "iPhone to Mac",
+                         "Needs review", "Line variance"], heading)
+    main.set_row(6, 28)
+    for i, value in enumerate(data["metrics"]):
+        main.write(6, 1 + i, value, big[int(i != 0)])
+    last_line = len(data["lines"]) + 5
+    main.write_formula(6, 7, f"=ROUND(B7-SUM('Invoice lines'!Q6:Q{last_line}),{digits})", big[0],
+                       round(data["metrics"][0] - sum(r[15] for r in data["lines"]), digits))
+    main.set_row(7, 32)
+    main.merge_range(7, 1, 7, 7, data["notes"] or
+                     "Line variance should be zero. Sales follow the selected filters. Buying patterns use the full loaded period.", alert)
+
+    for key, (name, headers) in TABLES.items():
+        rows = data[key]
+        if len(rows) > 1048571:
+            raise BadRequest("Too many lines for Excel. Narrow the date range.")
+        ws = sheet(name, "Tradeline Business   /   " + name, max(len(headers), 3))
+        ws.write_string(3, 1, data["scope"], sub)
+        if key == "customers":
+            ws.write_comment("G5", "iPhone figures and purchases use the full loaded period across sales reps.")
+        ws.freeze_panes(5, 2)
+        ws.repeat_rows(0, 4)
+        ws.set_row(4, 23)
+        ws.write_row(4, 1, headers, heading)
+        for col, label in enumerate(headers, 1):
+            width = max([len(label) + 6, 16] + [len(str(r[col-1])) + 3 for r in rows[:300]])
+            ws.set_column(col, col, min(width, 54))
+        kinds = ["money" if h == "Net sales" else "qty" if h == "Net qty" else "plain" for h in headers]
+        for index, row in enumerate(rows, 5):
+            ws.set_row(index, 19)
+            for col, (v, kind) in enumerate(zip(row, kinds), 1):
+                ws.write(index, col, v, styles[index % 2][kind])
+        if rows:
+            ws.autofilter(4, 1, 4 + len(rows), len(headers))
+            col = headers.index("Net sales") + 1
+            if key != "lines":
+                ws.conditional_format(5, col, 4 + len(rows), col,
+                                      {"type": "data_bar", "bar_color": "#94DEB7"})
+
+    def chart(key, kind, label, cell, limit=None):
+        name = TABLES[key][0]
+        count = min(len(data[key]), limit or len(data[key]))
+        if not count:
+            main.write(cell, label + " · No data", sub)
+            return
+        graph = book.add_chart({"type": kind})
+        options = {"categories": [name, 5, 1, count + 4, 1],
+                   "values": [name, 5, 2, count + 4, 2], "name": "Net sales"}
+        if kind == "line":
+            options.update(line={"color": GREEN, "width": 2.5},
+                           marker={"type": "circle", "size": 4, "fill": {"color": GREEN}})
+        elif kind == "pie":
+            options.update(points=[{"fill": {"color": c}} for c in COLORS],
+                           data_labels={"percentage": True, "position": "best_fit"})
+        else:
+            options["fill"] = {"color": GREEN}
+        graph.add_series(options)
+        graph.set_title({"name": label, "name_font": {"size": 12, "color": INK}})
+        graph.set_legend({"position": "right"} if kind == "pie" else {"none": True})
+        graph.set_chartarea({"border": {"none": True}})
+        if kind == "bar":
+            graph.set_y_axis({"reverse": True})
+        graph.set_size({"width": 530, "height": 274})
+        main.insert_chart(cell, graph, {"x_offset": 74 if cell.startswith("E") else 0})
+
+    chart("months", "line", "Monthly net sales", "B10")
+    chart("mix", "pie", "Product mix · positive family sales", "E10")
+    chart("sectors", "bar", "Top industries by net sales", "B25", 8)
+    chart("families", "bar", "Top families by net sales", "E25", 8)
+    main.print_area("B2:H40")
+    main.fit_to_pages(1, 1)
+    book.close()
+    return buffer.getvalue()
+
+
+class BusinessExport(http.Controller):
+    @http.route("/tradeline_business/excel", type="http", auth="user", methods=["POST"])
+    def export_excel(self, snapshot, **kwargs):
+        if not request.env.user.has_group("tradeline_executive_pocket_dashboard.group_exec_admin"):
+            raise Forbidden()
+        try:
+            data = json.load(snapshot)
+            if not data["lines"] or len(data["metrics"]) != 6:
+                raise ValueError()
+            for key, (_, headers) in TABLES.items():
+                if any(len(row) != len(headers) for row in data[key]):
+                    raise ValueError()
+            content = workbook(data)
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
+            raise BadRequest("Invalid report selection.") from exc
+        return request.make_response(content, headers=[
+            ("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+            ("Content-Disposition", content_disposition("Tradeline Business.xlsx")),
+            ("Cache-Control", "no-store"),
+        ])

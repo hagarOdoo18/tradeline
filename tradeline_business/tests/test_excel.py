@@ -1,0 +1,27 @@
+from io import BytesIO
+from zipfile import ZipFile
+from xml.etree import ElementTree
+
+from odoo.tests.common import TransactionCase, tagged
+
+from ..excel import workbook
+
+
+@tagged("post_install", "-at_install")
+class BusinessExcelTest(TransactionCase):
+    def test_export(self):
+        data = dict(
+            digits=2, company="Test", currency="EGP", period="2025", scope="Companies", notes="",
+            metrics=[50, 1, 1, 0, 1, 0],
+            ranking=[[1, "=1+2", 50, 1, 0, 1, 1, 1, "iPhone", "2025-02-03", "A", 1, 1]],
+            customers=[], reps=[], months=[["2025-02", 50]], sectors=[["Education", 50]],
+            families=[["iPhone", 50]], mix=[["iPhone", 50]], lines=[[""] * 15 + [50, 1, 2, "p1"]],
+        )
+        with ZipFile(BytesIO(workbook(data))) as archive:
+            charts = [name for name in archive.namelist() if name.startswith("xl/charts/chart")]
+            self.assertEqual(len(charts), 4)
+            summary = ElementTree.fromstring(archive.read("xl/worksheets/sheet1.xml"))
+            self.assertEqual(float(summary.find(".//{*}c[@r='H7']/{*}v").text), 0)
+            self.assertIn(b"=1+2", archive.read("xl/sharedStrings.xml"))
+            self.assertNotIn(b"<f>", archive.read("xl/worksheets/sheet2.xml"))
+            self.assertIn(b"autoFilter", archive.read("xl/worksheets/sheet9.xml"))
