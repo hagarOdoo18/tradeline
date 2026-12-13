@@ -1,6 +1,6 @@
 # Tradeline Business
 
-Install `tradeline_business` on Odoo 18. Open Tradeline Business as an Executive Dashboard Admin with invoice, contact, product, sales rep and archive read access. Record rules stay in force. Refresh after corrections to customer records.
+Install `tradeline_business` on Odoo 18. Open Tradeline Business as the Administrator account (base.user_admin) with invoice, contact, product, sales rep and archive read access. Record rules stay in force. Refresh after corrections to customer records.
 
 ## Review an industry
 
@@ -35,4 +35,4 @@ Export Excel downloads a snapshot of the selected results via an authenticated P
 
 Open Companies and expand a warning, or select Needs review. Check the linked documents with View invoices and credits. Open an invoice number to inspect the original. Choose Review industry to select an active Odoo industry, then confirm the update. To clear a false alarm, verify the existing value. Verified by staff filters decisions for the current company. Name changes and different saved industry IDs invalidate the displayed verification. A possible individual still requires a separate company-type check.
 
-Only executive dashboard admins with customer write access can confirm or change a saved industry. The customer industry is shared across reporting periods. The log captures reviewer, timestamp, previous value and selection. Historical invoices and archive rows remain unchanged. A customer or review change while the editor is open requires a refresh. Unlinked records must be linked before editing.
+Only the Administrator account with customer write access can confirm or change a saved industry. The customer industry is shared across reporting periods. The log captures reviewer, timestamp, previous value and selection. Historical invoices and archive rows remain unchanged. A customer or review change while the editor is open requires a refresh. Unlinked records must be linked before editing.

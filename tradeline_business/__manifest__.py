@@ -1,10 +1,10 @@
 {
     "name": "Tradeline Business",
-    "version": "18.0.1.3.0",
+    "version": "18.0.1.4.0",
     "license": "LGPL-3",
-    "depends": ["tradeline_executive_pocket_dashboard", "legacy_invoice_archive"],
+    "depends": ["web", "accounting_customization", "legacy_invoice_archive"],
     "application": True,
-    "auto_install": True,
+    "auto_install": False,
     "data": ["menu.xml"],
     "assets": {"web.assets_backend": ["tradeline_business/static/src/*"]},
 }

@@ -1,7 +1,7 @@
 {
     "name": "Tradeline Customer Intelligence",
     "summary": "Product, customer, bundle and launch intelligence for Tradeline executives",
-    "version": "18.0.1.3.32",
+    "version": "18.0.1.3.33",
     "category": "Sales/CRM",
     "author": "Tradeline",
     "license": "LGPL-3",
@@ -12,6 +12,7 @@
         "legacy_invoice_archive",
         "legacy_invoice_lines",
         "legacy_current_product_comparison",
+        "tradeline_business",
     ],
     "data": [
         "security/security.xml",

@@ -2,7 +2,7 @@ from collections import defaultdict
 from datetime import date
 
 from odoo import api, fields, models, _
-from odoo.exceptions import AccessError, ValidationError
+from odoo.exceptions import ValidationError
 from odoo.osv import expression
 
 from .industry import classify
@@ -43,14 +43,13 @@ class BusinessDashboard(models.AbstractModel):
 
     @api.model
     def report(self, start, end):
-        if not self.env.user.has_group("tradeline_executive_pocket_dashboard.group_exec_admin"):
-            raise AccessError(_("Executive Dashboard Admin access required."))
+        self._check_reviewer()
         start, end = fields.Date.to_date(start), fields.Date.to_date(end)
         if not start or not end or not date(2025, 1, 1) <= start <= end <= fields.Date.context_today(self):
             raise ValidationError(_("Select dates between January 2025 and today."))
         company = self.env.company
         currency = company.currency_id
-        branches = self.env.user.branch_ids
+        branches = getattr(self.env.user, "branch_ids", False)
         customers, docs, notes = {}, [], []
         incomplete = False
         excluded_keys = set()
@@ -205,5 +204,5 @@ class BusinessDashboard(models.AbstractModel):
                              number=(record.number if old else record.name) or str(record.id),
                              date=fields.Date.to_string(record.invoice_date), refund=refund,
                              rep=rep or "", code=str(code or ""), repId=rep_id or 0,
-                             branch=(record.source_team_name if old else record.branch_id.name) or "",
+                             branch=(record.source_team_name if old else (record.branch_id.name if "branch_id" in record._fields else "")) or "",
                              net=currency.round(total), mismatch=mismatch, items=products))

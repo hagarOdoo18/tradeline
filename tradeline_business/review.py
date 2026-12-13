@@ -19,9 +19,13 @@ class IndustryReview(models.Model):
 class ReviewService(models.AbstractModel):
     _inherit = "tradeline.business.dashboard"
 
+    def _is_administrator(self):
+        admin = self.env.ref("base.user_admin", raise_if_not_found=False)
+        return bool(admin and self.env.uid == admin.id)
+
     def _check_reviewer(self):
-        if not self.env.user.has_group("tradeline_executive_pocket_dashboard.group_exec_admin"):
-            raise AccessError(_("Executive Dashboard Admin access required."))
+        if not self._is_administrator():
+            raise AccessError(_("Only the Administrator account can access Tradeline Business."))
 
     def _decisions(self, ids):
         # No public create/write ACL on the audit log. Limit reads to already visible accounts.
@@ -85,3 +89,17 @@ class ReviewService(models.AbstractModel):
             company_id=self.env.company.id, partner_id=partner.id, reviewer_id=self.env.uid,
             customer_name=partner.name, previous=previous, industry_id=industry.id, chosen=industry.name))
         return True
+
+
+class BusinessMenu(models.Model):
+    _inherit = "ir.ui.menu"
+
+    @api.model
+    def _visible_menu_ids(self, debug=False):
+        visible = super()._visible_menu_ids(debug=debug)
+        if self.env["tradeline.business.dashboard"]._is_administrator():
+            return visible
+        # Core caches by group membership. Filter the returned set by identity without mutating it.
+        hidden = [self.env.ref("tradeline_business." + name, raise_if_not_found=False)
+                  for name in ("business_root", "business_report")]
+        return visible.difference(menu.id for menu in hidden if menu)

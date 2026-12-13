@@ -4,10 +4,14 @@ from odoo.tests.common import TransactionCase, tagged
 
 @tagged("post_install", "-at_install")
 class BusinessReportTest(TransactionCase):
+    def setUp(self):
+        super().setUp()
+        self.admin = self.env.ref("base.user_admin")
+        self.admin.groups_id = [Command.link(self.env.ref("account.group_account_readonly").id)]
+        self.service = self.env["tradeline.business.dashboard"].with_user(self.admin)
+
     def test_sources(self):
         self.env.company.name = "Tradeline QA"
-        self.env.user.groups_id = [Command.link(self.env.ref(
-            "tradeline_executive_pocket_dashboard.group_exec_admin").id)]
         customer = self.env["res.partner"].create({"name": "River School", "is_company": True})
         product = self.env["product.product"].create({"name": "iPhone 16", "type": "consu"})
         archive = self.env["legacy.invoice"]
@@ -17,7 +21,7 @@ class BusinessReportTest(TransactionCase):
         ], 1):
             invoice = archive.create({
                 "source_db": "qa", "source_id": i, "partner_id": customer.id,
-                "source_team_name": self.env.user.branch_ids[:1].name,
+                "source_team_name": self.admin.branch_ids[:1].name if "branch_ids" in self.admin._fields else False,
                 "source_partner_name": customer.name, "source_partner_type": "company",
                 "invoice_date": "2025-12-31", "amount_untaxed": 100 if i == 1 else 20,
                 "state": state, "invoice_type": kind, "number": ("XPRS" if i == 4 else "TL") + str(i),
@@ -36,7 +40,7 @@ class BusinessReportTest(TransactionCase):
                 })],
             })
             move.action_post()
-        result = self.env["tradeline.business.dashboard"].report("2025-01-01", "2026-01-31")
+        result = self.service.report("2025-01-01", "2026-01-31")
         key = f"p{customer.id}"
         docs = [doc for doc in result["docs"] if doc["customer"] == key]
         self.assertEqual(result["customers"][key]["industry"], "Education")
@@ -47,17 +51,15 @@ class BusinessReportTest(TransactionCase):
 
     def test_unlinked_archive_and_currency(self):
         self.env.company.name = "Tradeline QA"
-        self.env.user.groups_id = [Command.link(self.env.ref(
-            "tradeline_executive_pocket_dashboard.group_exec_admin").id)]
         for i, currency in enumerate([self.env.company.currency_id.name, "OTHER"], 501):
             self.env["legacy.invoice"].create({
                 "source_db": "qa", "source_id": i, "source_partner_id": 555,
-                "source_team_name": self.env.user.branch_ids[:1].name,
+                "source_team_name": self.admin.branch_ids[:1].name if "branch_ids" in self.admin._fields else False,
                 "source_partner_name": "Academy LLC", "source_partner_type": "person",
                 "invoice_date": "2025-12-15", "amount_untaxed": 123,
                 "state": "open", "invoice_type": "out_invoice", "source_currency_name": currency,
             })
-        result = self.env["tradeline.business.dashboard"].report("2025-12-01", "2025-12-31")
+        result = self.service.report("2025-12-01", "2025-12-31")
         key = "legacy:qa:555"
         account = result["customers"][key]
         self.assertTrue(account["candidate"])
@@ -69,9 +71,7 @@ class BusinessReportTest(TransactionCase):
 
     def test_classification_review(self):
         from odoo.exceptions import AccessError, ValidationError
-        self.env.user.groups_id = [Command.link(self.env.ref(
-            "tradeline_executive_pocket_dashboard.group_exec_admin").id)]
-        service = self.env["tradeline.business.dashboard"]
+        service = self.service
         partner = self.env["res.partner"].create({"name": "North Bank", "is_company": True})
         industry = self.env["res.partner.industry"].create({"name": "Retail QA"})
         args = (partner.id, industry.id, False, 0, partner.name)
@@ -86,7 +86,26 @@ class BusinessReportTest(TransactionCase):
         service._annotate_reviews({"account": customer})
         self.assertEqual(customer["status"], "Verified")
         self.assertFalse(customer["review"])
-        self.assertEqual(customer["audit"]["by"], self.env.user.name)
+        self.assertEqual(customer["audit"]["by"], self.admin.name)
         service.review_industry(partner.id, industry.id, industry.id, customer["decision"], partner.name)
         with self.assertRaises(ValidationError):
             service.review_industry(partner.id, industry.id, industry.id, customer["decision"], partner.name)
+
+    def test_only_designated_administrator(self):
+        from odoo.exceptions import AccessError
+        from odoo.tests.common import new_test_user
+        other = new_test_user(self.env, login="business_other_admin", groups="base.group_system")
+        service = self.service.with_user(other)
+        menu = self.env.ref("tradeline_business.business_root")
+        self.assertTrue(self.service._is_administrator())
+        self.assertFalse(service._is_administrator())
+        self.assertIn(menu.id, menu.with_user(self.admin)._visible_menu_ids())
+        self.assertNotIn(menu.id, menu.with_user(other)._visible_menu_ids(debug=True))
+        self.assertNotIn(menu.id, menu.with_user(other)._visible_menu_ids())
+        self.assertIn(menu.id, menu.with_user(self.admin)._visible_menu_ids())
+        with self.assertRaises(AccessError):
+            service.report("2025-01-01", "2025-01-31")
+        with self.assertRaises(AccessError):
+            service.review_choices(self.admin.partner_id.id)
+        with self.assertRaises(AccessError):
+            service.review_industry(self.admin.partner_id.id, 1, False, 0, "Admin")
