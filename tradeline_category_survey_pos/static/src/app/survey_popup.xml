@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates id="template" xml:space="preserve">
+
+    <t t-name="tradeline_category_survey_pos.CategorySurveyPopup">
+        <Dialog title="props.title" size="'md'">
+            <div class="category-survey-popup">
+                <div class="mb-3">
+                    <label class="fw-bold d-block mb-1">
+                        1. Have you used a Mac before?
+                    </label>
+                    <div class="btn-group" role="group">
+                        <input type="radio" class="btn-check" id="used_mac_yes"
+                               value="yes" t-model="state.used_mac_before"/>
+                        <label class="btn btn-outline-primary" for="used_mac_yes">Yes</label>
+                        <input type="radio" class="btn-check" id="used_mac_no"
+                               value="no" t-model="state.used_mac_before"/>
+                        <label class="btn btn-outline-primary" for="used_mac_no">No</label>
+                    </div>
+                </div>
+
+                <div class="mb-3">
+                    <label class="fw-bold d-block mb-1">
+                        2. Will you be using the Mac for business?
+                    </label>
+                    <div class="btn-group" role="group">
+                        <input type="radio" class="btn-check" id="business_yes"
+                               value="yes" t-model="state.use_for_business"/>
+                        <label class="btn btn-outline-primary" for="business_yes">Yes</label>
+                        <input type="radio" class="btn-check" id="business_no"
+                               value="no" t-model="state.use_for_business"/>
+                        <label class="btn btn-outline-primary" for="business_no">No</label>
+                    </div>
+                </div>
+
+                <div class="mb-3" t-if="isBusiness">
+                    <label class="fw-bold d-block mb-1" for="company_name">
+                        3. What is your company name?
+                    </label>
+                    <input type="text" id="company_name"
+                           class="form-control form-control-lg"
+                           t-model="state.customer_company_name"
+                           placeholder="Company name"/>
+                </div>
+            </div>
+            <t t-set-slot="footer">
+                <button class="btn btn-primary btn-lg o-default-button"
+                        t-att-disabled="!isValid" t-on-click="confirm">
+                    Confirm
+                </button>
+                <button class="btn btn-secondary btn-lg o-default-button"
+                        t-on-click="cancel">
+                    Cancel
+                </button>
+            </t>
+        </Dialog>
+    </t>
+
+</templates>

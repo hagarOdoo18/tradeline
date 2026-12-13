@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_category_survey_wizard_form" model="ir.ui.view">
+        <field name="name">tradeline.category.survey.wizard.form</field>
+        <field name="model">tradeline.category.survey.wizard</field>
+        <field name="arch" type="xml">
+            <form string="Device Information">
+                <sheet>
+                    <group>
+                        <field name="sale_order_id" invisible="1"/>
+                        <field name="partner_id"/>
+                    </group>
+                    <group string="Device Information">
+                        <field name="used_mac_before" widget="radio"
+                               options="{'horizontal': true}"/>
+                        <field name="use_for_business" widget="radio"
+                               options="{'horizontal': true}"/>
+                        <field name="customer_company_name"
+                               invisible="use_for_business != 'yes'"
+                               required="use_for_business == 'yes'"/>
+                    </group>
+                </sheet>
+                <footer>
+                    <button name="action_submit" type="object"
+                            string="Submit &amp; Confirm" class="btn-primary"/>
+                    <button string="Cancel" class="btn-secondary" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+</odoo>

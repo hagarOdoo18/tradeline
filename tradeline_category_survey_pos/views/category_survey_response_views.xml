@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Show the POS order link in the response list -->
+    <record id="view_category_survey_response_list_pos" model="ir.ui.view">
+        <field name="name">category.survey.response.list.pos</field>
+        <field name="model">tradeline.category.survey.response</field>
+        <field name="inherit_id"
+               ref="tradeline_category_survey.view_category_survey_response_list"/>
+        <field name="arch" type="xml">
+            <field name="partner_id" position="after">
+                <field name="pos_order_id" optional="show"/>
+            </field>
+        </field>
+    </record>
+
+    <!-- Source filters in the response search view -->
+    <record id="view_category_survey_response_search_pos" model="ir.ui.view">
+        <field name="name">category.survey.response.search.pos</field>
+        <field name="model">tradeline.category.survey.response</field>
+        <field name="inherit_id"
+               ref="tradeline_category_survey.view_category_survey_response_search"/>
+        <field name="arch" type="xml">
+            <filter name="business_yes" position="after">
+                <separator/>
+                <filter name="source_sale" string="Sale Orders"
+                        domain="[('sale_order_id', '!=', False)]"/>
+                <filter name="source_pos" string="POS Orders"
+                        domain="[('pos_order_id', '!=', False)]"/>
+            </filter>
+        </field>
+    </record>
+</odoo>
