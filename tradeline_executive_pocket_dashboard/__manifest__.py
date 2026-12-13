@@ -2,7 +2,7 @@
 {
     "name": "Tradeline Executive Pocket Dashboard",
     "summary": "Standalone executive dashboard with granular drilldowns and live FX watch",
-    "version": "18.0.1.6.0",
+    "version": "18.0.1.6.1",
     "category": "Reporting",
     "author": "Tradeline",
     "license": "LGPL-3",
@@ -15,6 +15,7 @@
         "mail",
         "branch_account_report",
         "accounting_customization",
+        "tradeline_business",
     ],
     "data": [
         "security/security.xml",
