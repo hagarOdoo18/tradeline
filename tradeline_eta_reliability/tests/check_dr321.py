@@ -58,6 +58,19 @@ class ReviewTests(unittest.TestCase):
                 self.credit = dict(self.credit, **change)
                 self.state()
 
+    def test_archived_attempt_requires_exact_receipt_and_hash(self):
+        import hashlib
+        import json
+        old = dict(self.credit, internalID='credit')
+        receipt = dict(uuid='uid', status='Invalid', internalId='credit', document=json.dumps(old))
+        payload = json.dumps({'documents': [old]}, ensure_ascii=False, separators=(',', ':')).encode()
+        digest = hashlib.sha256(payload).hexdigest()
+        verify = review.verified_attempt
+        self.assertEqual(verify(receipt, receipt, digest, 'credit', 'uid'), old)
+        for change in (dict(uuid='other'), dict(status='Valid'), dict(internalId='other'), dict(document={})):
+            self.assertIsNone(verify(receipt, dict(receipt, **change), digest, 'credit', 'uid'))
+        self.assertIsNone(verify(receipt, receipt, 'mismatch', 'credit', 'uid'))
+
     def test_native_transport_signer_and_delegation(self):
         tree = ast.parse((MODELS / 'account_edi_format.py').read_text())
         ns = {'_': lambda s: s, 'UserError': ValueError}
