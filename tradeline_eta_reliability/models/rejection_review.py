@@ -36,3 +36,20 @@ def rejection_state(details, reference, invoice, credit, now):
     if requested and requested <= now and deadline and now < deadline and not declined:
         return 'pending'
     return 'blocked'
+
+
+def verified_attempt(receipt, archive, digest, number, uuid):
+    import hashlib
+
+    def document(r):
+        data = r.get('document')
+        return json.loads(data) if isinstance(data, str) else data
+
+    if any(r.get('uuid') != uuid or r.get('status') != 'Invalid' or r.get('internalId') != number
+           for r in (receipt, archive)):
+        return None
+    old = document(receipt)
+    if not isinstance(old, dict) or old.get('internalID') != number or old != document(archive):
+        return None
+    payload = json.dumps({'documents': [old]}, ensure_ascii=False, separators=(',', ':')).encode()
+    return old if hashlib.sha256(payload).hexdigest() == digest else None
