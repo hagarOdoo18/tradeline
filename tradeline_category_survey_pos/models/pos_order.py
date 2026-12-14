@@ -23,7 +23,6 @@ class PosOrder(models.Model):
         string="Survey Company Name",
     )
 
-
     @api.model_create_multi
     def create(self, vals_list):
         orders = super().create(vals_list)
