@@ -6,7 +6,7 @@ from odoo import api, fields, models, _
 from odoo.exceptions import ValidationError
 from odoo.osv import expression
 
-from .industry import classify, has_signal
+from .industry import classify, has_signal, tag_industry
 from .products import family_for
 
 
@@ -117,7 +117,8 @@ class BusinessDashboard(models.AbstractModel):
             customer["partial"] = key in excluded_keys or not customer["partner"]
             aliases = customer.pop("aliases")
             info = classify(customer["name"], customer["company"] or "Business" in customer["types"],
-                            customer["saved"], sorted(aliases))
+                            customer["saved"], sorted(aliases),
+                            account_key=key if company.name.strip().casefold() == "tradeline" else None)
             customer.update(info, aliases=sorted(aliases))
             customer["review"] |= customer["typeConflict"]
         self._annotate_reviews(customers)
@@ -139,7 +140,11 @@ class BusinessDashboard(models.AbstractModel):
             else:
                 mapping = {key: key for key in ids}
             roots = partners.search_fetch([("id", "in", list(set(mapping.values())))],
-                                          ["name", "is_company", "industry_id"])
+                                          ["name", "is_company"])
+            tagged = roots.with_context(active_test=True, lang="en_US")
+            tagged.mapped("category_id").fetch(["name", "active"])
+            snapshots = {p.id: self._tag_snapshot(p) for p in tagged if p.category_id}
+            sectors = {pid: tag_industry(label for _, label in tags) for pid, tags in snapshots.items()}
             roots_by_id = {p.id: p for p in roots}
             parents = {key: roots_by_id.get(value) for key, value in mapping.items()}
             selected = {}
@@ -154,7 +159,7 @@ class BusinessDashboard(models.AbstractModel):
                 corporate = kind in ("company", "business")
                 individual = kind in ("person", "individual")
                 archived = old and corporate
-                saved = partner.industry_id.name if partner else ""
+                saved = sectors.get(partner.id, "") if partner else ""
                 key = f"p{partner.id}" if partner else archive_key(
                     row["source_db"], row["source_partner_id"], row["id"])
                 if key not in customers and not (company or corporate or saved or eligible(name, alias)):
@@ -162,7 +167,7 @@ class BusinessDashboard(models.AbstractModel):
                 if key not in customers:
                     customers[key] = dict(
                         name=name, partner=partner.id if partner else False, saved=saved,
-                        industryId=partner.industry_id.id if partner else False,
+                        tagSnapshot=snapshots.get(partner.id, []) if partner else [],
                         archiveInvoice=False if partner else row["id"],
                         company=company, archived=False, aliases=set(), types=set(),
                         size=getattr(partner, "company_size", False) or "",

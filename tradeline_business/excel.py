@@ -15,10 +15,10 @@ TABLES = {
     "ranking": ("Rankings", RANK + ["Net iPhones", "iPhone orders"]),
     "customers": ("Companies", ["Company", "Industry", "Net sales", "Leading rep", "Next step",
                                 "Net iPhones", "iPhone orders", "Last iPhone", "Purchases",
-                                "Company flag", "Saved industry", "Name suggests", "Status",
-                                "Matched words", "Customer ID", "Reviewed by", "Reviewed at (UTC)",
+                                "Company flag", "Odoo industry (tags)", "Suggested industry", "Status",
+                                "Evidence", "Customer ID", "Reviewed by", "Reviewed at (UTC)",
                                 "Previous industry", "Verified industry", "Classified by", "Comparison",
-                                "Invoice customer type", "Type discrepancy", "Public source"]),
+                                "Invoice customer type", "Type discrepancy", "Public source", "Confidence", "Odoo tags"]),
     "reps": ("Sales reps", RANK),
     "months": ("Months", ["Month", "Net sales"]),
     "sectors": ("Industries", ["Industry", "Net sales"]),
@@ -106,6 +106,13 @@ def workbook(data):
                 ws.write(index, col, v, styles[index % 2][kind])
         if rows:
             ws.autofilter(4, 1, 4 + len(rows), len(headers))
+            if key == "customers":
+                status_col = headers.index("Status") + 1
+                amber = book.add_format({"bg_color": "#FFF0CD", "font_color": "#804300", "bold": True})
+                for status in ("Tentative", "Tagged"):
+                    ws.conditional_format(5, status_col, 4 + len(rows), status_col, {
+                        "type": "cell", "criteria": "==", "value": f'"{status}"', "format": amber,
+                    })
             col = headers.index("Net sales") + 1
             if key != "lines":
                 ws.conditional_format(5, col, 4 + len(rows), col,
@@ -158,8 +165,8 @@ class BusinessExport(http.Controller):
                 raise ValueError()
             # Support open tabs from before the review and comparison columns.
             for row in data["customers"]:
-                if len(row) in (15, 19, 23):
-                    row.extend([""] * (24 - len(row)))
+                if len(row) in (15, 19, 23, 24, 25):
+                    row.extend([""] * (len(TABLES["customers"][1]) - len(row)))
             for row in data["lines"]:
                 if len(row) == 19:
                     row.append("")

@@ -81,3 +81,61 @@ class TestIndustry(unittest.TestCase):
         self.assertEqual(held["industry"], "Unclassified")
         self.assertTrue(held["review"])
         self.assertEqual(classify("شركة العاشر للصناعات الهندسية", True, "")["industry"], "Engineering")
+
+    def test_reviewed_account_scope_and_status(self):
+        from hashlib import sha256
+        from unittest.mock import patch
+        from ..industry import ACCOUNT_RESEARCH, normalize
+
+        key, name = "p123", "Example Unit"
+        digest = sha256((key + "\0" + normalize(name)).encode()).hexdigest()
+        for decision in ("Tentative", "Proposed"):
+            entry = ("Retail", decision, "Medium", "Name judgment", "Test", "")
+            with patch.dict(ACCOUNT_RESEARCH, {digest: entry}):
+                row = classify(name, True, "Retail", account_key=key)
+                self.assertEqual(row["status"], decision)
+                self.assertEqual(row["hints"], "Retail")
+                if decision == "Tentative":
+                    self.assertEqual(row["industry"], "Retail")
+                    self.assertEqual(row["comparison"], "Match")
+                    self.assertTrue(row["review"])
+                else:
+                    self.assertEqual(row["industry"], "Retail")
+                    self.assertEqual(row["comparison"], "Match")
+                for other_name, other_key in [(name, "p124"), ("Renamed", key), (name, None)]:
+                    self.assertEqual(classify(other_name, True, "", account_key=other_key)["industry"],
+                                     "Unclassified")
+                self.assertIsNone(classify(name, False, "", account_key=key))
+
+    def test_account_research_integrity(self):
+        from collections import Counter
+        from ..industry import ACCOUNT_RESEARCH, SECTORS
+        totals = Counter()
+        for digest, (sector, decision, confidence, method, reason, url) in ACCOUNT_RESEARCH.items():
+            self.assertRegex(digest, r"^[a-f0-9]{64}$")
+            self.assertIn(sector, SECTORS)
+            self.assertIn(confidence, {"High", "Medium", "Low"})
+            self.assertTrue(method and reason)
+            self.assertTrue(not url or url.startswith("https://"))
+            totals[decision] += 1
+        self.assertEqual(totals, {"Proposed": 939, "Tentative": 188})
+
+    def test_tag_comparison(self):
+        from ..industry import apply_tags, tag_sector
+        def check(tags, saved="", industry="Unclassified", conflict=False):
+            c = dict(tags=tags, industry=industry, saved=saved, company=True, typeConflict=conflict,
+                     status="Proposed", origin="Research", comparison="Missing in Odoo")
+            apply_tags(c)
+            self.assertEqual(c["saved"], " | ".join(sorted({tag_sector(t) for t in tags} - {None})))
+            return c
+
+        self.assertEqual(check(["Retail"], industry="Retail")["comparison"], "Match")
+        self.assertEqual(check(["Retail"], industry="Media")["comparison"], "Different")
+        self.assertEqual(check(["Retail", "Media"])["comparison"], "Tag conflict")
+        self.assertEqual(check(["Retail"], "Media", "Retail")["comparison"], "Match")
+        self.assertEqual(check([], "Retail", "Retail")["comparison"], "Missing in Odoo")
+        self.assertEqual(check(["Supplier (B2B)", "B2B Or SMB"])["industry"], "Unclassified")
+        self.assertEqual(check(["Retail"], conflict=True)["industry"], "Unclassified")
+        tag = check(["Computer services", "System intergartor"])
+        self.assertEqual((tag["industry"], tag["comparison"]), ("Technology", "Tag only"))
+        self.assertTrue(tag["review"])

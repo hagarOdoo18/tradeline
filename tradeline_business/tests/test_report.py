@@ -115,52 +115,47 @@ class BusinessReportTest(TransactionCase):
     def test_create_sector_needs_explicit_confirmation(self):
         from odoo.exceptions import ValidationError
         partner = self.env["res.partner"].create({"name": "Hill Works", "is_company": True})
-        args = (partner.id, "local:Business services", False, 0, partner.name, True)
+        tags = self.env["res.partner.category"]
+        tags.search([("name", "=", "Business services")]).write({"active": False})
+        args = (partner.id, "local:Business services", [], 0, partner.name, True)
         with self.assertRaises(ValidationError):
             self.service.review_industry(*args)
-        self.assertFalse(partner.industry_id)
         result = self.service.review_industry(*args, create_sector=True)
         self.assertEqual(result["comparison"], "Match")
-        self.assertEqual(partner.industry_id.name, "Business services")
-
-    def test_local_decision(self):
-        partner = self.env["res.partner"].create({"name": "QA Tech", "is_company": True})
-        result = self.service.review_industry(partner.id, "local:Education", False, 0, partner.name, False)
-        self.assertEqual(result["comparison"], "Missing in Odoo")
-        self.assertEqual(result["industry"], "Education")
+        self.assertEqual(partner.category_id.name, "Business services")
         self.assertFalse(partner.industry_id)
-        other = self.env["res.partner.industry"].create({"name": "Other industry QA"})
-        partner.industry_id = other
-        current = dict(partner=partner.id, name=partner.name, industryId=other.id, saved=other.name, candidate=False)
-        self.service._annotate_reviews({"account": current})
-        self.assertEqual(current["industry"], "Education")
-        self.assertEqual(current["comparison"], "Different")
-        self.assertTrue(current["review"])
 
-    def test_classification_review(self):
+    def test_tag_review(self):
         from odoo.exceptions import AccessError, ValidationError
         service = self.service
         partner = self.env["res.partner"].create({"name": "North Bank", "is_company": True})
-        industry = self.env["res.partner.industry"].create({"name": "Retail QA"})
-        args = (partner.id, industry.id, False, 0, partner.name)
+        partner.industry_id = self.env["res.partner.industry"].create({"name": "Education"})
+        tags = self.env["res.partner.category"]
+        other = tags.create({"name": "Supplier (B2B)"})
+        wrong = tags.create({"name": "Computer services"})
+        partner.category_id = other | wrong
+        snapshot = service._tag_snapshot(partner)
+        args = (partner.id, "local:Education", snapshot, 0, partner.name)
         with self.assertRaises(AccessError):
             service.with_user(self.env.ref("base.public_user")).review_industry(*args)
-        self.assertIn(industry.id, [row["id"] for row in service.review_choices(partner.id)])
-        result = service.review_industry(*args)
+        self.assertIn("local:Education", [row["id"] for row in service.review_choices(partner.id)])
+        local = service.review_industry(*args, sync=False)
+        self.assertEqual(local["comparison"], "Different")
+        self.assertEqual(local["saved"], "Technology")
+        self.assertEqual(partner.category_id, other | wrong)
+        with self.assertRaises(ValidationError):
+            service.review_industry(partner.id, "local:Retail", [], local["decision"], partner.name, True)
+        result = service.review_industry(partner.id, "local:Retail", snapshot, local["decision"],
+                                         partner.name, True, True)
         self.assertEqual(result["status"], "Verified")
-        self.assertEqual(result["industryId"], industry.id)
-        self.assertEqual(result["audit"]["chosen"], industry.name)
-        self.assertEqual(partner.industry_id, industry)
+        self.assertEqual(result["comparison"], "Match")
+        self.assertEqual(result["saved"], "Retail")
+        self.assertEqual(partner.industry_id.name, "Education")
+        self.assertIn(other, partner.category_id)
+        self.assertNotIn(wrong, partner.category_id)
+        self.assertEqual(result["audit"]["by"], self.admin.name)
         with self.assertRaises(ValidationError):
             service.review_industry(*args)
-        customer = dict(partner=partner.id, name=partner.name, industryId=industry.id, candidate=False)
-        service._annotate_reviews({"account": customer})
-        self.assertEqual(customer["status"], "Verified")
-        self.assertFalse(customer["review"])
-        self.assertEqual(customer["audit"]["by"], self.admin.name)
-        service.review_industry(partner.id, industry.id, industry.id, customer["decision"], partner.name)
-        with self.assertRaises(ValidationError):
-            service.review_industry(partner.id, industry.id, industry.id, customer["decision"], partner.name)
 
     def test_only_designated_administrator(self):
         from odoo.exceptions import AccessError
