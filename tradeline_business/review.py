@@ -64,7 +64,7 @@ class ReviewService(models.AbstractModel):
                               previous=decision.previous or "", chosen=decision.chosen)
             if decision.customer_name == c["name"]:
                 comparison = compare(decision.chosen, c.get("saved", decision.chosen))
-                c.update(status="Verified", industry=canonical(decision.chosen), origin="Administrator",
+                c.update(status="Verified", confidence="", industry=canonical(decision.chosen), origin="Administrator",
                          comparison=comparison, review=bool(c["candidate"] or c.get("typeConflict")
                                                             or (c["partner"] and comparison != "Match")))
 

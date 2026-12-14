@@ -4,8 +4,10 @@ from hashlib import sha256
 import unicodedata
 
 if __package__:
+    from .account_research import ACCOUNT_RESEARCH
     from .research import MANUAL_ONLY, PUBLIC_NAMES
 else:  # Standalone classifier checks
+    from account_research import ACCOUNT_RESEARCH
     from research import MANUAL_ONLY, PUBLIC_NAMES
 
 
@@ -85,7 +87,7 @@ def tokens(terms):
 
 
 ALIASES = {
-    "Financial services": {"banking", "finance", "insurance", "banks", "bank", "financial services banking", "بنوك", "البنوك", "خدمات مالية"},
+    "Financial services": {"banking", "finance", "insurance", "finance insurance", "banks", "bank", "financial services banking", "بنوك", "البنوك", "خدمات مالية"},
     "Technology": {"it", "information technology", "computer software", "telecommunications", "information technology and services", "it services", "تكنولوجيا المعلومات"},
     "Healthcare": {"health care", "pharmaceutical", "hospital and health care", "pharmaceuticals", "medical", "الرعاية الصحية"},
     "Education": {"higher education", "education management", "التعليم"},
@@ -208,7 +210,7 @@ def has_signal(name, alias):
     return False
 
 
-SECTORS = sorted(set(RULES) | set(BROAD) | set(BRANDS))
+SECTORS = sorted(set(RULES) | set(BROAD) | set(BRANDS) | {entry[0] for entry in ACCOUNT_RESEARCH.values()})
 CANONICAL = {normalize(name): sector for sector in SECTORS
              for name in ALIASES.get(sector, set()) | {normalize(sector)}}
 
@@ -231,7 +233,7 @@ def compare(industry, saved):
 SOURCES = {normalize(key): value for key, value in PUBLIC_NAMES.items()}
 
 
-def classify(name, company, saved, archive_name=""):
+def classify(name, company, saved, archive_name="", *, account_key=None):
     aliases = [archive_name] if isinstance(archive_name, str) else archive_name
     texts = list(dict.fromkeys(normalize(n) for n in [name, *(aliases or [])] if n))
     legal = next((m.group() for text in texts if (m := LEGAL_RE.search(text))), "")
@@ -259,6 +261,20 @@ def classify(name, company, saved, archive_name=""):
     if not (company or saved or legal or hints):
         return None
     industry = next(iter(hints)) if len(hints) == 1 and not held else "Unclassified"
+    # Restrict this review to the specific account and current billing name.
+    # Administrator decisions are applied last by _annotate_reviews.
+    if account_key and name and company and not (origin == "Approved source" and industry != "Unclassified"):
+        digest = sha256((account_key + "\0" + normalize(name)).encode()).hexdigest()
+        entry = ACCOUNT_RESEARCH.get(digest)
+        if entry:
+            sector, decision, confidence, method, reason, url = entry
+            pending = decision == "Tentative"
+            comparison = compare("Unclassified" if pending else sector, saved)
+            return dict(industry="Pending review" if pending else sector, hints=sector,
+                        status=decision, origin=method, confidence=confidence, evidence=reason,
+                        saved=saved or "", reference=url, candidate=False,
+                        comparison=comparison,
+                        review=pending or comparison != "Match")
     comparison = compare(industry, saved)
     if industry == "Unclassified":
         origin = "Needs research"

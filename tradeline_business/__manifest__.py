@@ -1,6 +1,6 @@
 {
     "name": "Tradeline Business",
-    "version": "18.0.1.6.1",
+    "version": "18.0.1.7.0",
     "license": "LGPL-3",
     "depends": ["web", "accounting_customization", "legacy_invoice_archive"],
     "application": True,

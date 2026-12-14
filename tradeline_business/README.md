@@ -42,3 +42,14 @@ Select a comparison to expand the evidence. Invoices opens matching documents. O
 Correct Tradeline records an Administrator decision for the commercial customer in this operating company. Save for Tradeline only leaves the Odoo customer unchanged. A later Odoo industry change appears as a discrepancy and the local decision continues to drive rankings. A customer rename invalidates that decision. Choose Unclassified to manually classify companies. Saving removes them from the queue. Unlinked archive accounts support local decisions scoped to the original archive customer key. They cannot update an Odoo contact.
 
 Update Odoo asks for confirmation before changing the shared customer field. If a sector does not exist, the dialog explicitly asks to create the industry too. History records reviewer, time, previous Odoo value and chosen sector. These changes apply across report periods. Invoices and archive rows stay unchanged.
+
+## December 2026 account review
+
+For Tradeline business accounts, the backend matches the customer key and normalized
+billing name against a server-side review file. A changed name or different ID falls
+back to ordinary classification. Existing administrator decisions take priority.
+The 936 proposed industries enter rankings. The 181 tentative suggestions contribute
+to net sales under Pending review and stay outside industry reach until confirmed.
+The Unclassified queue remains separate. These are snapshot counts for the 14 December
+export. Live counts can change with invoice scope, customer changes and reviews.
+No contact is updated by loading the report.

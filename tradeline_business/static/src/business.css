@@ -67,6 +67,12 @@
 .tlb .audit button:hover,.tlb .audit .active {background:#e0f7e9;color:#07542e}
 .tlb .audit b {margin-right:4px}
 .tlb .audit button b {margin:0 0 0 6px;color:var(--green)}
+.tlb .tentative,.tlb .audit button.tentative,.tlb td button.tentative {
+    display:inline-block;background:#fff0cd;color:#804300;border:1px solid #e7b95e;
+    border-radius:8px;padding:5px 9px;font-size:13px;font-weight:650;white-space:normal;text-align:left;
+}
+.tlb .audit .tentative b {color:inherit}
+.tlb .audit button.tentative.active,.tlb button.tentative:hover {background:#ffe09c;color:#653400}
 .tlb .audit small {margin:0}
 .tlb .excel {background:var(--green);color:white;border-color:var(--green)}
 .tlb .excel:hover {background:#05532e;color:white}

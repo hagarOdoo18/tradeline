@@ -117,7 +117,8 @@ class BusinessDashboard(models.AbstractModel):
             customer["partial"] = key in excluded_keys or not customer["partner"]
             aliases = customer.pop("aliases")
             info = classify(customer["name"], customer["company"] or "Business" in customer["types"],
-                            customer["saved"], sorted(aliases))
+                            customer["saved"], sorted(aliases),
+                            account_key=key if company.name.strip().casefold() == "tradeline" else None)
             customer.update(info, aliases=sorted(aliases))
             customer["review"] |= customer["typeConflict"]
         self._annotate_reviews(customers)

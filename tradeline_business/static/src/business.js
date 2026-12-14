@@ -216,10 +216,11 @@ class Business extends Component {
         const options = await this.orm.call("tradeline.business.dashboard", "review_choices", [c.partner]);
         if (s.expanded !== row.key || s.revision !== revision) return;
         s.choices = options;
-        const proposed = options.find(o => o.name.toLowerCase() === c.industry.toLowerCase());
+        const target = c.status === "Tentative" ? c.hints : c.industry;
+        const proposed = options.find(o => o.name.toLowerCase() === target.toLowerCase());
         s.selection = c.industry === "Unclassified" ? "" : String(proposed?.id || c.industryId || "");
         s.editor = row.key;
-        if (quick && proposed) this.confirmIndustry(row, true);
+        if (quick && proposed && c.status !== "Tentative") this.confirmIndustry(row, true);
     }
 
     confirmIndustry(row, sync = false) {
@@ -333,7 +334,7 @@ class Business extends Component {
                     return [r.label, c.industry, r.net, r.leadingRep, opportunity(p),
                         p.qty.iPhone || 0, p.phoneOrders.size, p.lastPhone, [...p.bought].join(", "),
                         this.companySource(c), c.saved, c.hints, c.status, c.evidence, r.key,
-                        c.audit?.by || "", c.audit?.date || "", c.audit?.previous || "", c.audit?.chosen || "", c.origin, c.comparison, c.types.join(", "), c.typeConflict ? "Review" : "", c.reference || ""];
+                        c.audit?.by || "", c.audit?.date || "", c.audit?.previous || "", c.audit?.chosen || "", c.origin, c.comparison, c.types.join(", "), c.typeConflict ? "Review" : "", c.reference || "", c.confidence || ""];
                 }),
                 lines:rows("invoice").flatMap(r => r.items.map(i => [
                     r.doc.date, r.label, r.doc.source, r.doc.refund ? "Credit" : "Invoice",
@@ -352,14 +353,14 @@ class Business extends Component {
         const dim = this.s.f.dimension;
         const records = [["Rank", dimensions[dim], "Net " + this.data.currency, "Invoices",
             "Credits", "Net quantity", "Accounts", "Industries", "Leading family", "Latest purchase",
-            "Company flag", "Odoo industry", "Name suggests", "Status", "Customer ID",
-            "Invoice source", "Invoice ID", "Leading rep by net sales", "Start", "End", "Tradeline industry", "Classified by", "Comparison", "Invoice customer type", "Public source"]];
+            "Company flag", "Odoo industry", "Suggested industry", "Status", "Customer ID",
+            "Invoice source", "Invoice ID", "Leading rep by net sales", "Start", "End", "Tradeline industry", "Classified by", "Comparison", "Invoice customer type", "Public source", "Confidence", "Evidence"]];
         for (const r of this.report.rows) {
             const c = ["company", "invoice"].includes(dim) ? r.customer : null;
             const doc = dim === "invoice" ? r.doc : null;
             records.push([r.rank, r.label, r.net, r.count, r.credits, r.units, r.accounts, r.breadth,
                 r.top, r.last, c && this.companySource(c), c?.saved, c?.hints, c?.status,
-                c && r.doc.customer, doc?.source, doc?.id, doc?.keys.rep || r.leadingRep, ...this.dates, c?.industry, c?.origin, c?.comparison, doc?.customerType || c?.types.join(", "), c?.reference]);
+                c && r.doc.customer, doc?.source, doc?.id, doc?.keys.rep || r.leadingRep, ...this.dates, c?.industry, c?.origin, c?.comparison, doc?.customerType || c?.types.join(", "), c?.reference, c?.confidence, c?.evidence]);
         }
         const cell = v => {
             const text = String(v ?? "");

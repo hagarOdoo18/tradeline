@@ -91,3 +91,18 @@ for (const scope of [{}, {source:"Archive"}, {flag:"source"}, {pins:{family:"iPh
     }
 }
 console.log("Independent ranking tables reconcile with standalone reports.");
+
+Object.assign(customers.unclear, {status:"Tentative", industry:"Pending review", hints:"Biotechnology", review:true});
+customers.mixed.status = "Proposed";
+const reviewed = prepare(data);
+const selection = flag => rank(data, reviewed, {dimension:"company", pins:{}, query:"", metric:"net", flag});
+assert.equal(selection("").total.tentative.size, 1);
+assert.equal(selection("").total.proposed.size, 1);
+assert.equal(selection("").total.breadth, 2);
+assert.equal(selection("Tentative").total.breadth, 0);
+assert.equal(selection("Tentative").total.net, 10);
+assert.equal(selection("research").rows.length, 0);
+assert.deepEqual(selection("Proposed").rows.map(r=>r.key), ["mixed"]);
+assert.ok(!selection("auto").rows.some(r=>["mixed","unclear"].includes(r.key)));
+assert.equal(selection("").total.net, 72);
+console.log("Tentative sales reconcile and do not increase industry reach.");
