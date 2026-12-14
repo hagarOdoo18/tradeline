@@ -211,3 +211,64 @@
 .tlb .queueIntro {padding:16px 18px;background:#edf8f2;border-left:4px solid var(--green);border-radius:10px;margin:0 0 18px}
 .tlb .queueIntro b {font-size:16px;color:#12492e}
 .tlb .queueIntro p {margin:4px 0 10px}
+
+.tlb .periods,.tlb .backBar {display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.tlb .periods {align-self:end;background:#e7eeea;border-radius:11px;padding:3px}
+.tlb .periods button {background:transparent;border:none;padding:6px 9px;font-size:12px}
+.tlb .periods button:hover,.tlb .periods button:focus-visible {background:white}
+.tlb .jump,.tlb .backBar button {color:var(--green);font-weight:600}
+.tlb .backBar {justify-content:space-between;margin-bottom:14px;color:var(--muted)}
+.tlb .statIcon,.tlb em.fa {display:inline-grid;place-items:center;border-radius:9px;color:#08774a;background:#e1f5eb;width:30px;height:30px;font-size:15px;margin-right:8px}
+.tlb .statIcon {float:right;margin:0}
+.tlb .metrics button:nth-child(2) i {color:#3463a1;background:#e7f0ff}
+.tlb .metrics button:nth-child(3) i {color:#925806;background:#fff1d9}
+.tlb .metrics .lead {background:linear-gradient(120deg,#10291f,#07553c)}
+.tlb .lead i {background:#ffffff21;color:white}
+.tlb .ring {position:relative}
+.tlb .ringLabel {position:absolute;inset:16%;border-radius:50%;background:white;display:flex;flex-direction:column;justify-content:center;align-items:center;pointer-events:none;font-size:clamp(14px,1.45vw,24px)}
+.tlb .ringLabel small {max-width:87%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
+.tlb .graphs .mix button {min-height:30px}
+.tlb .trendRead {font-size:18px;margin-top:12px;font-variant-numeric:tabular-nums}
+.tlb .trendRead b {color:var(--green);margin-right:6px;font-size:14px}
+.tlb button.sector {display:grid;grid-template-columns:34px minmax(0,1fr) auto;align-items:center;text-align:left;padding:0 0 4px;gap:6px}
+.tlb button.sector span {max-width:100%}
+.tlb button.sector i {left:40px;width:calc((100% - 40px) * var(--ratio))}
+.tlb button.sector:hover,.tlb .mix button:hover {background:#eff8f4;border-radius:8px;text-decoration:none}
+.tlb button:focus-visible,.tlb .trend g:focus-visible {outline:2px solid var(--green);outline-offset:2px}
+@media(max-width:760px){
+ .tlb .periods {grid-column:1/-1;width:100%;justify-content:space-between}
+ .tlb .statIcon {width:22px;height:22px;font-size:12px}
+ .tlb .graphs .mix button {min-height:36px}
+ .tlb .backBar {font-size:12px}
+}
+
+.tlb .audit button.checksToggle {color:var(--green);background:white;border:1px solid var(--rule)}
+.tlb .trendRead small {display:inline}
+.tlb .trendRead span {letter-spacing:-.02em}
+.tlb .metrics strong {font-size:clamp(19px,1.78vw,30px)}
+@media(max-width:760px){
+ .tlb .metrics button {padding:10px}
+ .tlb .metrics strong {font-size:clamp(15px,4.35vw,21px)}
+ .tlb .metrics small {font-size:11px}
+}
+.tlb .reviewNote {white-space:normal;min-width:155px;max-width:260px;font-size:12px}
+
+.tlb .trendWrap {display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px}
+.tlb .scale {display:flex;flex-direction:column;justify-content:space-between;text-align:right;font-size:11px;color:var(--muted);padding:12px 0 23px}
+.tlb .graphs button.movement {display:flex;align-items:center;gap:5px;margin-top:12px;color:var(--muted);flex-wrap:wrap}
+.tlb .movement b {padding:3px 7px;border-radius:6px;background:#e1f5eb;color:#126444}
+.tlb .movement b.down {background:#fff0e7;color:#a43a13}
+.tlb .trend g:focus circle:first-of-type {stroke:#152b23}
+.tlb .metrics button:first-child strong {font-size:clamp(17px,1.5vw,29px)}
+@media(max-width:760px){
+ .tlb .metrics button:first-child strong {font-size:clamp(13px,3.7vw,20px)}
+ .tlb .sub button {min-height:34px}
+ .tlb .trendRead small {display:inline}
+}
+
+.tlb .monthPicker {display:none}
+@media(max-width:760px){
+ .tlb .monthPicker {display:block;margin:8px 0}
+ .tlb .monthPicker label {display:flex;align-items:center;gap:8px;justify-content:space-between}
+ .tlb .monthPicker select {max-width:56%}
+}

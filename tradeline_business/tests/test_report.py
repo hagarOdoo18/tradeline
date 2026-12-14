@@ -157,6 +157,13 @@ class BusinessReportTest(TransactionCase):
         with self.assertRaises(ValidationError):
             service.review_industry(*args)
 
+    def test_resume_access(self):
+        from odoo.exceptions import AccessError
+        self.assertTrue(self.service.can_resume(self.service._report_scope()))
+        self.assertFalse(self.service.can_resume([]))
+        with self.assertRaises(AccessError):
+            self.service.with_user(self.env.ref("base.public_user")).can_resume([])
+
     def test_only_designated_administrator(self):
         from odoo.exceptions import AccessError
         from odoo.tests.common import new_test_user

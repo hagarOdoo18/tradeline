@@ -118,7 +118,15 @@ class TestIndustry(unittest.TestCase):
             self.assertTrue(method and reason)
             self.assertTrue(not url or url.startswith("https://"))
             totals[decision] += 1
-        self.assertEqual(totals, {"Proposed": 939, "Tentative": 188})
+        self.assertEqual(totals, {"Proposed": 954, "Tentative": 195})
+
+    def test_review_queue_notes(self):
+        from ..industry import ACCOUNT_RESEARCH, REVIEW_NOTES
+        self.assertTrue(REVIEW_NOTES.keys().isdisjoint(ACCOUNT_RESEARCH))
+        for digest, (label, note) in REVIEW_NOTES.items():
+            self.assertRegex(digest, r"^[a-f0-9]{64}$")
+            self.assertIn(label, {"Identity needed", "More evidence"})
+            self.assertTrue(note)
 
     def test_tag_comparison(self):
         from ..industry import apply_tags, tag_sector

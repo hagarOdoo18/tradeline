@@ -2,6 +2,12 @@
 
 Install `tradeline_business` on Odoo 18. Open Tradeline Business as the Administrator account (base.user_admin) with invoice, contact, product, sales rep and archive read access. Record rules stay in force. Refresh after corrections to customer records.
 
+## Open and return to a report
+
+Choose This month, 3 months (current month plus two previous months), or Since 2025. Refresh applies custom dates and fetches a new report. Monthly chart comparisons use two complete calendar months and require a positive prior month. Amber points are partial months. The mobile month picker opens matching invoices.
+
+Selecting an industry shows its products. Back restores the previous filters and position. A single report stays in memory in this tab for up to five minutes after loading. Returning checks administrator access and company and branch scope. Opening a contact skips reuse so that edits appear on return. Use Refresh for newer invoices.
+
 ## Compare rankings
 
 All rankings opens the sales rep, industry and company tables together. The same filters apply to all three. Each table has independent ranking controls. Expand the summaries eight entries at a time or open a full table. Select a sales amount to see matching documents, or a company count to see the accounts. Remove a selection chip or use Reset to return to the complete scope.

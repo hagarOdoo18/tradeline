@@ -106,3 +106,12 @@ assert.deepEqual(selection("Proposed").rows.map(r=>r.key), ["mixed"]);
 assert.ok(!selection("auto").rows.some(r=>["mixed","unclear"].includes(r.key)));
 assert.equal(selection("").total.net, 72);
 console.log("Tentative sales reconcile and count toward industry reach.");
+
+const chartData = visuals({
+    trend: new Map([["2026-02", -100], ["2026-03", 200]]),
+    sectors: new Map(), total: {mix: new Map()},
+}, ["2026-01-02", "2026-04-15"], 2, "Odoo");
+assert.deepEqual(chartData.months.map(m => m.complete), [false, true, true, false]);
+assert.equal(chartData.low, -1);
+assert.equal(chartData.high, 2);
+assert.ok(chartData.months[1].y > chartData.zero && chartData.months[2].y < chartData.zero);
