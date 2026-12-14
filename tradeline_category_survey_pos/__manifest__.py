@@ -29,9 +29,11 @@ same reporting model used by the sale-order flow.
     ],
     "assets": {
         "point_of_sale._assets_pos": [
-            "tradeline_category_survey_pos/static/src/js/pos_store.js",
             "tradeline_category_survey_pos/static/src/app/survey_popup.js",
             "tradeline_category_survey_pos/static/src/app/survey_popup.xml",
+            "tradeline_category_survey_pos/static/src/js/pos_store.js",
+            "tradeline_category_survey_pos/static/src/js/control_buttons.js",
+            "tradeline_category_survey_pos/static/src/xml/control_buttons.xml",
         ],
     },
     "installable": True,

@@ -2,15 +2,15 @@
 
 import { PosStore } from "@point_of_sale/app/store/pos_store";
 import { patch } from "@web/core/utils/patch";
-import { makeAwaitable } from "@point_of_sale/app/store/make_awaitable_dialog";
-import { CategorySurveyPopup } from "@tradeline_category_survey_pos/app/survey_popup";
+import { AlertDialog } from "@web/core/confirmation_dialog/confirmation_dialog";
+import { _t } from "@web/core/l10n/translation";
 
 patch(PosStore.prototype, {
     /**
-     * Gate the transition to the payment screen: if the current order contains
-     * a product that triggers the category survey and the survey has not been
-     * answered yet, prompt the cashier first. The order only proceeds to the
-     * payment screen once the questions are answered.
+     * Block the transition to the payment screen when the current order
+     * contains a product that triggers the category survey and the survey has
+     * not been answered yet. The survey itself is filled from the Actions menu
+     * (see control_buttons.js); here we only enforce completion.
      */
     async pay() {
         const order = this.get_order();
@@ -19,21 +19,15 @@ patch(PosStore.prototype, {
             this._categorySurveyRequired(order) &&
             !order.survey_used_mac_before
         ) {
-            const payload = await makeAwaitable(
-                this.env.services.dialog,
-                CategorySurveyPopup,
-                {}
-            );
-            if (!payload) {
-                // Cashier cancelled: do not move to the payment screen.
-                return;
-            }
-            order.survey_used_mac_before = payload.used_mac_before;
-            order.survey_use_for_business = payload.use_for_business;
-            order.survey_customer_company_name =
-                payload.use_for_business === "yes"
-                    ? payload.customer_company_name
-                    : false;
+            this.env.services.dialog.add(AlertDialog, {
+                title: _t("Survey required"),
+                body: _t(
+                    "This order contains products that require the Mac device " +
+                        "survey. Please fill it from the Actions menu before " +
+                        "proceeding to payment."
+                ),
+            });
+            return;
         }
         return super.pay(...arguments);
     },

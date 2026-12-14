@@ -11,16 +11,19 @@ export class CategorySurveyPopup extends Component {
         getPayload: Function,
         close: Function,
         title: { type: String, optional: true },
+        defaultValues: { type: Object, optional: true },
     };
     static defaultProps = {
-        title: _t("Device Information"),
+        title: _t("Mac Device Information"),
+        defaultValues: {},
     };
 
     setup() {
+        const defaults = this.props.defaultValues || {};
         this.state = useState({
-            used_mac_before: null,
-            use_for_business: null,
-            customer_company_name: "",
+            used_mac_before: defaults.used_mac_before || null,
+            use_for_business: defaults.use_for_business || null,
+            customer_company_name: defaults.customer_company_name || "",
         });
     }
 
