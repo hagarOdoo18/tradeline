@@ -191,3 +191,14 @@
 .tlb td.title {white-space:normal;min-width:190px;max-width:320px;overflow-wrap:anywhere}
 .tlb td.title .shortcuts button {color:var(--green);font-size:12px;font-weight:550}
 @media(max-width:720px){.tlb td.title {min-width:135px;max-width:160px}}
+.tlb .jumpList {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:16px 0 22px}
+.tlb .jumpList button {color:var(--green);background:#f0f8f4;border-color:#dceee3;padding:6px 12px}
+.tlb .jumpList small {margin-left:auto}
+.tlb .league {border-bottom:1px solid var(--rule);margin-bottom:28px;padding-bottom:18px}
+.tlb [data-board] {scroll-margin-top:16px}
+.tlb .league td {padding-block:10px}
+.tlb .league td:first-child {color:var(--muted)}
+.tlb .league tbody tr:nth-child(-n+3) td:first-child {color:var(--green);font-weight:700}
+.tlb .league footer {margin-top:10px}
+.tlb .league footer small {margin-right:auto}
+@media(max-width:720px){.tlb .jumpList small {width:100%}.tlb .jumpList button {padding:6px 8px}.tlb .league .rankHeader h2{width:100%}}

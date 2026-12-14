@@ -18,7 +18,7 @@ TABLES = {
                                 "Company flag", "Saved industry", "Name suggests", "Status",
                                 "Matched words", "Customer ID", "Reviewed by", "Reviewed at (UTC)",
                                 "Previous industry", "Verified industry", "Classified by", "Comparison",
-                                "Invoice customer type", "Type discrepancy"]),
+                                "Invoice customer type", "Type discrepancy", "Public source"]),
     "reps": ("Sales reps", RANK),
     "months": ("Months", ["Month", "Net sales"]),
     "sectors": ("Industries", ["Industry", "Net sales"]),
@@ -158,8 +158,8 @@ class BusinessExport(http.Controller):
                 raise ValueError()
             # Support open tabs from before the review and comparison columns.
             for row in data["customers"]:
-                if len(row) in (15, 19):
-                    row.extend([""] * (23 - len(row)))
+                if len(row) in (15, 19, 23):
+                    row.extend([""] * (24 - len(row)))
             for row in data["lines"]:
                 if len(row) == 19:
                     row.append("")

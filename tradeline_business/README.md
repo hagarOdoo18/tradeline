@@ -2,11 +2,15 @@
 
 Install `tradeline_business` on Odoo 18. Open Tradeline Business as the Administrator account (base.user_admin) with invoice, contact, product, sales rep and archive read access. Record rules stay in force. Refresh after corrections to customer records.
 
+## Compare rankings
+
+All rankings opens the sales rep, industry and company tables together. The same filters apply to all three. Each table has independent ranking controls. Expand the summaries eight entries at a time or open a full table. Select a sales amount to see matching documents, or a company count to see the accounts. Remove a selection chip or use Reset to return to the complete scope.
+
 ## Review an industry
 
 The default Companies view uses invoice customer type. The 2025 value comes from `source_partner_type`. Odoo stores `company_type` as a related field on the billing contact, so it can change. Explicit individual documents are excluded from business sales even if their parent is a company. A missing type falls back to the commercial customer. Possible businesses shows excluded documents with company signals. Type conflicts pause exclusive buying recommendations.
 
-Rankings use the latest applicable Administrator decision or the local bilingual classifier. It checks specific activity terms, then brands, then broad terms. Each tier requires a single sector. A public brand reference describes the business and does not prove the invoice belongs to it. No customer data is sent to an AI provider. Unknown or conflicting evidence remains open for research. Odoo industry is a comparison field only. Match includes normalized synonyms. Missing in Odoo applies even when Tradeline also needs research. Classification and comparison filters can overlap.
+Rankings use the latest applicable Administrator decision or the local bilingual classifier. It checks whole names against a local directory of public sources, then activity terms, brands and broad descriptions. Longer phrases can resolve competing activity words in a single name. Multiple conflicting directory matches stay open for research. Public sources are estimates and are linked in the company evidence and exported as text in Excel and CSV. A public brand reference describes the business and does not prove the invoice belongs to it. No customer data is sent to an AI provider. Unknown or conflicting evidence remains open for research. Odoo industry is a comparison field only. Match includes normalized synonyms. Missing in Odoo applies even when Tradeline also needs research. Classification and comparison filters can overlap.
 
 ## Build an outreach list
 

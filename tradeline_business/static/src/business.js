@@ -5,7 +5,7 @@ import { download } from "@web/core/network/download";
 import { visuals, groups, opportunity } from "./insights";
 import { registry } from "@web/core/registry";
 import { useService } from "@web/core/utils/hooks";
-import { dimensions, prepare, rank } from "./rankings";
+import { dimensions, prepare, rank, orderRows } from "./rankings";
 
 const defaults = () => ({
     dimension: "company", metric: "net", pins: {}, source: "", query: "",
@@ -27,10 +27,13 @@ class Business extends Component {
         this.opportunity = opportunity;
         this.compact = new Intl.NumberFormat("en", {notation:"compact", maximumFractionDigits:1});
         this.tabs = Object.entries(dimensions);
+        this.panelKeys = ["rep", "industry"];
+        this.panelNames = dimensions;
         this.metrics = {net: "Net sales", breadth: "Industries reached", accounts: "Accounts",
             count: "Invoices", units: "Net quantity", credits: "Credits", last: "Latest purchase"};
         this.s = useState({start: "2025-01-01", end: this.today, busy: true, failure: false, input: "", f: defaults(),
             editor: "", choices: [], selection: "", saving: false,
+            stacked: true, sorts: {rep: "breadth", industry: "net"}, limits: {rep: 8, industry: 8},
             charts: true, filters: false, exporting: false, page: 0, expanded: "", help: false, revision: 0});
         onMounted(() => { this.s.busy = false; this.refresh(); });
         onWillDestroy(() => clearTimeout(this.searchTimer));
@@ -67,11 +70,19 @@ class Business extends Component {
     }
 
     get report() {
-        const signature = JSON.stringify([this.s.revision, this.s.f]);
+        const signature = JSON.stringify([this.s.revision, this.s.f, this.s.stacked]);
         if (signature !== this.signature) {
-            this.cached = rank(this.data, this.profiles, this.s.f);
+            this.cached = rank(this.data, this.profiles, this.s.f, this.s.stacked);
+            this.panelSorts = {};
             this.chart = visuals(this.cached, this.dates, this.data.digits, this.s.f.source);
             this.signature = signature;
+        }
+        for (const dim of Object.keys(this.cached.boards)) {
+            const metric = this.s.sorts[dim];
+            if (this.panelSorts[dim] !== metric) {
+                orderRows(this.cached.boards[dim], dim, metric);
+                this.panelSorts[dim] = metric;
+            }
         }
         return this.cached;
     }
@@ -96,12 +107,15 @@ class Business extends Component {
         clearTimeout(this.searchTimer);
         this.s.input = "";
         this.s.f = defaults();
+        this.s.stacked = true;
+        this.s.sorts = {rep: "breadth", industry: "net"};
         this.s.charts = true;
         this.s.filters = false;
         this.changed();
     }
 
     changed() {
+        this.s.limits = {rep: 8, industry: 8};
         this.s.editor = "";
         this.s.page = 0;
         this.s.expanded = "";
@@ -133,16 +147,26 @@ class Business extends Component {
         this.tab(key === "industry" ? "family" : key === "month" ? "invoice" : "company");
     }
 
+    jumpTo(key) {
+        this.board.el?.querySelector('[data-board="' + key + '"]')?.scrollIntoView({block:"start"});
+    }
+
+    follow(dim, row, next) {
+        this.s.f.pins[dim] = row.key;
+        this.tab(next);
+    }
+
     tab(key) {
+        this.s.stacked = key === "overview";
+        if (this.s.stacked) key = "company";
         this.s.charts = false;
         requestAnimationFrame(() => {
             const el = this.board.el;
-            if (el && window.innerWidth < 900) el.scrollIntoView({block:"start"});
-            const table = el?.querySelector(".scroll");
-            if (table) table.scrollTo(0, 0);
+            if (el) el.scrollIntoView({block:"start"});
+            el?.querySelectorAll(".scroll").forEach(table => table.scrollTo(0, 0));
         });
         this.s.f.dimension = key;
-        this.s.f.metric = key === "rep" ? "breadth" : key === "invoice" ? "last" : "net";
+        this.s.f.metric = this.s.sorts[key] || (key === "invoice" ? "last" : "net");
         this.changed();
     }
 
@@ -266,7 +290,7 @@ class Business extends Component {
         try {
             const f = s.f;
             const report = this.report;
-            const rows = dimension => dimension === f.dimension ? report.rows :
+            const rows = dimension => dimension === f.dimension ? report.rows : report.boards[dimension] ||
                 rank(this.data, this.profiles, {...f, dimension, metric: dimension === "rep" ? "breadth" : "net"}).rows;
             const summary = r => [r.rank, r.label, r.net, r.count, r.credits, r.units, r.accounts,
                 r.breadth, r.top, r.last || "", r.leadingRep];
@@ -292,7 +316,7 @@ class Business extends Component {
                     return [r.label, c.industry, r.net, r.leadingRep, opportunity(p),
                         p.qty.iPhone || 0, p.phoneOrders.size, p.lastPhone, [...p.bought].join(", "),
                         this.companySource(c), c.saved, c.hints, c.status, c.evidence, r.key,
-                        c.audit?.by || "", c.audit?.date || "", c.audit?.previous || "", c.audit?.chosen || "", c.origin, c.comparison, c.types.join(", "), c.typeConflict ? "Review" : ""];
+                        c.audit?.by || "", c.audit?.date || "", c.audit?.previous || "", c.audit?.chosen || "", c.origin, c.comparison, c.types.join(", "), c.typeConflict ? "Review" : "", c.reference || ""];
                 }),
                 lines:rows("invoice").flatMap(r => r.items.map(i => [
                     r.doc.date, r.label, r.doc.source, r.doc.refund ? "Credit" : "Invoice",
@@ -312,13 +336,13 @@ class Business extends Component {
         const records = [["Rank", dimensions[dim], "Net " + this.data.currency, "Invoices",
             "Credits", "Net quantity", "Accounts", "Industries", "Leading family", "Latest purchase",
             "Company flag", "Odoo industry", "Name suggests", "Status", "Customer ID",
-            "Invoice source", "Invoice ID", "Leading rep by net sales", "Start", "End", "Tradeline industry", "Classified by", "Comparison", "Invoice customer type"]];
+            "Invoice source", "Invoice ID", "Leading rep by net sales", "Start", "End", "Tradeline industry", "Classified by", "Comparison", "Invoice customer type", "Public source"]];
         for (const r of this.report.rows) {
             const c = ["company", "invoice"].includes(dim) ? r.customer : null;
             const doc = dim === "invoice" ? r.doc : null;
             records.push([r.rank, r.label, r.net, r.count, r.credits, r.units, r.accounts, r.breadth,
                 r.top, r.last, c && this.companySource(c), c?.saved, c?.hints, c?.status,
-                c && r.doc.customer, doc?.source, doc?.id, doc?.keys.rep || r.leadingRep, ...this.dates, c?.industry, c?.origin, c?.comparison, doc?.customerType || c?.types.join(", ")]);
+                c && r.doc.customer, doc?.source, doc?.id, doc?.keys.rep || r.leadingRep, ...this.dates, c?.industry, c?.origin, c?.comparison, doc?.customerType || c?.types.join(", "), c?.reference]);
         }
         const cell = v => {
             const text = String(v ?? "");

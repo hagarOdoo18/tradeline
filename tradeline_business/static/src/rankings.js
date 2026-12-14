@@ -61,7 +61,7 @@ export function prepare(data) {
 
 function bucket(key, label, doc, customer) {
     return {key, label, doc, customer, cents: 0, units: 0, count: 0, credits: 0,
-        matches: new Set(), missing: new Set(), typeIssues: new Set(), verified: new Set(), unknown: new Set(), saved: new Set(), suggested: new Set(), conflicts: new Set(),
+        sources: new Set(), matches: new Set(), missing: new Set(), typeIssues: new Set(), verified: new Set(), unknown: new Set(), saved: new Set(), suggested: new Set(), conflicts: new Set(),
         industries: new Set(), companies: new Set(), mix: new Map(), reps: new Map(), last: "", items: []};
 }
 
@@ -81,6 +81,7 @@ function add(row, doc, item, factor, customer) {
         }
         row.companies.add(doc.customer);
         if (customer.status === "Verified") row.verified.add(doc.customer);
+        if (customer.reference) row.sources.add(doc.customer);
         if (customer.comparison === "Match") row.matches.add(doc.customer);
         if (!customer.saved) row.missing.add(doc.customer);
         if (customer.typeConflict) row.typeIssues.add(doc.customer);
@@ -101,9 +102,11 @@ function finish(row, factor) {
     return row;
 }
 
-export function rank(data, profiles, filters) {
+export function rank(data, profiles, filters, stacked = false) {
     const {dimension, pins, query, metric, segment, origin, source, flag, differences} = filters;
     const factor = 10 ** data.digits;
+    // Build all visible rankings during the same pass over filtered lines.
+    const panels = stacked ? [["rep", new Map()], ["industry", new Map()]] : [];
     const groups = new Map();
     const total = bucket();
     const reviews = new Set(), leads = new Set(), missing = new Set();
@@ -121,7 +124,7 @@ export function rank(data, profiles, filters) {
             (origin === "archive" && (!business || doc.source !== "Archive")) ||
             (source && doc.source !== source)) continue;
         if (flag === "saved" ? !c.saved : flag === "review" ? !c.review : flag === "research" ? c.industry !== "Unclassified" :
-            flag === "type" ? !c.typeConflict : flag === "auto" ? c.industry === "Unclassified" || c.status === "Verified" :
+            flag === "source" ? !c.reference : flag === "type" ? !c.typeConflict : flag === "auto" ? c.industry === "Unclassified" || c.status === "Verified" :
             flag && flag !== c.status && flag !== c.comparison) continue;
 
         if (tests.some(([key, value]) => key in doc.keys && doc.keys[key] !== value)) continue;
@@ -144,6 +147,11 @@ export function rank(data, profiles, filters) {
             const row = groups.get(key);
             add(row, doc, item, factor, c);
             add(total, doc, item, factor, c);
+            for (const [dim, map] of panels) {
+                const id = doc.keys[dim];
+                if (!map.has(id)) map.set(id, bucket(id, id, doc, c));
+                add(map.get(id), doc, item, factor, c);
+            }
             if (dimension === "invoice") row.items.push(item);
             if (profile.mac) leads.add(doc.customer);
             if (c.review) reviews.add(doc.customer);
@@ -158,6 +166,20 @@ export function rank(data, profiles, filters) {
         }
         return finish(row, factor);
     });
+    orderRows(rows, dimension, metric);
+    const boards = {};
+    for (const [dim, map] of panels) {
+        boards[dim] = [...map.values()].map(row => finish(row, factor));
+    }
+    const segments = {};
+    for (const key of ["only", "mixed", "tablet", "check", "repeat", "mac"]) {
+        segments[key] = [...patterns.values()].filter(p => p[key]).length;
+    }
+    return {rows, boards, segments, trend, sectors, total: finish(total, factor), reviews: reviews.size, leads: leads.size,
+        missing: missing.size};
+}
+
+export function orderRows(rows, dimension, metric) {
     rows.sort((a, b) => {
         if (dimension === "rep" && (a.key === "Unassigned" || b.key === "Unassigned")) {
             return a.key === "Unassigned" ? 1 : -1;
@@ -170,10 +192,5 @@ export function rank(data, profiles, filters) {
         row.rank = dimension === "rep" && row.key === "Unassigned" ? "—" : index + 1;
         row.width = metric === "last" ? 0 : Math.min(100, Math.max(0, row[metric] * 100 / max));
     });
-    const segments = {};
-    for (const key of ["only", "mixed", "tablet", "check", "repeat", "mac"]) {
-        segments[key] = [...patterns.values()].filter(p => p[key]).length;
-    }
-    return {rows, segments, trend, sectors, total: finish(total, factor), reviews: reviews.size, leads: leads.size,
-        missing: missing.size};
+    return rows;
 }
