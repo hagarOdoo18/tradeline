@@ -23,17 +23,6 @@ class PosOrder(models.Model):
         string="Survey Company Name",
     )
 
-    @api.model
-    def _load_pos_data_fields(self, config_id):
-        fields_list = super()._load_pos_data_fields(config_id)
-        for fname in (
-            "survey_used_mac_before",
-            "survey_use_for_business",
-            "survey_customer_company_name",
-        ):
-            if fname not in fields_list:
-                fields_list.append(fname)
-        return fields_list
 
     @api.model_create_multi
     def create(self, vals_list):
