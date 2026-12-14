@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates id="template" xml:space="preserve">
+
+    <t t-inherit="point_of_sale.ControlButtons" t-inherit-mode="extension">
+        <xpath expr="//div[hasclass('control-buttons')]" position="inside">
+            <button class="btn btn-lg py-5 control-button category-survey-btn"
+                    t-if="_categorySurveyRequired()"
+                    t-att-class="_categorySurveyDone() ? 'btn-success' : 'btn-warning'"
+                    t-on-click="() => this.openCategorySurvey()">
+                <i class="fa fa-list-alt me-1"/>
+                <t t-if="_categorySurveyDone()">
+                    <br/>Mac Survey ✓
+                </t>
+                <t t-else="">
+                    <br/>Mac Survey
+                </t>
+            </button>
+        </xpath>
+    </t>
+
+</templates>
