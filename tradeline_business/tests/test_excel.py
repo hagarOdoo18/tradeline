@@ -14,7 +14,7 @@ class BusinessExcelTest(TransactionCase):
             digits=2, company="Test", currency="EGP", period="2025", scope="Companies", notes="",
             metrics=[50, 1, 1, 0, 1, 0],
             ranking=[[1, "=1+2", 50, 1, 0, 1, 1, 1, "iPhone", "2025-02-03", "A", 1, 1]],
-            customers=[], reps=[], months=[["2025-02", 50]], sectors=[["Education", 50]],
+            customers=[["Company"] + [""] * 22 + ["https://example.org/research"]], reps=[], months=[["2025-02", 50]], sectors=[["Education", 50]],
             families=[["iPhone", 50]], mix=[["iPhone", 50]], lines=[[""] * 15 + [50, 1, 2, "p1", "Business"]],
         )
         with ZipFile(BytesIO(workbook(data))) as archive:
@@ -22,6 +22,7 @@ class BusinessExcelTest(TransactionCase):
             self.assertEqual(len(charts), 4)
             summary = ElementTree.fromstring(archive.read("xl/worksheets/sheet1.xml"))
             self.assertEqual(float(summary.find(".//{*}c[@r='H7']/{*}v").text), 0)
+            self.assertIn(b"https://example.org/research", archive.read("xl/sharedStrings.xml"))
             self.assertIn(b"=1+2", archive.read("xl/sharedStrings.xml"))
             self.assertNotIn(b"<f>", archive.read("xl/worksheets/sheet2.xml"))
             self.assertIn(b"autoFilter", archive.read("xl/worksheets/sheet9.xml"))

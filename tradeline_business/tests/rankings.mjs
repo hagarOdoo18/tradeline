@@ -74,3 +74,20 @@ assert.equal(scoped("possible","type").total.net,30.01);
 assert.equal(scoped("all","type").total.net,20);
 assert.equal(mixedTypes.get("phone").only,false);
 assert.equal(mixedTypes.get("phone").mac,false);
+
+const {orderRows} = await import("../static/src/rankings.js");
+customers.phone.reference = "https://example.org";
+for (const scope of [{}, {source:"Archive"}, {flag:"source"}, {pins:{family:"iPhone"}}, {query:"mixed"}, {origin:"confirmed"}]) {
+    const f = {dimension:"company", metric:"net", pins:{}, query:"", ...scope};
+    const result = rank(data, mixedTypes, f, true);
+    for (const dimension of ["rep","industry"]) {
+        for (const metric of ["net", "breadth", "last", "accounts"]) {
+            const panel = orderRows(result.boards[dimension],dimension,metric);
+            const standalone = rank(data,mixedTypes,{...f,dimension,metric});
+            const values = rows => rows.map(r => [r.rank,r.key,r.cents,r.count,r.credits,r.breadth,r.accounts,r.top,r.leadingRep]);
+            assert.deepEqual(values(panel),values(standalone.rows));
+            assert.equal(panel.reduce((n,r)=>n+r.cents,0),result.total.cents);
+        }
+    }
+}
+console.log("Independent ranking tables reconcile with standalone reports.");

@@ -56,3 +56,24 @@ class TestIndustry(unittest.TestCase):
     def test_aliases(self):
         self.assertEqual(classify("River Bank", True, "Banking")["comparison"], "Match")
         self.assertEqual(classify("Delta", True, "", "Delta University")["industry"], "Education")
+
+    def test_exact_public_names(self):
+        from ..industry import PUBLIC_NAMES, SECTORS
+        for name, (sector, link) in PUBLIC_NAMES.items():
+            result = classify(name, True, "Other")
+            self.assertIn(sector, SECTORS)
+            self.assertEqual(result["industry"], sector)
+            self.assertEqual(result["origin"], "Public source")
+            self.assertTrue(link.startswith("https://"))
+            self.assertEqual(result["reference"], link)
+            self.assertEqual(result["comparison"], "Different")
+        self.assertEqual(classify("Trading as Horizon Egypt Developments", True, "")["reference"], "")
+        result = classify("Horizon Egypt Developments", True, "", ["NAT Egypt"])
+        self.assertEqual(result["status"], "Ambiguous")
+        self.assertFalse(result["reference"])
+        self.assertEqual(classify("Other", True, "", ["NAT", "Egypt"])["industry"], "Unclassified")
+        self.assertEqual(classify("Other", True, "", ["NAT Egypt"])["industry"], "Technology")
+
+    def test_phrase_tiebreaker(self):
+        self.assertEqual(classify("النيل للتوريدات الصناعية", True, "")["industry"], "Trade & distribution")
+        self.assertEqual(classify("شركة العاشر للصناعات الهندسية", True, "")["industry"], "Engineering")

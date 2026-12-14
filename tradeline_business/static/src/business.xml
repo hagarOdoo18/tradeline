@@ -35,7 +35,7 @@
   <section t-if="s.help" class="help">
     <p><b>Coverage</b> · 2025 uses open and paid migrated invoices. From 2026 we use posted invoices. Customer credits reduce sales. The archive uses journal, team and reference markers to separate XPRS. Totals follow your company and branch access.</p>
     <p><b>Companies</b> · Customer Type comes from the archive or the Odoo billing contact. Individual invoices stay under Possible businesses when a company signal exists. Missing type falls back to the commercial customer. Type conflicts pause exclusive buying suggestions.</p>
-    <p><b>Industry</b> · Tradeline ranks by administrator decisions, then local activity words, brand estimates and broad descriptions. Odoo is compared separately. Conflicting or insufficient evidence needs research. Saving for Tradeline leaves the Odoo field unchanged.</p>
+    <p><b>Industry</b> · Tradeline ranks by administrator decisions, then researched names, activity words, brand estimates and broad descriptions. Public sources suggest an industry but cannot prove the identity of a billing contact. Odoo is compared separately. Conflicting or insufficient evidence needs research. Saving for Tradeline leaves the Odoo field unchanged.</p>
     <p><b>Sales reps</b> · Invoice Sales Rep, never the user who entered it. A shared code and name link periods when the code is unique within each source. Unassigned sales stay at the bottom. Reach counts distinct classified industries on invoices, including suggestions. Choose Administrator reviewed to exclude estimates.</p>
     <p><b>Products</b> · Invoice family, category and product name identify devices. Accessory and service keywords take priority. Quantity is signed in invoice units. Product filters show matching lines only. Open the invoice for its full total.</p>
     <p><b>Mac prospects</b> · Positive net iPhone quantity with no Mac purchase across all loaded dates and reps. iPhone only also excludes other purchases. Unresolved lines or mismatches require review. Narrowing dates changes eligibility.</p>
@@ -91,11 +91,12 @@
   </div>
   <section class="board" t-ref="board">
     <label class="mobileDimension">Rankings
-      <select t-att-value="f.dimension" t-on-change="ev => this.tab(ev.target.value)">
-        <option t-foreach="tabs" t-as="pair" t-key="pair[0]" t-att-value="pair[0]" t-att-selected="pair[0] === f.dimension" t-esc="pair[1]"/>
+      <select t-att-value="s.stacked ? 'overview' : f.dimension" t-on-change="ev => this.tab(ev.target.value)">
+        <option value="overview" t-att-selected="s.stacked">All rankings</option>
+        <option t-foreach="tabs" t-as="pair" t-key="pair[0]" t-att-value="pair[0]" t-att-selected="!s.stacked and pair[0] === f.dimension" t-esc="pair[1]"/>
       </select>
     </label>
-    <nav><button t-foreach="tabs" t-as="pair" t-key="pair[0]" t-att-class="{active: pair[0] === f.dimension}" t-on-click="() => this.tab(pair[0])" t-esc="pair[1]"/></nav>
+    <nav><button t-on-click="() => this.tab('overview')" t-att-class="{active:s.stacked}">All rankings</button><button t-foreach="tabs" t-as="pair" t-key="pair[0]" t-att-class="{active: !s.stacked and pair[0] === f.dimension}" t-on-click="() => this.tab(pair[0])" t-esc="pair[1]"/></nav>
     <div class="filters">
       <label>Search<input type="search" placeholder="Company, rep, SKU, invoice…" t-att-value="s.input" t-on-input="search"/></label>
       <button t-on-click="() => s.filters = !s.filters" t-att-class="{selected:s.filters}" t-esc="s.filters ? 'Fewer filters' : 'More filters'"/>
@@ -104,7 +105,7 @@
         <option value="confirmed">Business invoices</option><option value="current">Odoo company</option><option value="archive">Archive company</option><option value="possible">Possible businesses</option><option value="all">Include possible</option>
       </select></label>
       <label>Classification<select t-model="f.flag" t-on-change="changed">
-        <option value="">All classifications</option><option value="auto">Classified locally</option><option value="Match">Match</option><option value="Different">Different</option><option value="Missing in Odoo">Missing in Odoo</option><option value="research">Needs research</option><option value="type">Customer type conflict</option><option value="Verified">Administrator reviewed</option><option value="review">All needing review</option>
+        <option value="">All classifications</option><option value="auto">Classified locally</option><option value="source">Has public reference</option><option value="Match">Match</option><option value="Different">Different</option><option value="Missing in Odoo">Missing in Odoo</option><option value="research">Needs research</option><option value="type">Customer type conflict</option><option value="Verified">Administrator reviewed</option><option value="review">All needing review</option>
       </select></label>
       <label>Buying pattern<select t-model="f.segment" t-on-change="changed">
         <option value="">All purchases</option><option value="only" t-att-disabled="data.incomplete">iPhone only</option><option value="mac" t-att-disabled="data.incomplete">iPhone, no Mac</option><option value="mixed">iPhone + others, no Mac</option><option value="tablet">iPad without Mac or active iPhone</option><option value="repeat">Repeat iPhone buyers, no Mac</option><option value="phone">All iPhone buyers</option><option value="check">Check before outreach</option>
@@ -117,6 +118,7 @@
     <div class="audit" t-att-class="{compact: co and f.segment and !s.filters}">
       <b>Company checks</b>
       <button t-on-click="() => this.audit('auto')" t-att-class="{active: f.flag === 'auto'}">Classified locally <b t-esc="t.suggested.size"/></button>
+      <button t-if="t.sources.size" t-on-click="() => this.audit('source')" t-att-class="{active: f.flag === 'source'}">Public references <b t-esc="t.sources.size"/></button>
       <button t-on-click="() => this.audit('Match')" t-att-class="{active: f.flag === 'Match'}">Match <b t-esc="t.matches.size"/></button>
       <button t-on-click="() => this.audit('Different')" t-att-class="{active: f.flag === 'Different'}">Different <b t-esc="t.conflicts.size"/></button>
       <button t-on-click="() => this.audit('Missing in Odoo')" t-att-class="{active: f.flag === 'Missing in Odoo'}">Missing in Odoo <b t-esc="t.missing.size"/></button>
@@ -132,14 +134,61 @@
       <button t-foreach="pins" t-as="pin" t-key="pin.key" t-on-click="() => {delete f.pins[pin.key]; this.changed()}"><t t-esc="pin.label"/> ×</button>
     </div>
     <p class="alert" t-if="d.missing or f.differences"><t t-esc="d.missing"/> <t t-esc="d.missing === 1 ? 'document' : 'documents'"/> with missing lines or differences. <button t-on-click="() => {f.differences = !f.differences; this.tab('invoice')}" t-esc="f.differences ? 'Show all documents' : 'Inspect differences'"/></p>
-    <header class="rankHeader">
+    <t t-if="s.stacked and d.rows.length">
+      <div class="jumpList">
+        <b>Jump to</b>
+        <button t-foreach="['rep','industry','company']" t-as="key" t-key="key" t-on-click="() => this.jumpTo(key)"><t t-esc="panelNames[key]"/> ↓</button>
+        <small>All three tables use the same filters</small>
+      </div>
+      <article class="league" t-foreach="panelKeys" t-as="dim" t-key="dim" t-att-data-board="dim">
+        <t t-set="rows" t-value="d.boards[dim]"/>
+        <t t-set="rep" t-value="dim === 'rep'"/>
+        <header class="rankHeader">
+          <h2><t t-esc="panelNames[dim]"/> <span t-esc="rows.length"/></h2>
+          <label>Rank by
+            <select t-att-aria-label="'Rank ' + panelNames[dim]" t-att-value="s.sorts[dim]" t-on-change="ev => {s.sorts[dim] = ev.target.value; s.limits[dim] = 8}">
+              <t t-foreach="metrics" t-as="metric" t-key="metric">
+                <option t-if="rep or metric !== 'breadth'" t-att-value="metric" t-att-selected="s.sorts[dim] === metric" t-esc="metric_value"/>
+              </t>
+            </select>
+          </label>
+          <button t-on-click="() => this.tab(dim)">Full table ↗</button>
+        </header>
+        <div class="scroll">
+          <table t-att-aria-label="panelNames[dim]">
+            <thead><tr><th>#</th><th t-esc="rep ? 'Sales rep' : 'Industry'"/><th>Net sales</th><th>Companies</th>
+              <th t-esc="rep ? 'Industries' : 'Leading rep'"/><th>Top family</th><th>Net qty</th><th>Invoices / credits</th><th>Last sale</th></tr></thead>
+            <tbody>
+              <tr t-foreach="rows.slice(0,s.limits[dim])" t-as="entry" t-key="entry.key">
+                <td t-esc="entry.rank"/>
+                <td class="title"><button t-on-click="() => this.follow(dim, entry, rep ? 'industry' : 'family')" t-esc="entry.label"/>
+                  <i t-att-style="'width:' + entry.width + '%'"/></td>
+                <td><button t-on-click="() => this.follow(dim, entry, 'invoice')" t-esc="money(entry.net)"/></td>
+                <td><button t-on-click="() => this.follow(dim, entry, 'company')" t-esc="entry.accounts"/></td>
+                <td><button t-on-click="() => this.follow(dim, entry, rep ? 'industry' : 'rep')" t-esc="rep ? entry.breadth : entry.leadingRep"/></td>
+                <td><button t-on-click="() => this.follow(dim, entry, 'family')" t-esc="entry.top"/></td>
+                <td t-esc="entry.units"/>
+                <td><button t-on-click="() => this.follow(dim, entry, 'invoice')"><t t-esc="entry.count"/> / <t t-esc="entry.credits"/> ↗</button></td>
+                <td t-esc="entry.last || '—'"/>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <footer><small><t t-esc="Math.min(rows.length,s.limits[dim])"/> of <t t-esc="rows.length"/> · Select sales to see invoices</small>
+          <button t-if="rows.length > s.limits[dim]" t-on-click="() => s.limits[dim] += 8">Show more ↓</button>
+          <button t-if="s.limits[dim] > 8" t-on-click="() => {s.limits[dim] = 8; this.jumpTo(dim)}">Show fewer ↑</button>
+        </footer>
+      </article>
+    </t>
+    <header class="rankHeader" data-board="company">
       <h2><t t-esc="tabs.find(pair => pair[0] === f.dimension)[1]"/> <span t-esc="d.rows.length"/></h2>
       <t t-if="inv">
         <button t-if="d.rows.some(r => r.doc.source === 'Odoo')" t-on-click="() => this.originals('Odoo')">Open Odoo invoices ↗</button>
         <button t-if="d.rows.some(r => r.doc.source === 'Archive')" t-on-click="() => this.originals('Archive')">Open archive ↗</button>
       </t>
       <label>Rank by <select t-model="f.metric" t-on-change="changed"><option t-foreach="metrics" t-as="key" t-key="key" t-att-value="key" t-esc="key_value"/><option t-if="co" value="phones">Net iPhones</option><option t-if="co" value="orders">iPhone orders</option></select></label>
-      <button t-on-click="exportRows">Export CSV ↓</button>
+      <button t-if="s.stacked" t-on-click="() => this.jumpTo('rep')">Back to reps ↑</button>
+      <button t-on-click="exportRows" t-esc="s.stacked ? 'Company CSV ↓' : 'Export CSV ↓'"/>
     </header>
     <small class="scope" t-if="co and f.segment">iPhone quantities and orders use the full loaded period across reps. Sales reflect the filters above.</small>
     <div class="scroll">
@@ -201,7 +250,7 @@
             <p class="warn" t-if="c.candidate">The contact is marked as an individual. Check the customer record separately before changing its company type.</p>
             <b t-esc="c.name"/> · <t t-esc="companySource(c)"/> · Saved industry <b t-esc="c.saved || 'Missing'"/> · Name suggests <b t-esc="c.hints || 'No match'"/> · Matched words <b t-esc="c.evidence || 'None'"/>
             <p class="warn" t-if="c.partial">Unlinked archive account or excluded foreign-currency history. Verify purchases before outreach.</p>
-            <a t-if="c.reference" t-att-href="c.reference" target="_blank" rel="noopener noreferrer">Check brand source ↗</a>
+            <p t-if="c.reference"><a t-att-href="c.reference" target="_blank" rel="noopener noreferrer">Check public source ↗</a> · Confirm the business identity against the invoice before updating Odoo.</p>
             <p t-if="c.aliases.length">Archive names · <t t-esc="c.aliases.join(', ')"/></p>
             <p>Size · <t t-esc="c.size || 'Unknown'"/>　 Recorded devices · <t t-esc="c.devices || 'Unknown'"/>　 Purchased families · <t t-esc="[...profiles.get(r.key).bought].join(', ')"/></p>
             <p t-if="c.audit">Last review · <b t-esc="c.audit.by"/> · <t t-esc="c.audit.date"/> UTC · <t t-esc="c.audit.previous || 'Missing'"/> → <t t-esc="c.audit.chosen"/></p>
