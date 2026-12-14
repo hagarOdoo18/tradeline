@@ -218,7 +218,7 @@ class Business extends Component {
         s.choices = options;
         const target = c.status === "Tentative" ? c.hints : c.industry;
         const proposed = options.find(o => o.name.toLowerCase() === target.toLowerCase());
-        s.selection = c.industry === "Unclassified" ? "" : String(proposed?.id || c.industryId || "");
+        s.selection = c.industry === "Unclassified" ? "" : String(proposed?.id || "");
         s.editor = row.key;
         if (quick && proposed && !["Tagged", "Tentative"].includes(c.status)) this.confirmIndustry(row, true);
     }
@@ -228,20 +228,25 @@ class Business extends Component {
         const c = row.customer;
         const selected = s.choices.find(choice => String(choice.id) === String(s.selection));
         if (!selected || s.saving || s.busy || (sync && !c.partner)) return;
-        const same = selected.id === c.industryId;
+        const tags = c.industryTags || [];
+        const remove = tags.filter(t => t.sector !== selected.name).map(t => t.name);
+        const keep = tags.some(t => t.sector === selected.name);
+        const create = sync && !keep && selected.local;
+        const changes = [
+            remove.length ? "Remove industry tags “" + remove.join("”, “") + "”. " : "",
+            keep ? "Keep matching tags. " : (create ? "Create and add" : "Add") + " the contact tag “" + selected.name + "”. ",
+        ].join("");
         this.dialog.add(ConfirmationDialog, {
-            title: sync && selected.local ? "Create industry and update Odoo?" : !sync ? "Save Tradeline classification?" : same ? "Verify saved industry?" : "Update customer industry?",
-            body: !sync ? "Rank " + c.name + " under " + selected.name + " across all periods. The Odoo customer record stays unchanged." : same ? "Confirm " + selected.name + " for " + c.name + " and log your review." :
-                (selected.local ? "Create the shared Odoo industry “" + selected.name + "”. " : "") +
-                "Change " + c.name + " from " + (c.saved || "no industry") + " to " + selected.name +
-                " on the shared Odoo customer record? This changes historical dashboard groupings. Invoices stay unchanged.",
-            confirmLabel: sync && selected.local ? "Create and update" : !sync ? "Save for Tradeline" : same ? "Verify industry" : "Save industry",
+            title: !sync ? "Save Tradeline classification?" : create ? "Create a contact tag and update Odoo?" : "Confirm Odoo industry tags?",
+            body: "Rank " + c.name + " under " + selected.name + " across all periods. " +
+                (sync ? changes + "Other tags, the legacy Industry field and invoices stay unchanged." : "The Odoo customer record stays unchanged."),
+            confirmLabel: create ? "Create and update" : sync ? "Confirm tags" : "Save for Tradeline",
             confirm: async () => {
                 s.saving = true;
                 try {
                     const update = c.partner
                         ? await this.orm.call("tradeline.business.dashboard", "review_industry",
-                            [c.partner, selected.id, c.industryId, c.decision, c.name, sync, Boolean(sync && selected.local)])
+                            [c.partner, selected.id, c.tagSnapshot, c.decision, c.name, sync, Boolean(create)])
                         : await this.orm.call("tradeline.business.dashboard", "review_archive",
                             [c.archiveInvoice, selected.id, c.decision, c.name]);
                     if (!update?.audit || !this.data.customers[row.key]) {
@@ -353,7 +358,7 @@ class Business extends Component {
         const dim = this.s.f.dimension;
         const records = [["Rank", dimensions[dim], "Net " + this.data.currency, "Invoices",
             "Credits", "Net quantity", "Accounts", "Industries", "Leading family", "Latest purchase",
-            "Company flag", "Odoo industry", "Suggested industry", "Status", "Customer ID",
+            "Company flag", "Odoo industry (tags)", "Suggested industry", "Status", "Customer ID",
             "Invoice source", "Invoice ID", "Leading rep by net sales", "Start", "End", "Tradeline industry", "Classified by", "Comparison", "Invoice customer type", "Public source", "Confidence", "Evidence", "Odoo tags"]];
         for (const r of this.report.rows) {
             const c = ["company", "invoice"].includes(dim) ? r.customer : null;

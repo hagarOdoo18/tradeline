@@ -35,7 +35,7 @@
   <section t-if="s.help" class="help">
     <p><b>Coverage</b> · 2025 uses open and paid migrated invoices. From 2026 we use posted invoices. Customer credits reduce sales. The archive uses journal, team and reference markers to separate XPRS. Totals follow your company and branch access.</p>
     <p><b>Companies</b> · Customer Type comes from the archive or the Odoo billing contact. Individual invoices stay under Possible businesses when a company signal exists. Missing type falls back to the commercial customer. Type conflicts pause exclusive buying suggestions.</p>
-    <p><b>Industry</b> · Tradeline ranks by administrator decisions, then account recommendations, researched names, activity words, brand estimates and broad descriptions. Tentative and tag-only accounts count toward their displayed industries and reach. An exact industry tag can fill an empty classification for a company. Generic tags are ignored. Public sources suggest an industry but cannot prove the identity of a billing contact. Odoo is compared separately. Conflicting or insufficient evidence needs research. Saving for Tradeline leaves the Odoo field unchanged.</p>
+    <p><b>Industry</b> · Tradeline ranks by administrator decisions, then account recommendations, researched names, activity words, brand estimates and broad descriptions. Tentative and tag-only accounts count toward their displayed industries and reach. An exact industry tag can fill an empty classification for a company. Generic tags are ignored. Public sources suggest an industry but cannot prove the identity of a billing contact. Odoo industry comes only from recognized contact tags. Conflicting or insufficient evidence needs research. Saving for Tradeline leaves the Odoo field unchanged.</p>
     <p><b>Sales reps</b> · Invoice Sales Rep, never the user who entered it. A shared code and name link periods when the code is unique within each source. Unassigned sales stay at the bottom. Reach counts distinct classified industries on invoices, including suggestions. Choose Administrator reviewed to exclude estimates.</p>
     <p><b>Products</b> · Invoice family, category and product name identify devices. Accessory and service keywords take priority. Quantity is signed in invoice units. Product filters show matching lines only. Open the invoice for its full total.</p>
     <p><b>Mac prospects</b> · Positive net iPhone quantity with no Mac purchase across all loaded dates and reps. iPhone only also excludes other purchases. Unresolved lines or mismatches require review. Narrowing dates changes eligibility.</p>
@@ -213,7 +213,7 @@
     <div class="scroll">
     <table>
       <thead><tr><th>#</th><th t-esc="inv ? 'Document' : co ? 'Company' : 'Ranking'"/>
-        <t t-if="co and f.segment"><th>Next step</th><th>Net iPhones / orders</th></t><th t-if="co or inv">Tradeline industry</th><th t-if="co">Odoo industry / tags</th><th t-if="co">Comparison</th><th t-if="co">Leading rep</th>
+        <t t-if="co and f.segment"><th>Next step</th><th>Net iPhones / orders</th></t><th t-if="co or inv">Tradeline industry</th><th t-if="co">Odoo industry (tags)</th><th t-if="co">Comparison</th><th t-if="co">Leading rep</th>
         <th t-if="inv">Company / rep</th>
         <th>Net sales</th><th>Net qty</th>
         <t t-if="!inv"><th>Invoices / credits</th><th t-if="!co">Accounts</th><th t-if="f.dimension === 'rep'">Industries</th></t>
@@ -243,7 +243,7 @@
           <td t-if="co"><t t-esc="c.saved || '—'"/><small t-if="c.tags and c.tags.length">Tags · <t t-esc="c.tags.join(' · ')"/></small></td>
           <td t-if="co"><button class="flag" t-att-class="{warning: c.comparison !== 'Match', conflict: c.comparison === 'Different'}" t-on-click="() => this.expand(r)" t-att-aria-expanded="s.expanded === r.key ? 'true' : 'false'"><i t-if="c.comparison !== 'Match'" class="fa fa-exclamation-triangle" aria-hidden="true"/> <t t-esc="warning(c)"/> <t t-esc="s.expanded === r.key ? '−' : '+'"/></button><small t-if="c.typeConflict" class="warn">⚠ Customer type conflict</small>
             <div class="shortcuts" t-if="c.partner or c.archiveInvoice">
-              <button t-if="c.partner and c.status !== 'Tentative' and c.status !== 'Tagged' and c.comparison !== 'Tag conflict' and c.comparison !== 'Match' and c.industry !== 'Unclassified'" t-att-disabled="s.busy or s.saving" t-on-click="() => this.editIndustry(r, true)">Update Odoo</button>
+              <button t-if="c.partner and c.status !== 'Tentative' and c.status !== 'Tagged' and c.comparison !== 'Tag conflict' and c.comparison !== 'Match' and c.industry !== 'Unclassified'" t-att-disabled="s.busy or s.saving" t-on-click="() => this.editIndustry(r, true)">Update Odoo tags</button>
               <button t-att-disabled="s.busy or s.saving" t-on-click="() => this.editIndustry(r)" t-esc="(c.status === 'Tentative' or c.status === 'Tagged') ? 'Review suggestion' : c.industry === 'Unclassified' ? 'Classify' : 'Correct Tradeline'"/>
             </div>
           </td>
@@ -267,14 +267,14 @@
               <button t-on-click="() => this.drill(r, 'product')">Products</button>
               <button t-on-click="() => this.drill(r, 'rep')">Sales reps</button>
             </div>
-            <p class="warn" t-if="c.comparison === 'Tag conflict'">Odoo tags or the saved industry disagree. Check the contact before correcting it.</p>
+            <p class="warn" t-if="c.comparison === 'Tag conflict'">Several tags indicate different industries. Check the contact before correcting it.</p>
             <p class="warn" t-if="c.status === 'Tagged'">Only an Odoo tag supports this industry. Verify the invoice and company before confirming.</p>
             <p class="warn" t-if="c.comparison === 'Different'">Odoo and Tradeline disagree. Rankings use the Tradeline industry.</p>
             <p><b>Tradeline · <t t-esc="c.industry"/></b> · <t t-esc="c.origin"/> · Invoice customer type · <b t-esc="c.types.join(', ')"/></p>
             <p class="warn" t-if="c.status === 'Tentative'"><b>⚠ Tentative · <t t-esc="c.hints"/></b> · <t t-esc="c.confidence"/> confidence. Check the invoice identity and business activity before saving.</p>
             <p class="warn" t-if="c.typeConflict">Check billing contact and parent company types. Individual invoices are excluded from the business view.</p>
             <p class="warn" t-if="c.candidate">The contact is marked as an individual. Check the customer record separately before changing its company type.</p>
-            <b t-esc="c.name"/> · <t t-esc="companySource(c)"/> · Saved industry <b t-esc="c.saved || 'Missing'"/> · Odoo tags <b t-esc="(c.tags || []).join(' · ') || 'None'"/> · Suggested industry <b t-esc="c.hints || 'No match'"/> · Evidence <b t-esc="c.evidence || 'None'"/>
+            <b t-esc="c.name"/> · <t t-esc="companySource(c)"/> · Industry from tags <b t-esc="c.saved || 'Missing'"/> · Odoo tags <b t-esc="(c.tags || []).join(' · ') || 'None'"/> · Suggested industry <b t-esc="c.hints || 'No match'"/> · Evidence <b t-esc="c.evidence || 'None'"/>
             <p class="warn" t-if="c.partial">Unlinked archive account or excluded foreign-currency history. Verify purchases before outreach.</p>
             <p t-if="c.reference"><a t-att-href="c.reference" target="_blank" rel="noopener noreferrer">Check public source ↗</a> · Confirm the business identity against the invoice before updating Odoo.</p>
             <p t-if="c.aliases.length">Archive names · <t t-esc="c.aliases.join(', ')"/></p>
@@ -286,11 +286,11 @@
               <label>Industry
                 <select t-model="s.selection">
                   <option value="">Choose an industry</option>
-                  <option t-foreach="s.choices" t-as="choice" t-key="choice.id" t-att-value="choice.id + ''" t-att-selected="s.selection === (choice.id + '')" t-esc="choice.name + (c.partner and choice.local ? ' · New to Odoo' : '')"/>
+                  <option t-foreach="s.choices" t-as="choice" t-key="choice.id" t-att-value="choice.id + ''" t-att-selected="s.selection === (choice.id + '')" t-esc="choice.name + (c.partner and choice.local ? ' · New tag if needed' : '')"/>
                 </select>
               </label>
               <button class="editIndustry" t-att-disabled="!s.selection or s.saving or s.busy" t-on-click="() => this.confirmIndustry(r)">Save for Tradeline only</button>
-              <button t-if="c.partner" class="editIndustry" t-att-disabled="!s.selection or s.saving or s.busy" t-on-click="() => this.confirmIndustry(r, true)" t-esc="s.selection === (c.industryId + '') ? 'Verify saved industry' : (s.selection + '').startsWith('local:') ? 'Create in Odoo…' : 'Update Odoo too'"/>
+              <button t-if="c.partner" class="editIndustry" t-att-disabled="!s.selection or s.saving or s.busy" t-on-click="() => this.confirmIndustry(r, true)">Review Odoo tags…</button>
               <button t-on-click="() => s.editor = ''">Cancel</button>
             </div>
             <p t-else="">No editable industry choices. Check customer write access or the available industries.</p>

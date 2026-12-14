@@ -121,18 +121,19 @@ class TestIndustry(unittest.TestCase):
         self.assertEqual(totals, {"Proposed": 939, "Tentative": 188})
 
     def test_tag_comparison(self):
-        from ..industry import apply_tags
+        from ..industry import apply_tags, tag_sector
         def check(tags, saved="", industry="Unclassified", conflict=False):
             c = dict(tags=tags, industry=industry, saved=saved, company=True, typeConflict=conflict,
                      status="Proposed", origin="Research", comparison="Missing in Odoo")
             apply_tags(c)
-            self.assertEqual(c["saved"], saved)
+            self.assertEqual(c["saved"], " | ".join(sorted({tag_sector(t) for t in tags} - {None})))
             return c
 
         self.assertEqual(check(["Retail"], industry="Retail")["comparison"], "Match")
         self.assertEqual(check(["Retail"], industry="Media")["comparison"], "Different")
         self.assertEqual(check(["Retail", "Media"])["comparison"], "Tag conflict")
-        self.assertEqual(check(["Retail"], "Media")["comparison"], "Tag conflict")
+        self.assertEqual(check(["Retail"], "Media", "Retail")["comparison"], "Match")
+        self.assertEqual(check([], "Retail", "Retail")["comparison"], "Missing in Odoo")
         self.assertEqual(check(["Supplier (B2B)", "B2B Or SMB"])["industry"], "Unclassified")
         self.assertEqual(check(["Retail"], conflict=True)["industry"], "Unclassified")
         tag = check(["Computer services", "System intergartor"])

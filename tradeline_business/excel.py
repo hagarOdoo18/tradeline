@@ -15,7 +15,7 @@ TABLES = {
     "ranking": ("Rankings", RANK + ["Net iPhones", "iPhone orders"]),
     "customers": ("Companies", ["Company", "Industry", "Net sales", "Leading rep", "Next step",
                                 "Net iPhones", "iPhone orders", "Last iPhone", "Purchases",
-                                "Company flag", "Saved industry", "Suggested industry", "Status",
+                                "Company flag", "Odoo industry (tags)", "Suggested industry", "Status",
                                 "Evidence", "Customer ID", "Reviewed by", "Reviewed at (UTC)",
                                 "Previous industry", "Verified industry", "Classified by", "Comparison",
                                 "Invoice customer type", "Type discrepancy", "Public source", "Confidence", "Odoo tags"]),

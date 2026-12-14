@@ -323,13 +323,22 @@ TAG_SECTORS = {**CANONICAL, **{normalize(label): sector for sector, labels in TA
                               for label in labels}}
 
 
+def tag_sector(name):
+    return TAG_SECTORS.get(normalize(name))
+
+
+def tag_industry(tags):
+    return " | ".join(sorted({tag_sector(label) for label in tags} - {None}))
+
+
 def apply_tags(c):
-    """Compare independent evidence after admin overrides. Never change the saved field."""
-    sectors = {TAG_SECTORS.get(normalize(label)) for label in c.get("tags", [])} - {None}
-    if not sectors:
-        return
-    sector = next(iter(sectors))
-    if len(sectors) > 1 or (c["saved"] and compare(sector, c["saved"]) != "Match"):
+    """Compare with active contact tags only, after administrator decisions."""
+    c["saved"] = sector = tag_industry(c.get("tags", []))
+    if not sector:
+        c["comparison"] = "Missing in Odoo"
+        if c.get("partner"):
+            c["review"] = True
+    elif " | " in sector:
         c.update(comparison="Tag conflict", review=True)
     elif c["industry"] == "Unclassified":
         if c.get("company") and not c.get("typeConflict") and not c.get("hints"):

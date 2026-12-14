@@ -1,9 +1,9 @@
-from odoo import api, fields, models, _
+from odoo import Command, api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 
 
 from .dashboard import archive_key, archive_scope
-from .industry import apply_tags, canonical, compare, SECTORS, normalize
+from .industry import apply_tags, canonical, compare, SECTORS, tag_sector
 
 
 class IndustryReview(models.Model):
@@ -55,12 +55,13 @@ class ReviewService(models.AbstractModel):
     def _annotate_reviews(self, customers):
         decisions = self._decisions({c["partner"] for c in customers.values() if c["partner"]})
         archive = self._archive_decisions([key for key, c in customers.items() if not c["partner"]])
-        partners = self.env["res.partner"].with_context(active_test=False).browse(
-            list({c["partner"] for c in customers.values() if c["partner"]}))
-        partners.mapped("category_id").fetch(["name"])
-        tags = {p.id: sorted(p.category_id.mapped("name")) for p in partners}
         for key, c in customers.items():
-            c["tags"] = tags.get(c["partner"], [])
+            if "tagSnapshot" not in c:
+                partner = self.env["res.partner"].with_context(lang="en_US").browse(c["partner"])
+                c["tagSnapshot"] = self._tag_snapshot(partner) if partner else []
+            c["tags"] = [name for _, name in c["tagSnapshot"]]
+            c["industryTags"] = [dict(name=name, sector=tag_sector(name))
+                                 for name in c["tags"] if tag_sector(name)]
             decision = decisions.get(c["partner"]) if c["partner"] else archive.get(key)
             c["decision"] = decision.id if decision else 0
             if not decision:
@@ -75,6 +76,13 @@ class ReviewService(models.AbstractModel):
                                                             or (c["partner"] and comparison != "Match")))
             apply_tags(c)
 
+    def _tag_snapshot(self, partner):
+        return sorted([[tag.id, tag.name] for tag in partner.category_id if tag.active])
+
+    def _sector_tags(self):
+        categories = self.env["res.partner.category"].with_context(lang="en_US", active_test=True)
+        return categories.search([("parent_id", "=", False), ("name", "in", SECTORS)])
+
     @api.model
     def review_choices(self, partner_id):
         self._check_reviewer()
@@ -86,10 +94,9 @@ class ReviewService(models.AbstractModel):
         partner.check_access("read")
         if not partner.has_access("write") or partner.commercial_partner_id != partner:
             return []
-        choices = self.env["res.partner.industry"].search_read([], ["name"], order="name, id")
-        existing = {normalize(choice["name"]) for choice in choices}
-        return choices + [dict(id="local:" + sector, name=sector, local=True)
-                          for sector in SECTORS if normalize(sector) not in existing]
+        existing = set(self._sector_tags().mapped("name"))
+        return [dict(id="local:" + sector, name=sector, local=sector not in existing)
+                for sector in SECTORS]
 
     @api.model
     def review_archive(self, invoice_id, choice, prior_decision, expected_name):
@@ -122,46 +129,44 @@ class ReviewService(models.AbstractModel):
         return result
 
     @api.model
-    def review_industry(self, partner_id, industry_id, expected, prior_decision, expected_name, sync=True, create_sector=False):
+    def review_industry(self, partner_id, choice, expected, prior_decision, expected_name,
+                        sync=False, create_sector=False):
         self._check_reviewer()
-        partner = self.env["res.partner"].browse(int(partner_id)).exists()
-        local = isinstance(industry_id, str) and industry_id.startswith("local:")
-        if local and ((sync and not create_sector) or industry_id[6:] not in SECTORS):
-            raise ValidationError(_("Choose an existing Odoo industry to update the customer."))
-        industry = self.env["res.partner.industry"].browse([] if local else [int(industry_id)]).exists()
-        if not partner or (not local and not industry):
-            raise ValidationError(_("Choose an existing customer and industry."))
+        if choice not in ["local:" + sector for sector in SECTORS] or not isinstance(expected, list):
+            raise ValidationError(_("Refresh the dashboard and choose a Tradeline industry."))
+        sector = choice[6:]
+        partner = self.env["res.partner"].with_context(active_test=True, lang="en_US").browse(int(partner_id)).exists()
+        if not partner or partner.commercial_partner_id != partner:
+            raise ValidationError(_("Select the commercial customer."))
         partner.check_access("read")
         partner.check_access("write")
-        industry.check_access("read")
-        if (not local and not industry.active) or partner.commercial_partner_id != partner:
-            raise ValidationError(_("Select an active industry on the commercial customer."))
         if partner.company_id and partner.company_id != self.env.company:
             raise AccessError(_("Switch to the customer's company before editing."))
-        # Serialize confirmations too, even if the industry itself stays the same.
         self.env.cr.execute("SELECT id FROM res_partner WHERE id = %s FOR UPDATE", [partner.id])
         latest = self._decisions([partner.id]).get(partner.id)
-        if (partner.industry_id.id != expected or partner.name != expected_name
+        if (self._tag_snapshot(partner) != expected or partner.name != expected_name
                 or (latest.id if latest else 0) != prior_decision):
-            raise ValidationError(_("This customer changed after loading. Refresh before reviewing again."))
-        previous = partner.industry_id.name
-        if local and sync:
-            # Creation is a separate explicit confirmation in the UI.
-            sector = industry_id[6:]
-            model = self.env["res.partner.industry"].with_context(active_test=False)
-            industry = model.search([("name", "=ilike", sector)], limit=1)
-            if industry and not industry.active:
-                raise ValidationError(_("This industry is archived. Review it in Odoo before updating."))
-            if not industry:
-                industry = model.create({"name": sector})
-        if sync and industry != partner.industry_id:
-            partner.write({"industry_id": industry.id})
+            raise ValidationError(_("Customer tags or review changed. Refresh the report."))
+        current = partner.category_id.filtered(lambda tag: tag.active and tag_sector(tag.name))
+        previous = " | ".join(current.mapped("name"))
+        if sync:
+            keep = current.filtered(lambda tag: tag_sector(tag.name) == sector)
+            commands = [Command.unlink(tag.id) for tag in current - keep]
+            if not keep:
+                matches = self._sector_tags().filtered(lambda tag: tag.name == sector)
+                if len(matches) > 1:
+                    raise ValidationError(_("Duplicate industry tags exist. Review them in Contacts."))
+                if not matches:
+                    if not create_sector:
+                        raise ValidationError(_("Confirm creation of the new contact tag first."))
+                    matches = matches.create({"name": sector})
+                commands.append(Command.link(matches.id))
+            if commands:
+                partner.write({"category_id": commands})
         self.env["tradeline.business.review"].sudo().create(dict(
             company_id=self.env.company.id, partner_id=partner.id, reviewer_id=self.env.uid,
-            customer_name=partner.name, previous=previous, industry_id=industry.id, chosen=industry_id[6:] if local else industry.name))
-        # Send the authoritative decision back without reloading the full invoice ledger.
-        updated = dict(partner=partner.id, name=partner.name, industryId=partner.industry_id.id,
-                       saved=partner.industry_id.name or "", industry=industry.name, candidate=not partner.is_company)
+            customer_name=partner.name, previous=previous, chosen=sector))
+        updated = dict(partner=partner.id, name=partner.name, industry=sector, candidate=not partner.is_company)
         self._annotate_reviews({partner.id: updated})
         return updated
 

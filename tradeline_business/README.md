@@ -10,7 +10,7 @@ All rankings opens the sales rep, industry and company tables together. The same
 
 The default Companies view uses invoice customer type. The 2025 value comes from `source_partner_type`. Odoo stores `company_type` as a related field on the billing contact, so it can change. Explicit individual documents are excluded from business sales even if their parent is a company. A missing type falls back to the commercial customer. Possible businesses shows excluded documents with company signals. Type conflicts pause exclusive buying recommendations.
 
-Rankings use the latest applicable Administrator decision or the local bilingual classifier. It checks whole names against a local directory of public sources, then activity terms, brands and broad descriptions. The 2025 review accepted 99 sourced names and held 59 for manual review. A held name stays unclassified even when an alias suggests an industry. Multiple conflicting directory matches stay open for research. Public sources are linked in the company evidence and exported as text in Excel and CSV. A public brand reference describes the business and does not prove the invoice belongs to it. No customer data is sent to an AI provider. Unknown or conflicting evidence remains open for research. Odoo industry is a comparison field only. Match includes normalized synonyms. Missing in Odoo applies even when Tradeline also needs research. Classification and comparison filters can overlap.
+Rankings use the latest applicable Administrator decision or the local bilingual classifier. It checks whole names against a local directory of public sources, then activity terms, brands and broad descriptions. The 2025 review accepted 99 sourced names and held 59 for manual review. A held name stays unclassified even when an alias suggests an industry. Multiple conflicting directory matches stay open for research. Public sources are linked in the company evidence and exported as text in Excel and CSV. A public brand reference describes the business and does not prove the invoice belongs to it. No customer data is sent to an AI provider. Unknown or conflicting evidence remains open for research. Odoo industry comes exclusively from active contact tags. The legacy Industry field is ignored. Match includes normalized synonyms. Missing in Odoo applies even when Tradeline also needs research. Classification and comparison filters can overlap.
 
 ## Build an outreach list
 
@@ -39,9 +39,9 @@ Export Excel downloads a snapshot of the selected results via an authenticated P
 
 Select a comparison to expand the evidence. Invoices opens matching documents. Original opens the full Odoo record. Products and ranking totals can represent a subset of the invoice lines.
 
-Correct Tradeline records an Administrator decision for the commercial customer in this operating company. Save for Tradeline only leaves the Odoo customer unchanged. A later Odoo industry change appears as a discrepancy and the local decision continues to drive rankings. A customer rename invalidates that decision. Choose Unclassified to manually classify companies. Saving removes them from the queue. Unlinked archive accounts support local decisions scoped to the original archive customer key. They cannot update an Odoo contact.
+Correct Tradeline records an Administrator decision for the commercial customer in this operating company. Save for Tradeline only leaves the Odoo customer unchanged. A later industry tag change appears as a discrepancy and the local decision continues to drive rankings. A customer rename invalidates that decision. Choose Unclassified to manually classify companies. Saving removes them from the queue. Unlinked archive accounts support local decisions scoped to the original archive customer key. They cannot update an Odoo contact.
 
-Update Odoo asks for confirmation before changing the shared customer field. If a sector does not exist, the dialog explicitly asks to create the industry too. History records reviewer, time, previous Odoo value and chosen sector. These changes apply across report periods. Invoices and archive rows stay unchanged.
+Update Odoo tags previews removals and additions. It preserves unrelated and equivalent tags and asks before creating a new tag. History records reviewer, time, previous Odoo value and chosen sector. These changes apply across report periods. Invoices and archive rows stay unchanged.
 
 ## December 2026 account review
 
@@ -50,7 +50,7 @@ billing name against a server-side review file. A changed name or different ID f
 back to ordinary classification. Existing administrator decisions take priority.
 Both proposed and tentative industries count toward sales and industry reach.
 Tentative accounts keep an amber review label. Recognized contact tags are compared
-against the Tradeline industry alongside the saved Odoo industry. Conflicting tags
+against the Tradeline industry without consulting the legacy Industry field. Conflicting tags
 are flagged. A sole recognized tag can supply a low-confidence industry for an
 otherwise unknown company without conflicting hints or customer types. This is
 labelled Tag only and never counted as independent agreement.
