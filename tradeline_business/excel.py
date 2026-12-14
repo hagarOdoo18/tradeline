@@ -18,7 +18,7 @@ TABLES = {
                                 "Company flag", "Saved industry", "Suggested industry", "Status",
                                 "Evidence", "Customer ID", "Reviewed by", "Reviewed at (UTC)",
                                 "Previous industry", "Verified industry", "Classified by", "Comparison",
-                                "Invoice customer type", "Type discrepancy", "Public source", "Confidence"]),
+                                "Invoice customer type", "Type discrepancy", "Public source", "Confidence", "Odoo tags"]),
     "reps": ("Sales reps", RANK),
     "months": ("Months", ["Month", "Net sales"]),
     "sectors": ("Industries", ["Industry", "Net sales"]),
@@ -108,10 +108,11 @@ def workbook(data):
             ws.autofilter(4, 1, 4 + len(rows), len(headers))
             if key == "customers":
                 status_col = headers.index("Status") + 1
-                ws.conditional_format(5, status_col, 4 + len(rows), status_col, {
-                    "type": "cell", "criteria": "==", "value": '"Tentative"',
-                    "format": book.add_format({"bg_color": "#FFF0CD", "font_color": "#804300", "bold": True}),
-                })
+                amber = book.add_format({"bg_color": "#FFF0CD", "font_color": "#804300", "bold": True})
+                for status in ("Tentative", "Tagged"):
+                    ws.conditional_format(5, status_col, 4 + len(rows), status_col, {
+                        "type": "cell", "criteria": "==", "value": f'"{status}"', "format": amber,
+                    })
             col = headers.index("Net sales") + 1
             if key != "lines":
                 ws.conditional_format(5, col, 4 + len(rows), col,
@@ -164,7 +165,7 @@ class BusinessExport(http.Controller):
                 raise ValueError()
             # Support open tabs from before the review and comparison columns.
             for row in data["customers"]:
-                if len(row) in (15, 19, 23, 24):
+                if len(row) in (15, 19, 23, 24, 25):
                     row.extend([""] * (len(TABLES["customers"][1]) - len(row)))
             for row in data["lines"]:
                 if len(row) == 19:

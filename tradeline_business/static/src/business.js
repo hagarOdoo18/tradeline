@@ -157,7 +157,7 @@ class Business extends Component {
     }
 
     get inQueue() {
-        return !this.s.stacked && this.s.f.dimension === "company" && this.s.f.flag === "research";
+        return !this.s.stacked && this.s.f.dimension === "company" && ["research", "Identity needed", "More evidence"].includes(this.s.f.flag);
     }
 
     navigate(key) {
@@ -165,7 +165,7 @@ class Business extends Component {
             this.s.f.flag = "research";
             this.tab("company");
         } else {
-            if (this.s.f.flag === "research") this.s.f.flag = "";
+            if (["research", "Identity needed", "More evidence"].includes(this.s.f.flag)) this.s.f.flag = "";
             this.tab(key);
         }
     }
@@ -220,7 +220,7 @@ class Business extends Component {
         const proposed = options.find(o => o.name.toLowerCase() === target.toLowerCase());
         s.selection = c.industry === "Unclassified" ? "" : String(proposed?.id || c.industryId || "");
         s.editor = row.key;
-        if (quick && proposed && c.status !== "Tentative") this.confirmIndustry(row, true);
+        if (quick && proposed && !["Tagged", "Tentative"].includes(c.status)) this.confirmIndustry(row, true);
     }
 
     confirmIndustry(row, sync = false) {
@@ -251,7 +251,7 @@ class Business extends Component {
                     const current = this.data.customers[row.key];
                     const oldIndustry = current.industry;
                     const candidate = !current.types.includes("Business") && update.candidate;
-                    Object.assign(current, update, {candidate, company: !update.candidate, review: candidate || current.typeConflict || Boolean(c.partner && update.comparison !== "Match")});
+                    Object.assign(current, update, {research: "", candidate, company: !update.candidate, review: candidate || current.typeConflict || Boolean(c.partner && update.comparison !== "Match")});
                     for (const doc of this.data.docs) {
                         if (doc.customer === row.key) doc.keys.industry = update.industry;
                     }
@@ -334,7 +334,7 @@ class Business extends Component {
                     return [r.label, c.industry, r.net, r.leadingRep, opportunity(p),
                         p.qty.iPhone || 0, p.phoneOrders.size, p.lastPhone, [...p.bought].join(", "),
                         this.companySource(c), c.saved, c.hints, c.status, c.evidence, r.key,
-                        c.audit?.by || "", c.audit?.date || "", c.audit?.previous || "", c.audit?.chosen || "", c.origin, c.comparison, c.types.join(", "), c.typeConflict ? "Review" : "", c.reference || "", c.confidence || ""];
+                        c.audit?.by || "", c.audit?.date || "", c.audit?.previous || "", c.audit?.chosen || "", c.origin, c.comparison, c.types.join(", "), c.typeConflict ? "Review" : "", c.reference || "", c.confidence || "", (c.tags || []).join(" | ")];
                 }),
                 lines:rows("invoice").flatMap(r => r.items.map(i => [
                     r.doc.date, r.label, r.doc.source, r.doc.refund ? "Credit" : "Invoice",
@@ -354,13 +354,13 @@ class Business extends Component {
         const records = [["Rank", dimensions[dim], "Net " + this.data.currency, "Invoices",
             "Credits", "Net quantity", "Accounts", "Industries", "Leading family", "Latest purchase",
             "Company flag", "Odoo industry", "Suggested industry", "Status", "Customer ID",
-            "Invoice source", "Invoice ID", "Leading rep by net sales", "Start", "End", "Tradeline industry", "Classified by", "Comparison", "Invoice customer type", "Public source", "Confidence", "Evidence"]];
+            "Invoice source", "Invoice ID", "Leading rep by net sales", "Start", "End", "Tradeline industry", "Classified by", "Comparison", "Invoice customer type", "Public source", "Confidence", "Evidence", "Odoo tags"]];
         for (const r of this.report.rows) {
             const c = ["company", "invoice"].includes(dim) ? r.customer : null;
             const doc = dim === "invoice" ? r.doc : null;
             records.push([r.rank, r.label, r.net, r.count, r.credits, r.units, r.accounts, r.breadth,
                 r.top, r.last, c && this.companySource(c), c?.saved, c?.hints, c?.status,
-                c && r.doc.customer, doc?.source, doc?.id, doc?.keys.rep || r.leadingRep, ...this.dates, c?.industry, c?.origin, c?.comparison, doc?.customerType || c?.types.join(", "), c?.reference, c?.confidence, c?.evidence]);
+                c && r.doc.customer, doc?.source, doc?.id, doc?.keys.rep || r.leadingRep, ...this.dates, c?.industry, c?.origin, c?.comparison, doc?.customerType || c?.types.join(", "), c?.reference, c?.confidence, c?.evidence, c?.tags?.join(" | ")]);
         }
         const cell = v => {
             const text = String(v ?? "");

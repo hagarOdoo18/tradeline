@@ -3,7 +3,7 @@ from odoo.exceptions import AccessError, ValidationError
 
 
 from .dashboard import archive_key, archive_scope
-from .industry import canonical, compare, SECTORS, normalize
+from .industry import apply_tags, canonical, compare, SECTORS, normalize
 
 
 class IndustryReview(models.Model):
@@ -55,10 +55,16 @@ class ReviewService(models.AbstractModel):
     def _annotate_reviews(self, customers):
         decisions = self._decisions({c["partner"] for c in customers.values() if c["partner"]})
         archive = self._archive_decisions([key for key, c in customers.items() if not c["partner"]])
+        partners = self.env["res.partner"].with_context(active_test=False).browse(
+            list({c["partner"] for c in customers.values() if c["partner"]}))
+        partners.mapped("category_id").fetch(["name"])
+        tags = {p.id: sorted(p.category_id.mapped("name")) for p in partners}
         for key, c in customers.items():
+            c["tags"] = tags.get(c["partner"], [])
             decision = decisions.get(c["partner"]) if c["partner"] else archive.get(key)
             c["decision"] = decision.id if decision else 0
             if not decision:
+                apply_tags(c)
                 continue
             c["audit"] = dict(by=decision.reviewer_id.name, date=fields.Datetime.to_string(decision.create_date),
                               previous=decision.previous or "", chosen=decision.chosen)
@@ -67,6 +73,7 @@ class ReviewService(models.AbstractModel):
                 c.update(status="Verified", confidence="", industry=canonical(decision.chosen), origin="Administrator",
                          comparison=comparison, review=bool(c["candidate"] or c.get("typeConflict")
                                                             or (c["partner"] and comparison != "Match")))
+            apply_tags(c)
 
     @api.model
     def review_choices(self, partner_id):

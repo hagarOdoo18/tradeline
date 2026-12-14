@@ -48,8 +48,12 @@ Update Odoo asks for confirmation before changing the shared customer field. If 
 For Tradeline business accounts, the backend matches the customer key and normalized
 billing name against a server-side review file. A changed name or different ID falls
 back to ordinary classification. Existing administrator decisions take priority.
-The 936 proposed industries enter rankings. The 181 tentative suggestions contribute
-to net sales under Pending review and stay outside industry reach until confirmed.
+Both proposed and tentative industries count toward sales and industry reach.
+Tentative accounts keep an amber review label. Recognized contact tags are compared
+against the Tradeline industry alongside the saved Odoo industry. Conflicting tags
+are flagged. A sole recognized tag can supply a low-confidence industry for an
+otherwise unknown company without conflicting hints or customer types. This is
+labelled Tag only and never counted as independent agreement.
 The Unclassified queue remains separate. These are snapshot counts for the 14 December
 export. Live counts can change with invoice scope, customer changes and reviews.
 No contact is updated by loading the report.
