@@ -29,6 +29,16 @@ class ReviewTests(unittest.TestCase):
         self.data['declineRejectRequestDate'] = '2026-12-13T01:00:00Z'
         self.assertEqual(self.state(), 'confirmed')
 
+    def test_flat_live_details(self):
+        self.data.update(self.data.pop('document'))
+        self.data.update(uuid='ref', declineRejectRequestDate='2026-12-13T11:52:22.1899788Z',
+                         rejectRequestDelayedDate=None)
+        self.assertEqual(self.state(), 'confirmed')
+        for uid in (None, 'wrong'):
+            self.data['uuid'] = uid
+            with self.assertRaises(ValueError):
+                self.state()
+
     def test_missing_expired_and_stale(self):
         for date in (None, '2026-12-14T00:00:00Z'):
             self.data['rejectRequestDelayedDate'] = date

@@ -11,7 +11,8 @@ def _date(value):
 
 
 def rejection_state(details, reference, invoice, credit, now):
-    document = details.get('document')
+    # ETA also returns invoice fields directly on DocumentDetails.
+    document = details.get('document', details if details.get('uuid') == reference else None)
     if isinstance(document, str):
         document = json.loads(document)
     if not isinstance(document, dict):
