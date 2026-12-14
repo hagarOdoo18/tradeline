@@ -1,0 +1,69 @@
+"""Standalone tests runnable without an Odoo database."""
+import ast
+from datetime import datetime, timezone
+import importlib.util
+from pathlib import Path
+import unittest
+from unittest.mock import MagicMock
+
+MODELS = Path(__file__).resolve().parents[1] / 'models'
+spec = importlib.util.spec_from_file_location('review', MODELS / 'rejection_review.py')
+review = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(review)
+
+
+class ReviewTests(unittest.TestCase):
+    def setUp(self):
+        parties = {'issuer': {'id': '1'}, 'receiver': {'id': '2'}}
+        self.credit = dict(parties, documentType='C', references=['ref'])
+        self.data = dict(status='Valid', document=dict(parties, documentType='I', internalID='inv'),
+                         rejectRequestDate='2026-12-10T01:00:00Z',
+                         rejectRequestDelayedDate='2026-12-15T01:00:00Z')
+
+    def state(self):
+        return review.rejection_state(self.data, 'ref', 'inv', self.credit,
+                                      datetime(2026, 12, 14, tzinfo=timezone.utc))
+
+    def test_approval_requires_separate_confirmation(self):
+        self.assertEqual(self.state(), 'pending')
+        self.data['declineRejectRequestDate'] = '2026-12-13T01:00:00Z'
+        self.assertEqual(self.state(), 'confirmed')
+
+    def test_missing_expired_and_stale(self):
+        for date in (None, '2026-12-14T00:00:00Z'):
+            self.data['rejectRequestDelayedDate'] = date
+            self.assertEqual(self.state(), 'blocked')
+        self.data['declineRejectRequestDate'] = '2026-12-09T00:00:00Z'
+        self.assertEqual(self.state(), 'blocked')
+
+    def test_final_rejection_and_cancel(self):
+        self.data['status'] = 'Rejected'
+        self.assertEqual(self.state(), 'blocked')
+        self.data.update(status='Valid', cancelRequestDate='2026-12-12')
+        self.assertEqual(self.state(), 'blocked')
+
+    def test_wrong_reference_or_party(self):
+        for change in (dict(references=['other']), dict(receiver={'id': '3'}), dict(issuer={})):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.credit = dict(self.credit, **change)
+                self.state()
+
+    def test_native_transport_signer_and_delegation(self):
+        tree = ast.parse((MODELS / 'account_edi_format.py').read_text())
+        ns = {'_': lambda s: s, 'UserError': ValueError}
+        for cls in tree.body:
+            if isinstance(cls, ast.ClassDef):
+                for fn in cls.body:
+                    if isinstance(fn, ast.FunctionDef):
+                        exec(compile(ast.Module([fn], []), 'native', 'exec'), ns)
+        self.assertEqual(ns['_l10n_eg_eta_connect_to_server'](None, {}, '', 'POST')['blocking_level'], 'error')
+        with self.assertRaises(ValueError):
+            ns['action_sign_invoices'](None, [])
+        move = MagicMock(move_type='out_refund')
+        result = ns['_l10n_eg_edi_post_invoice'](None, move)
+        move._eta_native_result.assert_called_once_with()
+        self.assertIs(result[move], move._eta_native_result.return_value)
+
+
+if __name__ == '__main__':
+    unittest.main()
