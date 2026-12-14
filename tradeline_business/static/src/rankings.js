@@ -61,7 +61,7 @@ export function prepare(data) {
 
 function bucket(key, label, doc, customer) {
     return {key, label, doc, customer, cents: 0, units: 0, count: 0, credits: 0,
-        sources: new Set(), matches: new Set(), missing: new Set(), typeIssues: new Set(), verified: new Set(), unknown: new Set(), saved: new Set(), suggested: new Set(), conflicts: new Set(),
+        approved: new Set(), sources: new Set(), matches: new Set(), missing: new Set(), typeIssues: new Set(), verified: new Set(), unknown: new Set(), saved: new Set(), suggested: new Set(), conflicts: new Set(),
         industries: new Set(), companies: new Set(), mix: new Map(), reps: new Map(), last: "", items: []};
 }
 
@@ -81,13 +81,14 @@ function add(row, doc, item, factor, customer) {
         }
         row.companies.add(doc.customer);
         if (customer.status === "Verified") row.verified.add(doc.customer);
+        if (customer.status === "Approved") row.approved.add(doc.customer);
         if (customer.reference) row.sources.add(doc.customer);
         if (customer.comparison === "Match") row.matches.add(doc.customer);
         if (!customer.saved) row.missing.add(doc.customer);
         if (customer.typeConflict) row.typeIssues.add(doc.customer);
         if (customer.industry === "Unclassified") row.unknown.add(doc.customer);
         if (customer.saved) row.saved.add(doc.customer);
-        if (customer.industry !== "Unclassified" && customer.status !== "Verified") row.suggested.add(doc.customer);
+        if (customer.industry !== "Unclassified" && !["Verified", "Approved"].includes(customer.status)) row.suggested.add(doc.customer);
         if (customer.comparison === "Different") row.conflicts.add(doc.customer);
     }
 }
@@ -124,7 +125,7 @@ export function rank(data, profiles, filters, stacked = false) {
             (origin === "archive" && (!business || doc.source !== "Archive")) ||
             (source && doc.source !== source)) continue;
         if (flag === "saved" ? !c.saved : flag === "review" ? !c.review : flag === "research" ? c.industry !== "Unclassified" :
-            flag === "source" ? !c.reference : flag === "type" ? !c.typeConflict : flag === "auto" ? c.industry === "Unclassified" || c.status === "Verified" :
+            flag === "source" ? !c.reference : flag === "type" ? !c.typeConflict : flag === "auto" ? c.industry === "Unclassified" || ["Verified","Approved"].includes(c.status) :
             flag && flag !== c.status && flag !== c.comparison) continue;
 
         if (tests.some(([key, value]) => key in doc.keys && doc.keys[key] !== value)) continue;

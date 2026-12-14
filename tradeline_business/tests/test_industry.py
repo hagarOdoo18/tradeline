@@ -63,7 +63,8 @@ class TestIndustry(unittest.TestCase):
             result = classify(name, True, "Other")
             self.assertIn(sector, SECTORS)
             self.assertEqual(result["industry"], sector)
-            self.assertEqual(result["origin"], "Public source")
+            self.assertEqual(result["origin"], "Approved source")
+            self.assertEqual(result["status"], "Approved")
             self.assertTrue(link.startswith("https://"))
             self.assertEqual(result["reference"], link)
             self.assertEqual(result["comparison"], "Different")
@@ -74,6 +75,9 @@ class TestIndustry(unittest.TestCase):
         self.assertEqual(classify("Other", True, "", ["NAT", "Egypt"])["industry"], "Unclassified")
         self.assertEqual(classify("Other", True, "", ["NAT Egypt"])["industry"], "Technology")
 
-    def test_phrase_tiebreaker(self):
-        self.assertEqual(classify("النيل للتوريدات الصناعية", True, "")["industry"], "Trade & distribution")
+    def test_manual_review_overrides_name_and_saved_industry(self):
+        self.assertEqual(classify("النيل للتوريدات الصناعية", True, "")["industry"], "Unclassified")
+        held = classify("Leader Group", True, "Retail", ["Nile Bank"])
+        self.assertEqual(held["industry"], "Unclassified")
+        self.assertTrue(held["review"])
         self.assertEqual(classify("شركة العاشر للصناعات الهندسية", True, "")["industry"], "Engineering")

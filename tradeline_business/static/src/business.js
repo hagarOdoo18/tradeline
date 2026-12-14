@@ -156,6 +156,20 @@ class Business extends Component {
         this.tab(next);
     }
 
+    get inQueue() {
+        return !this.s.stacked && this.s.f.dimension === "company" && this.s.f.flag === "research";
+    }
+
+    navigate(key) {
+        if (key === "queue") {
+            this.s.f.flag = "research";
+            this.tab("company");
+        } else {
+            if (this.s.f.flag === "research") this.s.f.flag = "";
+            this.tab(key);
+        }
+    }
+
     tab(key) {
         this.s.stacked = key === "overview";
         if (this.s.stacked) key = "company";
@@ -203,7 +217,7 @@ class Business extends Component {
         if (s.expanded !== row.key || s.revision !== revision) return;
         s.choices = options;
         const proposed = options.find(o => o.name.toLowerCase() === c.industry.toLowerCase());
-        s.selection = String(proposed?.id || c.industryId || "");
+        s.selection = c.industry === "Unclassified" ? "" : String(proposed?.id || c.industryId || "");
         s.editor = row.key;
         if (quick && proposed) this.confirmIndustry(row, true);
     }
@@ -212,7 +226,7 @@ class Business extends Component {
         const s = this.s;
         const c = row.customer;
         const selected = s.choices.find(choice => String(choice.id) === String(s.selection));
-        if (!selected || s.saving || s.busy) return;
+        if (!selected || s.saving || s.busy || (sync && !c.partner)) return;
         const same = selected.id === c.industryId;
         this.dialog.add(ConfirmationDialog, {
             title: sync && selected.local ? "Create industry and update Odoo?" : !sync ? "Save Tradeline classification?" : same ? "Verify saved industry?" : "Update customer industry?",
@@ -224,8 +238,11 @@ class Business extends Component {
             confirm: async () => {
                 s.saving = true;
                 try {
-                    const update = await this.orm.call("tradeline.business.dashboard", "review_industry",
-                        [c.partner, selected.id, c.industryId, c.decision, c.name, sync, Boolean(sync && selected.local)]);
+                    const update = c.partner
+                        ? await this.orm.call("tradeline.business.dashboard", "review_industry",
+                            [c.partner, selected.id, c.industryId, c.decision, c.name, sync, Boolean(sync && selected.local)])
+                        : await this.orm.call("tradeline.business.dashboard", "review_archive",
+                            [c.archiveInvoice, selected.id, c.decision, c.name]);
                     if (!update?.audit || !this.data.customers[row.key]) {
                         await this.refresh();
                         return;
@@ -233,7 +250,7 @@ class Business extends Component {
                     const current = this.data.customers[row.key];
                     const oldIndustry = current.industry;
                     const candidate = !current.types.includes("Business") && update.candidate;
-                    Object.assign(current, update, {candidate, company: !update.candidate, review: candidate || current.typeConflict || update.comparison !== "Match"});
+                    Object.assign(current, update, {candidate, company: !update.candidate, review: candidate || current.typeConflict || Boolean(c.partner && update.comparison !== "Match")});
                     for (const doc of this.data.docs) {
                         if (doc.customer === row.key) doc.keys.industry = update.industry;
                     }

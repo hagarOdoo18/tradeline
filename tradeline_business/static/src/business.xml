@@ -91,12 +91,13 @@
   </div>
   <section class="board" t-ref="board">
     <label class="mobileDimension">Rankings
-      <select t-att-value="s.stacked ? 'overview' : f.dimension" t-on-change="ev => this.tab(ev.target.value)">
+      <select t-att-value="inQueue ? 'queue' : s.stacked ? 'overview' : f.dimension" t-on-change="ev => this.navigate(ev.target.value)">
         <option value="overview" t-att-selected="s.stacked">All rankings</option>
-        <option t-foreach="tabs" t-as="pair" t-key="pair[0]" t-att-value="pair[0]" t-att-selected="!s.stacked and pair[0] === f.dimension" t-esc="pair[1]"/>
+        <option value="queue" t-att-selected="inQueue">Unclassified</option>
+        <option t-foreach="tabs" t-as="pair" t-key="pair[0]" t-att-value="pair[0]" t-att-selected="!inQueue and !s.stacked and pair[0] === f.dimension" t-esc="pair[1]"/>
       </select>
     </label>
-    <nav><button t-on-click="() => this.tab('overview')" t-att-class="{active:s.stacked}">All rankings</button><button t-foreach="tabs" t-as="pair" t-key="pair[0]" t-att-class="{active: !s.stacked and pair[0] === f.dimension}" t-on-click="() => this.tab(pair[0])" t-esc="pair[1]"/></nav>
+    <nav><button t-on-click="() => this.navigate('overview')" t-att-class="{active:s.stacked}">All rankings</button><button t-on-click="() => this.navigate('queue')" t-att-class="{active:inQueue}">Unclassified</button><button t-foreach="tabs" t-as="pair" t-key="pair[0]" t-att-class="{active: !inQueue and !s.stacked and pair[0] === f.dimension}" t-on-click="() => this.navigate(pair[0])" t-esc="pair[1]"/></nav>
     <div class="filters">
       <label>Search<input type="search" placeholder="Company, rep, SKU, invoice…" t-att-value="s.input" t-on-input="search"/></label>
       <button t-on-click="() => s.filters = !s.filters" t-att-class="{selected:s.filters}" t-esc="s.filters ? 'Fewer filters' : 'More filters'"/>
@@ -105,7 +106,7 @@
         <option value="confirmed">Business invoices</option><option value="current">Odoo company</option><option value="archive">Archive company</option><option value="possible">Possible businesses</option><option value="all">Include possible</option>
       </select></label>
       <label>Classification<select t-model="f.flag" t-on-change="changed">
-        <option value="">All classifications</option><option value="auto">Classified locally</option><option value="source">Has public reference</option><option value="Match">Match</option><option value="Different">Different</option><option value="Missing in Odoo">Missing in Odoo</option><option value="research">Needs research</option><option value="type">Customer type conflict</option><option value="Verified">Administrator reviewed</option><option value="review">All needing review</option>
+        <option value="">All classifications</option><option value="auto">Classified locally</option><option value="source">Has public reference</option><option value="Approved">Approved source</option><option value="Match">Match</option><option value="Different">Different</option><option value="Missing in Odoo">Missing in Odoo</option><option value="research">Unclassified</option><option value="type">Customer type conflict</option><option value="Verified">Administrator reviewed</option><option value="review">All needing review</option>
       </select></label>
       <label>Buying pattern<select t-model="f.segment" t-on-change="changed">
         <option value="">All purchases</option><option value="only" t-att-disabled="data.incomplete">iPhone only</option><option value="mac" t-att-disabled="data.incomplete">iPhone, no Mac</option><option value="mixed">iPhone + others, no Mac</option><option value="tablet">iPad without Mac or active iPhone</option><option value="repeat">Repeat iPhone buyers, no Mac</option><option value="phone">All iPhone buyers</option><option value="check">Check before outreach</option>
@@ -118,11 +119,12 @@
     <div class="audit" t-att-class="{compact: co and f.segment and !s.filters}">
       <b>Company checks</b>
       <button t-on-click="() => this.audit('auto')" t-att-class="{active: f.flag === 'auto'}">Classified locally <b t-esc="t.suggested.size"/></button>
+      <button t-if="t.approved.size" t-on-click="() => this.audit('Approved')" t-att-class="{active: f.flag === 'Approved'}">Approved source <b t-esc="t.approved.size"/></button>
       <button t-if="t.sources.size" t-on-click="() => this.audit('source')" t-att-class="{active: f.flag === 'source'}">Public references <b t-esc="t.sources.size"/></button>
       <button t-on-click="() => this.audit('Match')" t-att-class="{active: f.flag === 'Match'}">Match <b t-esc="t.matches.size"/></button>
       <button t-on-click="() => this.audit('Different')" t-att-class="{active: f.flag === 'Different'}">Different <b t-esc="t.conflicts.size"/></button>
       <button t-on-click="() => this.audit('Missing in Odoo')" t-att-class="{active: f.flag === 'Missing in Odoo'}">Missing in Odoo <b t-esc="t.missing.size"/></button>
-      <button t-on-click="() => this.audit('research')" t-att-class="{active: f.flag === 'research'}">Needs research <b t-esc="t.unknown.size"/></button>
+      <button t-on-click="() => this.audit('research')" t-att-class="{active: f.flag === 'research'}">Unclassified <b t-esc="t.unknown.size"/></button>
       <button t-on-click="() => this.audit('type')" t-att-class="{active: f.flag === 'type'}">Type conflict <b t-esc="t.typeIssues.size"/></button>
       <button t-on-click="() => this.audit('Verified')" t-att-class="{active: f.flag === 'Verified'}">Reviewed <b t-esc="t.verified.size"/></button>
     </div>
@@ -180,8 +182,13 @@
         </footer>
       </article>
     </t>
+    <div t-if="inQueue" class="queueIntro">
+      <b t-esc="d.rows.length ? 'Review one company at a time' : 'No unclassified accounts in this selection'"/>
+      <p>Check the invoices, then choose Classify. Saving for Tradeline removes the company from this list. Only linked contacts can be updated in Odoo.</p>
+      <button t-on-click="() => this.navigate('company')">Back to companies</button>
+    </div>
     <header class="rankHeader" data-board="company">
-      <h2><t t-esc="tabs.find(pair => pair[0] === f.dimension)[1]"/> <span t-esc="d.rows.length"/></h2>
+      <h2><t t-esc="inQueue ? 'Unclassified' : tabs.find(pair => pair[0] === f.dimension)[1]"/> <span t-esc="d.rows.length"/></h2>
       <t t-if="inv">
         <button t-if="d.rows.some(r => r.doc.source === 'Odoo')" t-on-click="() => this.originals('Odoo')">Open Odoo invoices ↗</button>
         <button t-if="d.rows.some(r => r.doc.source === 'Archive')" t-on-click="() => this.originals('Archive')">Open archive ↗</button>
@@ -216,12 +223,12 @@
             <i t-att-style="'width:' + r.width + '%'"/>
           </td>
           <t t-if="co and f.segment"><td class="next" t-esc="opportunity(profiles.get(r.key)) || 'Review product mix'"/><td><t t-esc="r.phones"/> / <t t-esc="r.orders"/></td></t>
-          <td t-if="co or inv"><b t-esc="c.industry === 'Unclassified' ? 'Needs research' : c.industry"/><small t-esc="c.origin === 'Needs research' ? c.hints || 'No clear signal' : c.origin"/></td>
+          <td t-if="co or inv"><b t-esc="c.industry"/><small t-esc="c.origin === 'Needs research' ? c.hints || 'No clear signal' : c.origin"/></td>
           <td t-if="co" t-esc="c.saved || '—'"/>
           <td t-if="co"><button class="flag" t-att-class="{warning: c.comparison !== 'Match', conflict: c.comparison === 'Different'}" t-on-click="() => this.expand(r)" t-att-aria-expanded="s.expanded === r.key ? 'true' : 'false'"><i t-if="c.comparison !== 'Match'" class="fa fa-exclamation-triangle" aria-hidden="true"/> <t t-esc="warning(c)"/> <t t-esc="s.expanded === r.key ? '−' : '+'"/></button><small t-if="c.typeConflict" class="warn">⚠ Customer type conflict</small>
-            <div class="shortcuts" t-if="c.partner">
-              <button t-if="c.comparison !== 'Match' and c.industry !== 'Unclassified'" t-att-disabled="s.busy or s.saving" t-on-click="() => this.editIndustry(r, true)">Update Odoo</button>
-              <button t-att-disabled="s.busy or s.saving" t-on-click="() => this.editIndustry(r)">Correct Tradeline</button>
+            <div class="shortcuts" t-if="c.partner or c.archiveInvoice">
+              <button t-if="c.partner and c.comparison !== 'Match' and c.industry !== 'Unclassified'" t-att-disabled="s.busy or s.saving" t-on-click="() => this.editIndustry(r, true)">Update Odoo</button>
+              <button t-att-disabled="s.busy or s.saving" t-on-click="() => this.editIndustry(r)" t-esc="c.industry === 'Unclassified' ? 'Classify' : 'Correct Tradeline'"/>
             </div>
           </td>
           <td t-if="co"><button t-on-click="() => this.drill(r, 'rep')" t-esc="r.leadingRep"/></td>
@@ -254,17 +261,17 @@
             <p t-if="c.aliases.length">Archive names · <t t-esc="c.aliases.join(', ')"/></p>
             <p>Size · <t t-esc="c.size || 'Unknown'"/>　 Recorded devices · <t t-esc="c.devices || 'Unknown'"/>　 Purchased families · <t t-esc="[...profiles.get(r.key).bought].join(', ')"/></p>
             <p t-if="c.audit">Last review · <b t-esc="c.audit.by"/> · <t t-esc="c.audit.date"/> UTC · <t t-esc="c.audit.previous || 'Missing'"/> → <t t-esc="c.audit.chosen"/></p>
-            <p t-if="!c.partner">Link this archived account to an Odoo customer before editing its industry.</p>
-            <button t-elif="s.editor !== r.key" class="editIndustry" t-on-click="() => this.editIndustry(r)">Review industry</button>
+            <p t-if="!c.partner">Archive only. Your decision applies to this archive account and leaves the original invoices unchanged.</p>
+            <button t-if="s.editor !== r.key" class="editIndustry" t-on-click="() => this.editIndustry(r)">Review industry</button>
             <div t-elif="s.choices.length" class="editForm">
               <label>Industry
                 <select t-model="s.selection">
                   <option value="">Choose an industry</option>
-                  <option t-foreach="s.choices" t-as="choice" t-key="choice.id" t-att-value="choice.id + ''" t-att-selected="s.selection === (choice.id + '')" t-esc="choice.name + (choice.local ? ' · New to Odoo' : '')"/>
+                  <option t-foreach="s.choices" t-as="choice" t-key="choice.id" t-att-value="choice.id + ''" t-att-selected="s.selection === (choice.id + '')" t-esc="choice.name + (c.partner and choice.local ? ' · New to Odoo' : '')"/>
                 </select>
               </label>
               <button class="editIndustry" t-att-disabled="!s.selection or s.saving or s.busy" t-on-click="() => this.confirmIndustry(r)">Save for Tradeline only</button>
-              <button class="editIndustry" t-att-disabled="!s.selection or s.saving or s.busy" t-on-click="() => this.confirmIndustry(r, true)" t-esc="s.selection === (c.industryId + '') ? 'Verify saved industry' : (s.selection + '').startsWith('local:') ? 'Create in Odoo…' : 'Update Odoo too'"/>
+              <button t-if="c.partner" class="editIndustry" t-att-disabled="!s.selection or s.saving or s.busy" t-on-click="() => this.confirmIndustry(r, true)" t-esc="s.selection === (c.industryId + '') ? 'Verify saved industry' : (s.selection + '').startsWith('local:') ? 'Create in Odoo…' : 'Update Odoo too'"/>
               <button t-on-click="() => s.editor = ''">Cancel</button>
             </div>
             <p t-else="">No editable industry choices. Check customer write access or the available industries.</p>
@@ -285,7 +292,7 @@
     </table>
     </div>
     <p t-if="!d.rows.length and f.flag === 'review'">No reviews left in this selection. <button t-on-click="() => this.audit('Verified')">See verified accounts</button></p>
-    <p t-elif="!d.rows.length">No matching sales. Check the date range or reset filters.</p>
+    <p t-elif="!d.rows.length and !inQueue">No matching sales. Check the date range or reset filters.</p>
     <footer><button t-att-disabled="!s.page" t-on-click="() => s.page--">← Previous</button>
       <span>Page <t t-esc="s.page + 1"/> of <t t-esc="Math.max(1, Math.ceil(d.rows.length / 30))"/></span>
       <button t-att-disabled="(s.page + 1) * 30 >= d.rows.length" t-on-click="() => s.page++">Next →</button>
