@@ -72,6 +72,29 @@ class BusinessReportTest(TransactionCase):
         self.assertTrue(docs[0]["mismatch"])
         self.assertEqual(docs[0]["items"][0]["net"], 123)
 
+    def test_archive_only_decision(self):
+        from odoo.exceptions import AccessError, ValidationError
+        self.env.company.name = "Tradeline QA"
+        doc = self.env["legacy.invoice"].create({
+            "source_db": "qa", "source_id": 654, "source_partner_id": 765,
+            "source_team_name": self.admin.branch_ids[:1].name if "branch_ids" in self.admin._fields else False,
+            "source_partner_name": "Unnamed QA", "source_partner_type": "company",
+            "invoice_date": "2025-12-15", "amount_untaxed": 123,
+            "state": "open", "invoice_type": "out_invoice",
+        })
+        key = "legacy:qa:765"
+        report = lambda: self.service.report("2025-12-01", "2025-12-31")["customers"][key]
+        self.assertEqual(report()["industry"], "Unclassified")
+        args = (doc.id, "local:Education", 0, doc.source_partner_name)
+        with self.assertRaises(AccessError):
+            self.service.with_user(self.env.ref("base.public_user")).review_archive(*args)
+        saved = self.service.review_archive(*args)
+        self.assertEqual(saved["industry"], "Education")
+        self.assertEqual(report()["status"], "Verified")
+        self.assertFalse(doc.partner_id)
+        with self.assertRaises(ValidationError):
+            self.service.review_archive(*args)
+
     def test_billing_contact_and_parent_disagree(self):
         self.env.company.name = "Tradeline QA"
         parent = self.env["res.partner"].create({"name": "Hill Bank", "is_company": True})

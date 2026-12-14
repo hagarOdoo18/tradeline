@@ -2,6 +2,7 @@ from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 
 
+from .dashboard import archive_key, archive_scope
 from .industry import canonical, compare, SECTORS, normalize
 
 
@@ -11,7 +12,8 @@ class IndustryReview(models.Model):
     _order = "id desc"
 
     company_id = fields.Many2one("res.company", required=True, index=True)
-    partner_id = fields.Many2one("res.partner", required=True, index=True, ondelete="cascade")
+    partner_id = fields.Many2one("res.partner", index=True, ondelete="cascade")
+    archive_key = fields.Char(index=True)
     reviewer_id = fields.Many2one("res.users", required=True)
     customer_name = fields.Char(required=True)
     previous = fields.Char()
@@ -41,10 +43,20 @@ class ReviewService(models.AbstractModel):
                 decisions.setdefault(entry.partner_id.id, entry)
         return decisions
 
+    def _archive_decisions(self, keys):
+        result = {}
+        if keys:
+            for entry in self.env["tradeline.business.review"].sudo().search([
+                ("company_id", "=", self.env.company.id), ("archive_key", "in", list(keys)),
+            ], order="id desc"):
+                result.setdefault(entry.archive_key, entry)
+        return result
+
     def _annotate_reviews(self, customers):
         decisions = self._decisions({c["partner"] for c in customers.values() if c["partner"]})
-        for c in customers.values():
-            decision = decisions.get(c["partner"])
+        archive = self._archive_decisions([key for key, c in customers.items() if not c["partner"]])
+        for key, c in customers.items():
+            decision = decisions.get(c["partner"]) if c["partner"] else archive.get(key)
             c["decision"] = decision.id if decision else 0
             if not decision:
                 continue
@@ -54,11 +66,13 @@ class ReviewService(models.AbstractModel):
                 comparison = compare(decision.chosen, c.get("saved", decision.chosen))
                 c.update(status="Verified", industry=canonical(decision.chosen), origin="Administrator",
                          comparison=comparison, review=bool(c["candidate"] or c.get("typeConflict")
-                                                            or comparison != "Match"))
+                                                            or (c["partner"] and comparison != "Match")))
 
     @api.model
     def review_choices(self, partner_id):
         self._check_reviewer()
+        if not partner_id:
+            return [dict(id="local:" + sector, name=sector, local=True) for sector in SECTORS]
         partner = self.env["res.partner"].browse(int(partner_id)).exists()
         if not partner:
             raise ValidationError(_("Customer no longer exists. Refresh the report."))
@@ -69,6 +83,36 @@ class ReviewService(models.AbstractModel):
         existing = {normalize(choice["name"]) for choice in choices}
         return choices + [dict(id="local:" + sector, name=sector, local=True)
                           for sector in SECTORS if normalize(sector) not in existing]
+
+    @api.model
+    def review_archive(self, invoice_id, choice, prior_decision, expected_name):
+        """Only save a local decision, deriving the archive identity from an accessible invoice."""
+        self._check_reviewer()
+        if choice not in {"local:" + sector for sector in SECTORS}:
+            raise ValidationError(_("Choose a Tradeline industry."))
+        company = self.env.company
+        domain = [
+            ("id", "=", int(invoice_id)), ("company_id", "=", company.id),
+            ("partner_id", "=", False), ("state", "in", ["paid", "open"]),
+            ("invoice_type", "in", ["out_invoice", "out_refund"]),
+            ("invoice_date", ">=", "2025-01-01"), ("invoice_date", "<=", "2025-12-31"),
+        ] + archive_scope(company.name)
+        branches = getattr(self.env.user, "branch_ids", False)
+        if branches:
+            domain.append(("source_team_name", "in", branches.mapped("name")))
+        invoice = self.env["legacy.invoice"].search(domain, limit=1)
+        if not invoice or (invoice.source_partner_name or "Unnamed company") != expected_name:
+            raise ValidationError(_("Refresh the report to check this archive customer."))
+        key = archive_key(invoice.source_db, invoice.source_partner_id, invoice.id)
+        latest = self._archive_decisions([key]).get(key)
+        if (latest.id if latest else 0) != prior_decision:
+            raise ValidationError(_("Another review was saved. Refresh the report."))
+        self.env["tradeline.business.review"].sudo().create(dict(
+            company_id=company.id, archive_key=key, reviewer_id=self.env.uid,
+            customer_name=expected_name, previous=latest.chosen if latest else False, chosen=choice[6:]))
+        result = dict(partner=False, name=expected_name, saved="", candidate=True)
+        self._annotate_reviews({key: result})
+        return result
 
     @api.model
     def review_industry(self, partner_id, industry_id, expected, prior_decision, expected_name, sync=True, create_sector=False):

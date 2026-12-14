@@ -1,11 +1,12 @@
 from functools import lru_cache
 import re
+from hashlib import sha256
 import unicodedata
 
 if __package__:
-    from .research import PUBLIC_NAMES
+    from .research import MANUAL_ONLY, PUBLIC_NAMES
 else:  # Standalone classifier checks
-    from research import PUBLIC_NAMES
+    from research import MANUAL_ONLY, PUBLIC_NAMES
 
 
 def normalize(value):
@@ -40,7 +41,7 @@ RULES.update({
     "Entertainment & sports": "entertainment|gaming|football|للانشطة الرياضية|الرياضية|الترفيهية|للترفيه|لكرة القدم|نادي رياضي",
     "Public sector": "ministry of|embassy|سفارة|وزارة|الهيئة العامة|القنصلية|رئاسة مجلس",
     "Nonprofit": "charity|unicef|unhcr|red crescent|nonprofit|الخيرية|للاعمال الخيرية|جمعية|للتنمية المجتمعية",
-    "Security": "دار الاطفاء لمستلزمات المصانع|guarding|security services|للحراسة|للحراسات|للخدمات الامنية|للامن والحراسة",
+    "Security": "guarding|security services|للحراسة|للحراسات|للخدمات الامنية|للامن والحراسة",
     "Professional services": "translation|translators|accountants|auditing|recruitment|outsourcing|human resources|للمحاسبة|للمراجعة|للترجمة|للتوظيف|الموارد البشرية|للموارد البشرية|للحلول الادارية|الادارية",
     "Facilities management": "facilities management|facility management|لادارة المنشات|لادارة المرافق|للنظافة|لخدمات النظافة|للصيانة والنظافة",
     "Fashion & textiles": "garments|textiles|fashion|للملابس|الملابس|للمنسوجات|للغزل|والنسيج|للازياء|للاقمشة",
@@ -226,28 +227,8 @@ def compare(industry, saved):
     return "Different"
 
 
-# Compare full business names only. Never match a brand as a substring of
-# an unrelated company or combine two different billing aliases into one name.
-def identity(text):
-    return re.sub(r" (?:llc|l l c|sae|s a e|limited|ltd|ش م م|ذ م م)$", "",
-                  re.sub(r"^(?:شركه|الشركه) ", "", text))
-
-
-SOURCES = {identity(normalize(key)): value for key, value in PUBLIC_NAMES.items()}
-PHRASES = pattern({
-    "Manufacturing": "للصناعات الهندسية|لتصنيع و تطوير المعدات|صناعة المعدات",
-    "Real estate": "للمنتجعات العمرانية|للتنمية السياحية و العمرانية",
-    "Trade & distribution": "للتوريدات الصناعية|لاستيراد وتوزيع|لتوريد المعدات",
-    "Professional services": "للاستشارات التجارية|للاستشارات الهندسية وادارة المشروعات",
-    "Travel & tourism": "لادارة المشروعات السياحية",
-    "Business services": "للخدمات ولاداره المشرعات والتوريدات|للخدمات ولاداره المشروعات والتوريدات",
-    "Chemicals": "للدهانات والديكور|للاعمال الزراعية و الكيماوية|لمواد البناء والكيماويات",
-    "Energy": "للخدمات البترولية",
-    "Consumer goods": "للاثاث والديكور|للاثاث و الديكور",
-    "Hospitality": "للفنادق و السياحة|للسياحة و الفنادق فندق",
-    "Retail": "البيع بالتجزئة للاجهزة",
-    "Holdings & investment": "القابضة للاستثمارات المالية",
-})
+# Approval is specific to the full reviewed name, including legal suffixes.
+SOURCES = {normalize(key): value for key, value in PUBLIC_NAMES.items()}
 
 
 def classify(name, company, saved, archive_name=""):
@@ -256,13 +237,14 @@ def classify(name, company, saved, archive_name=""):
     legal = next((m.group() for text in texts if (m := LEGAL_RE.search(text))), "")
     hints = {}
     sources = {}
+    held = any(sha256(text.encode()).hexdigest() in MANUAL_ONLY for text in texts)
     for text in texts:
-        match = SOURCES.get(identity(text))
+        match = SOURCES.get(text)
         if match:
             sector, url = match
             hints.setdefault(sector, text)
             sources.setdefault(sector, url)
-    origin = "Public source"
+    origin = "Approved source"
     if not hints:
         for origin, (terms, regex) in (
             ("Business activity", SPECIFIC),
@@ -274,20 +256,14 @@ def classify(name, company, saved, archive_name=""):
                     hints.setdefault(terms[word], word)
             if hints:
                 break
-    # Only resolve competing keywords within a single name. Separate billing
-    # identities pointing to different sectors still need human review.
-    if len(hints) > 1 and len(texts) == 1 and not sources:
-        terms, regex = PHRASES
-        phrases = {terms[m.group()]: m.group() for m in regex.finditer(texts[0])}
-        if len(phrases) == 1:
-            hints, origin = phrases, "Activity phrase"
     if not (company or saved or legal or hints):
         return None
-    industry = next(iter(hints)) if len(hints) == 1 else "Unclassified"
+    industry = next(iter(hints)) if len(hints) == 1 and not held else "Unclassified"
     comparison = compare(industry, saved)
     if industry == "Unclassified":
         origin = "Needs research"
-    status = ("Ambiguous" if len(hints) > 1 else "Unknown" if not hints else
+    status = ("Unknown" if held else "Approved" if origin == "Approved source" else
+              "Ambiguous" if len(hints) > 1 else "Unknown" if not hints else
               "Check industry" if comparison == "Different" else "Suggested")
     reference = sources.get(industry) or REFERENCES.get(hints.get(industry), ("", ""))[1]
     return dict(industry=industry, reference=reference, saved=saved or "", comparison=comparison, origin=origin,

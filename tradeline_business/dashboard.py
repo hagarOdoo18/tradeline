@@ -25,6 +25,10 @@ def archive_scope(company):
     return [("id", "=", 0)]
 
 
+def archive_key(source_db, source_partner_id, invoice_id):
+    return f"legacy:{source_db}:{source_partner_id or 'invoice-' + str(invoice_id)}"
+
+
 def batches(model, domain, names):
     last = 0
     while True:
@@ -151,14 +155,15 @@ class BusinessDashboard(models.AbstractModel):
                 individual = kind in ("person", "individual")
                 archived = old and corporate
                 saved = partner.industry_id.name if partner else ""
-                key = f"p{partner.id}" if partner else (
-                    f"legacy:{row['source_db']}:{row['source_partner_id'] or 'invoice-' + str(row['id'])}")
+                key = f"p{partner.id}" if partner else archive_key(
+                    row["source_db"], row["source_partner_id"], row["id"])
                 if key not in customers and not (company or corporate or saved or eligible(name, alias)):
                     continue
                 if key not in customers:
                     customers[key] = dict(
                         name=name, partner=partner.id if partner else False, saved=saved,
                         industryId=partner.industry_id.id if partner else False,
+                        archiveInvoice=False if partner else row["id"],
                         company=company, archived=False, aliases=set(), types=set(),
                         size=getattr(partner, "company_size", False) or "",
                         devices=getattr(partner, "company_device", False) or 0)
