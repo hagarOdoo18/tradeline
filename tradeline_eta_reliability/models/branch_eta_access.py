@@ -9,6 +9,15 @@ class EtaBranchInvoiceAccess(models.Model):
 
     eta_branch_hide_native_controls = fields.Boolean(compute='_compute_eta_branch_controls')
 
+    eta_user_is_admin = fields.Boolean(compute='_compute_eta_user_is_admin',
+        help='Technical: current user is a system administrator (controls ETA send visibility).')
+
+    @api.depends_context('uid')
+    def _compute_eta_user_is_admin(self):
+        is_admin = self.env.user.has_group('base.group_system')
+        for move in self:
+            move.eta_user_is_admin = is_admin
+
     @api.depends_context('uid')
     @api.depends('move_type', 'edi_document_ids', 'edi_document_ids.edi_format_id.code')
     def _compute_eta_branch_controls(self):
