@@ -435,28 +435,50 @@ class Business extends Component {
         this.tab(next);
     }
 
-    get industryViews() {
+    async toggleDigest() {
+        if (this.s.digest) {
+            this.s.digest = null;
+            return;
+        }
+        this.s.digest = await this.orm.call("tradeline.business.dashboard", "digest_settings", []);
+    }
+
+    async saveDigest() {
+        const config = this.s.digest;
+        this.s.digest = await this.orm.call("tradeline.business.dashboard", "save_digest_settings",
+            [config.recipients, config.enabled]);
+        this.notify.add(this.s.digest.enabled ? "Daily and MTD delivery enabled" : "Delivery disabled", {type:"success"});
+    }
+
+    get repSources() {
+        return [...this.report.total.repSources].map(([source, count]) => source + " (" + count + ")").join(" · ");
+    }
+
+    get explorerViews() {
         const t = this.report.total;
+        const rep = this.s.f.pins.rep;
         return [
+            ...(rep ? [{key:"industry", icon:"industry", count:this.report.sectors.size}] : []),
             {key:"company", icon:"building-o", count:t.accounts},
             {key:"product", icon:"cube", count:t.products.size},
             {key:"family", icon:"cubes", count:t.mix.size},
-            {key:"rep", icon:"users", count:t.reps.size},
+            ...(!rep ? [{key:"rep", icon:"users", count:t.reps.size}] : []),
             {key:"invoice", icon:"file-text-o", count:t.count + t.credits},
         ];
     }
 
-    entireIndustry(all = false) {
+    resetExplorer(all = false) {
         this.saveView();
-        const industry = this.s.f.pins.industry;
+        const key = this.s.f.pins.rep ? "rep" : "industry";
+        const anchor = this.s.f.pins[key];
         clearTimeout(this.searchTimer);
         this.s.input = "";
         this.s.f = defaults();
-        if (!all) this.s.f.pins.industry = industry;
-        this.tab(all ? "industry" : "company");
+        if (!all) this.s.f.pins[key] = anchor;
+        this.tab(all ? key : key === "rep" ? "industry" : "company");
     }
 
-    viewIndustryBy(key) {
+    exploreBy(key) {
         if (!key) return;
         if (!this.s.f.pins[key]) return this.switchView(key);
         this.saveView();
@@ -675,6 +697,7 @@ class Business extends Component {
             "Credits", "Net quantity", "Accounts", "Industries", "Leading family", "Latest purchase",
             "Company flag", "Odoo industry (tags)", "Suggested industry", "Status", "Customer ID",
             "Invoice source", "Invoice ID", "Leading rep by net sales", "Start", "End", "Tradeline industry", "Classified by", "Comparison", "Invoice customer type", "Public source", "Confidence", "Evidence", "Odoo tags"]];
+        if (dim === "invoice") records[0].push("Rep source");
         if (dim === "product") records[0].push("SKU", "Categories", "Net sales per net unit");
         for (const r of this.report.rows) {
             const c = ["company", "invoice"].includes(dim) ? r.customer : null;
@@ -682,6 +705,7 @@ class Business extends Component {
             records.push([r.rank, r.label, r.net, r.count, r.credits, r.units, r.accounts, r.breadth,
                 r.top, r.last, c && this.companySource(c), c?.saved, c?.hints, c?.status,
                 c && r.doc.customer, doc?.source, doc?.id, doc?.keys.rep || r.leadingRep, ...this.dates, c?.industry, c?.origin, c?.comparison, doc?.customerType || c?.types.join(", "), c?.reference, c?.confidence, c?.evidence, c?.tags?.join(" | ")]);
+            if (doc) records[records.length - 1].push(doc.repSource);
             if (dim === "product") records[records.length - 1].push(r.sku, [...r.categories].join(" | "),
                 r.units > 0 ? (r.net / r.units).toFixed(this.data.digits) : "");
         }

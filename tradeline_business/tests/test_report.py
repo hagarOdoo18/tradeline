@@ -230,3 +230,52 @@ class BusinessReportTest(TransactionCase):
         user.branch_ids = [Command.set(branches[:2].ids)]
         visible = branches.with_user(user).search([("id", "in", branches.ids)])
         self.assertEqual(set(visible.ids), set(branches[:2].ids))
+
+    def test_rep_evidence(self):
+        resolve = self.service._resolve_rep
+        pos = ("Ada", "A", 5, "POS order")
+        sale = ("Ada", "A", 5, "Sales order")
+        other = ("Bob", "B", 6, "Sales order")
+        self.assertEqual(resolve(False, False, False, [pos, sale])[0], "Ada")
+        self.assertEqual(resolve(False, False, False, [pos, other])[-1], "Conflicting rep records")
+        self.assertEqual(resolve("Bob", "B", 6, [pos])[0], "Bob")
+        self.assertFalse(resolve(False, "B", 6, [pos])[0])
+        self.assertFalse(resolve(False, False, False, [])[0])
+
+    def test_digest_totals(self):
+        from datetime import date
+        from ..digest import summaries
+        def doc(day, amount, business=True):
+            return dict(date="2026-03-" + day, business=business, refund=amount < 0,
+                        customer="x", rep="", branch="", items=[dict(net=amount, product="Air", sku="a", family="Mac")])
+        data = dict(docs=[doc("01", 20), doc("02", 15), doc("02", -5), doc("02", 130, False)],
+                    customers={"x": dict(name="Demo", industry="Technology")}, digits=2, currency="EGP", company="Demo")
+        day, month = summaries(data, date(2026, 3, 2))
+        self.assertEqual((day["total"], month["total"]), ("10.00", "30.00"))
+        self.assertEqual((month["unassigned"], day["credits"]), ("30.00", 1))
+        self.assertFalse(day["boards"][0][1])
+        self.assertEqual(month["boards"][3][1][0][1], "30.00")
+
+    def test_digest_delivery(self):
+        from datetime import date
+        from unittest.mock import patch
+        from odoo.exceptions import AccessError, ValidationError
+        service = self.service
+        with self.assertRaises(AccessError):
+            service.with_user(self.env.ref("base.public_user")).digest_settings()
+        with self.assertRaises(ValidationError):
+            service.save_digest_settings("bad", True)
+        self.assertFalse(service.save_digest_settings("", False)["enabled"])
+        params = self.env["ir.config_parameter"].sudo()
+        params.set_param("database.is_neutralized", False)
+        clock = type("Clock", (), {"send_hour": 7, "timezone": "Africa/Cairo"})()
+        files = [(dict(scope=x, period="Sample", total="10", currency="EGP"), b"%PDF-sample") for x in ["Daily", "MTD"]]
+        with patch.object(type(service), "_clock", return_value=clock), patch.object(type(service), "_digest_files", return_value=files):
+            cfg = service.save_digest_settings("one@example.invalid, two@example.invalid, one@example.invalid", True)
+            self.assertEqual(cfg["timing"], "07:00 · Africa/Cairo")
+            for _ in range(2):
+                service._queue_day(date(2026, 3, 31))
+            mails = self.env["mail.mail"].search([("email_to", "in", ["one@example.invalid", "two@example.invalid"])])
+            self.assertEqual(len(mails), 2)
+            self.assertEqual(len(mails.attachment_ids), 4)
+            self.assertTrue(all(m.state == "outgoing" for m in mails))
