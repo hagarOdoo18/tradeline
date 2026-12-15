@@ -89,6 +89,11 @@ def build_server(client):
         return call("metric_definitions", {})
 
     @server.tool(annotations=readonly)
+    def tradeline_business(spec: dict[str, Any]) -> dict[str, Any]:
+        """Administrator-only business sales. Optional segment iphone_only or iphone_without_mac. group_by industry, company, family, product, rep, classification, month or invoice. Optional exact filters industry, company, family, product, sku, rep, comparison, classification, date_from/date_to, offset and limit. Recommended and tentative count. Use answer_contract and totals."""
+        return call("tradeline_business", {"spec": spec})
+
+    @server.tool(annotations=readonly)
     def financial_report(spec: dict[str, Any]) -> dict[str, Any]:
         """Canonical financial report: metric=invoice_net_revenue or ledger_gross_margin; date_from/date_to YYYY-MM-DD required; grain=total/day/month; optional domain, limit, title. Keeps company currencies separate, returns definition and coverage. Missing COGS is not proof of profit."""
         return call("financial_report", {"spec": spec})

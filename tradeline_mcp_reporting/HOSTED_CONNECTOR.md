@@ -317,3 +317,13 @@ server but its callback was never reached); adding only the intended callback
 allowed the redirect. All 26 MCP tests passed, including assertions for the narrow
 callback policy and unchanged self-only policy elsewhere. See
 [MDN's form-action redirect behavior](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/form-action).
+
+## Tradeline Business
+
+Use the read-only `tradeline_business` tool with an object named `spec`. The separate Business setting in External MCP reporting, existing reporting permissions, Administrator identity and dashboard access are required. The optional Business addon must be installed. No new user or group membership is granted.
+
+- Rank companies buying iPhones without Macs with `{"spec":{"group_by":"company","segment":"iphone_without_mac"}}`.
+- Inspect one buyer with `{"spec":{"group_by":"product","company":"Exact buyer name"}}`. Use `group_by` of `invoice` for document links. Equal display names can match more than one buyer.
+- Compare classifications with `{"spec":{"group_by":"classification","comparison":"Different"}}`.
+
+The default period starts on 1 January 2025. Date filters apply to the full dashboard snapshot. Check the returned preparation time, coverage notes and date filters. Rankings use net pre-tax amounts including credits. Product filters select matching lines. Use the full totals, follow next_offset to page, and treat tentative classifications as unverified.
