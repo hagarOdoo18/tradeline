@@ -1,0 +1,78 @@
+<odoo>
+  <data noupdate="1">
+    <record id="cron_business_digest" model="ir.cron">
+      <field name="name">Tradeline Business — daily and MTD reports</field>
+      <field name="model_id" ref="model_tradeline_business_dashboard"/>
+      <field name="user_id" ref="base.user_admin"/>
+      <field name="groups_id" eval="[(4, ref('base.group_system'))]"/>
+      <field name="state">code</field>
+      <field name="code">model._queue_digests()</field>
+      <field name="interval_number">5</field>
+      <field name="interval_type">minutes</field>
+    </record>
+  </data>
+  <template id="business_brief">
+    <html><head><meta charset="utf-8"/>
+    <style>
+      body {margin:0 4%;color:#142e28;font:13px Arial,sans-serif}
+      table {width:100%;border-collapse:collapse;table-layout:fixed}
+      td {padding:0;vertical-align:middle}
+      .top {border-top:5px solid #00844c;padding:16px 0 12px}
+      img {width:122px;vertical-align:middle}
+      .kicker {font-size:11px;letter-spacing:1.6px;font-weight:bold;color:#00844c}
+      .right {text-align:right}
+      h1 {font-size:29px;letter-spacing:-1px;margin:6px 0}
+      .hero {background:#103b32;color:white}
+      .hero td {padding:17px 10px}
+      .hero b {display:block;font-size:20px;margin-top:6px}
+      .hero small {color:#bcf0db;font-size:11px}
+      .box {background:#eff7f3;padding:13px 16px;margin-top:14px}
+      .chart td {vertical-align:bottom;text-align:center;height:80px}
+      .chart div {margin:auto;background:#00965a;width:72%;max-width:42px}
+      .axis td {text-align:center;font-size:10px;color:#56796e;padding-top:5px}
+      h2 {font-size:17px;margin:17px 0 7px}
+      .rows td {height:29px;border-bottom:1px solid #e2eee9;font-size:12px}
+      .rank {color:#00844c;font-weight:bold;width:5%}
+      .name {width:49%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .bar {width:22%}
+      .bar div {height:7px;background:#039459;border-radius:4px}
+      .rows .right {font-weight:bold}
+      .foot {font-size:11px;margin-top:16px;border-top:1px solid #b9d4c9;padding-top:9px;color:#536e65}
+      .muted {font-size:12px;color:#536e65}
+    </style></head>
+    <body>
+      <div t-foreach="[0,1,2]" t-as="page" t-att-style="'page-break-before:always' if page else ''">
+        <div class="top"><table><tr><td><img t-att-src="logo"/> &#160; <span class="kicker">BUSINESS</span></td>
+          <td class="right"><strong t-out="s['period']"/><br/><span class="muted" t-out="s['company']"/></td></tr></table></div>
+        <h1><t t-out="s['scope']"/> · <t t-out="['Sales performance','Customers and products','Portfolio and branches'][page]"/></h1>
+        <p class="muted">Top 10 by net sales · <t t-out="s['currency']"/> before tax · Credits deducted</p>
+        <table class="hero"><tr>
+          <td style="width:40%"><small>NET SALES</small><b t-out="s['total']"/></td>
+          <td><small>COMPANIES</small><b t-out="s['buyers']"/></td>
+          <td><small>INVOICES</small><b t-out="s['count']"/></td>
+          <td><small>CREDITS</small><b t-out="s['credits']"/></td>
+        </tr></table>
+        <div class="box" t-if="page == 0">
+          <b>Daily net sales this month</b> &#160; <span class="muted">Peak day <t t-out="s['peak']"/> · Amber indicates a negative day</span>
+          <table><tr class="chart"><td t-foreach="s['trend']" t-as="day">
+            <div t-att-style="'height:%spx;%s' % (day[1], 'background:#d58433' if day[2] else '')"></div>
+          </td></tr><tr class="axis"><td t-foreach="s['trend']" t-as="day" t-out="day[0]"/></tr></table>
+        </div>
+        <t t-foreach="s['boards'][page*2:page*2+2]" t-as="board">
+          <h2 t-out="board[0]"/>
+          <table class="rows">
+            <tr t-foreach="board[1]" t-as="row">
+              <td class="rank" t-out="row_index + 1"/>
+              <td class="name" dir="auto" t-out="row[0]"/>
+              <td class="bar"><div t-att-style="'width:' + str(row[2]) + '%;' + ('background:#d58433' if row[3] else '')"></div></td>
+              <td class="right" t-out="row[1]"/>
+            </tr>
+          </table>
+          <p t-if="not board[1]" class="muted">No matching sales for this ranking.</p>
+        </t>
+        <p class="box" t-if="page == 0">Net sales without an assigned rep &#160; <strong t-out="s['unassigned']"/> · Included in totals, excluded from rep rankings.</p>
+        <p class="foot">INTERNAL &#160; / &#160; Tradeline Business &#160; · &#160; Confirmed business invoices and credits · Includes estimated industries &#160; · &#160; <t t-out="page+1"/> / 3</p>
+      </div>
+    </body></html>
+  </template>
+</odoo>

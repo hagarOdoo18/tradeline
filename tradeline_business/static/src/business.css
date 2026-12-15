@@ -372,3 +372,7 @@
 .tlb .industryScope {display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
 .tlb .industryScope button {text-align:left;overflow-wrap:anywhere;color:#075c3c;border-color:#c6e3d2;font-weight:550}
 .tlb td button.industryLink {font-weight:650}
+
+.tlb .repAudit {display:flex;align-items:center;flex-wrap:wrap;gap:8px;color:var(--muted);font-size:13px;margin-bottom:12px}
+.tlb .repAudit button {font-weight:600;color:#744104;background:#fff6e3;border-color:#f6ddaa}
+.tlb .repSources {display:block;margin:8px 0;color:#395749;overflow-wrap:anywhere}

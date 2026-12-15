@@ -208,6 +208,61 @@ class BusinessDashboard(models.AbstractModel):
 
         return excluded
 
+    def _linked_reps(self, records, old, lines):
+        """Only resolve missing headers. Never substitute salesperson login or cashier."""
+        evidence = defaultdict(list)
+        if old:
+            for record in records:
+                if not record.source_sales_rep_name:
+                    for line in lines[record.id]:
+                        if line.source_line_sales_rep_name:
+                            evidence[record.id].append((line.source_line_sales_rep_name,
+                                line.source_line_sales_rep_code, line.source_line_sales_rep_id, "Archive line"))
+            return evidence
+        missing = records.filtered(lambda move: not move.sales_rep_id)
+        if not missing:
+            return evidence
+        def add(move_id, seller, source):
+            if seller:
+                evidence[move_id].append((seller.name, seller.code, seller.id, source))
+        company = self.env.company
+        original = self.env["account.move"].search([
+            ("id", "in", missing.reversed_entry_id.ids), ("company_id", "=", company.id),
+            ("move_type", "=", "out_invoice"), ("state", "=", "posted")])
+        by_id = {move.id: move.sales_rep_id for move in original}
+        for move in missing:
+            if move.move_type == "out_refund":
+                add(move.id, by_id.get(move.reversed_entry_id.id), "Original invoice")
+        if "pos.order" in self.env:
+            pos = self.env["pos.order"]
+            if "sales_rep_id" in pos._fields and pos.has_access("read"):
+                for order in pos.search([("account_move", "in", missing.ids),
+                                         ("company_id", "=", company.id), ("state", "!=", "cancel")]):
+                    add(order.account_move.id, order.sales_rep_id, "POS order")
+        sale = self.env["sale.order"]
+        if sale.has_access("read") and self.env["sale.order.line"].has_access("read"):
+            items = self.env["account.move.line"].search([
+                ("move_id", "in", missing.ids), ("sale_line_ids", "!=", False)])
+            orders = sale.search([("id", "in", items.sale_line_ids.order_id.ids),
+                                  ("company_id", "=", company.id), ("state", "=", "sale")])
+            sellers = {order.id: order.sales_rep_id for order in orders}
+            for item in items:
+                for order in item.sale_line_ids.order_id:
+                    add(item.move_id.id, sellers.get(order.id), "Sales order")
+        return evidence
+
+    @staticmethod
+    def _resolve_rep(name, code, rep_id, candidates):
+        if name:
+            return name, code, rep_id, "Invoice Sales Rep"
+        if not candidates:
+            return "", "", 0, "No recorded rep"
+        identities = {(n, c, i) for n, c, i, _ in candidates}
+        n, c, i = candidates[0][:3]
+        if len(identities) != 1 or (rep_id and rep_id != i) or (code and code != c):
+            return "", "", 0, "Conflicting rep records"
+        return n, c, i, " + ".join(sorted({row[3] for row in candidates}))
+
     def _documents(self, records, selected, old, docs):
         currency = self.env.company.currency_id
         lines = defaultdict(list)
@@ -228,6 +283,7 @@ class BusinessDashboard(models.AbstractModel):
         ] if old else ["move_id", "family_id", "categ_id", "balance"]))
         for item in items:
             lines[(item.invoice_id if old else item.move_id).id].append(item)
+        evidence = self._linked_reps(records, old, lines)
         for record in records:
             refund = (record.invoice_type if old else record.move_type) == "out_refund"
             sign = -1 if refund else 1
@@ -235,7 +291,17 @@ class BusinessDashboard(models.AbstractModel):
             rep = record.source_sales_rep_name if old else record.sales_rep_id.name
             code = record.source_sales_rep_code if old else record.sales_rep_id.code
             rep_id = record.source_sales_rep_id if old else record.sales_rep_id.id
+            rep, code, rep_id, rep_source = self._resolve_rep(rep, code, rep_id, evidence.get(record.id))
             source = "Archive" if old else "Odoo"
+            # The legacy Salesperson is a user, distinct from the CRM sales rep.
+            # Display it as context for review only, never as ranking evidence.
+            hint = ""
+            if old and not rep and "source_salesperson_name" in items._fields:
+                names = {line.source_salesperson_name for line in lines[record.id] if line.source_salesperson_name}
+                if len(names) == 1:
+                    hint = names.pop()
+                elif names:
+                    hint = "Multiple salespeople"
             products = []
             for line in lines[record.id]:
                 product = line.product_id
@@ -264,6 +330,6 @@ class BusinessDashboard(models.AbstractModel):
                              customerType=selected[record.id][1], business=selected[record.id][2],
                              number=(record.number if old else record.name) or str(record.id),
                              date=fields.Date.to_string(record.invoice_date), refund=refund,
-                             rep=rep or "", code=str(code or ""), repId=rep_id or 0,
+                             rep=rep or "", repSource=rep_source, repHint=hint, code=str(code or ""), repId=rep_id or 0,
                              branch=(record.source_team_name if old else (record.branch_id.name if "branch_id" in record._fields else "")) or "",
                              net=currency.round(total), mismatch=mismatch, items=products))

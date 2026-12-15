@@ -73,6 +73,10 @@ function add(row, doc, item, factor, customer) {
     row.mix.set(item.family, (row.mix.get(item.family) || 0) + amount);
     if (row.previous !== doc) {
         row.previous = doc;
+        if (row.repSources) {
+            const source = doc.source + " · " + (doc.repSource || "Source unavailable");
+            row.repSources.set(source, (row.repSources.get(source) || 0) + 1);
+        }
         if (doc.refund) row.credits++;
         else {
             row.count++;
@@ -114,7 +118,9 @@ export function rank(data, profiles, filters, stacked = false) {
     const panels = stacked ? [["rep", new Map()], ["industry", new Map()]] : [];
     const groups = new Map();
     const total = bucket();
-    if (pins.industry) total.products = new Set();
+    total.attribution = {archive:0, current:0, linked:0};
+    if (pins.rep) total.repSources = new Map();
+    if (pins.industry || pins.rep) total.products = new Set();
     const reviews = new Set(), leads = new Set(), missing = new Set();
     const trend = new Map(), daily = new Map(), sectors = new Map(), patterns = new Map();
     const needle = query.toLowerCase().trim();
@@ -161,6 +167,10 @@ export function rank(data, profiles, filters, stacked = false) {
             }
             add(row, doc, item, factor, c);
             total.products?.add(item.keys.product);
+            if (total.previous !== doc) {
+                if (!doc.rep) total.attribution[doc.source === "Archive" ? "archive" : "current"]++;
+                else if (doc.repSource && doc.repSource !== "Invoice Sales Rep") total.attribution.linked++;
+            }
             add(total, doc, item, factor, c);
             for (const [dim, map] of panels) {
                 const id = doc.keys[dim];

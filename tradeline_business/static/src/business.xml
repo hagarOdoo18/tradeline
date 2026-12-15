@@ -38,13 +38,25 @@
     <button class="jump" t-on-click="() => this.navigate('queue')"><i class="fa fa-inbox"/> Unclassified · <t t-esc="t.unknown.size"/></button>
     <button class="jump" t-on-click="() => this.board.el.scrollIntoView({block:'start'})"><i class="fa fa-list-ol"/> Rankings</button>
     <button t-on-click="() => s.charts = !s.charts" t-esc="s.charts ? 'Hide charts' : 'Show charts'"/>
+    <button t-on-click="toggleDigest"><i class="fa fa-envelope-o"/> PDF reports</button>
     <button t-on-click="() => s.help = !s.help">How rankings work <t t-esc="s.help ? '−' : '+'"/></button>
   </header>
+  <section t-if="s.digest" class="help">
+    <h2>Daily and month-to-date reports</h2>
+    <p>Through yesterday’s close · All confirmed business sales for <b t-esc="data.company"/> · Executive schedule <b t-esc="s.digest.timing"/></p>
+    <p><a t-attf-href="/tradeline_business/brief/{{company.currentCompany.id}}/daily" target="_blank">Preview daily PDF ↗</a> · <a t-attf-href="/tradeline_business/brief/{{company.currentCompany.id}}/mtd" target="_blank">Preview MTD PDF ↗</a></p>
+    <p>Each recipient gets both PDFs separately from other recipients. Includes customer names, sales and rep rankings.</p>
+    <label>Recipients <input type="text" style="width:420px" placeholder="Email addresses separated by commas" t-model="s.digest.recipients"/></label>
+    <label><input type="checkbox" t-model="s.digest.enabled" t-att-disabled="!s.digest.available"/> Enable daily delivery</label>
+    <button class="primary" t-on-click="saveDigest">Save settings</button>
+    <p t-if="!s.digest.available">Delivery unavailable on test databases or without an Executive schedule.</p>
+    <p t-if="s.digest.last">Last report queued for <t t-esc="s.digest.last"/></p>
+  </section>
   <section t-if="s.help" class="help">
     <p><b>Coverage</b> · 2025 uses open and paid migrated invoices. From 2026 we use posted invoices. Customer credits reduce sales. The archive uses journal, team and reference markers to separate XPRS. Totals follow your company and branch access.</p>
     <p><b>Companies</b> · Customer Type comes from the archive or the Odoo billing contact. Individual invoices stay under Possible businesses when a company signal exists. Missing type falls back to the commercial customer. Type conflicts pause exclusive buying suggestions.</p>
     <p><b>Industry</b> · Tradeline ranks by administrator decisions, then account recommendations, researched names, activity words, brand estimates and broad descriptions. Tentative and tag-only accounts count toward their displayed industries and reach. An exact industry tag can fill an empty classification for a company. Generic tags are ignored. Public sources suggest an industry but cannot prove the identity of a billing contact. Odoo industry comes only from recognized contact tags. Conflicting or insufficient evidence needs research. Saving for Tradeline leaves the Odoo field unchanged.</p>
-    <p><b>Sales reps</b> · Invoice Sales Rep, never the user who entered it. A shared code and name link periods when the code is unique within each source. Unassigned sales stay at the bottom. Reach counts distinct classified industries on invoices, including suggestions. Choose Administrator reviewed to exclude estimates.</p>
+    <p><b>Sales reps</b> · Invoice Sales Rep first. Missing names use consistent evidence from linked orders, original invoices or migrated lines. Open Invoices to see the source. The invoice creator is never used. A shared code and name link periods when the code is unique within each source. Unassigned sales stay at the bottom. Reach counts distinct classified industries on invoices, including suggestions. Choose Administrator reviewed to exclude estimates.</p>
     <p><b>Products</b> · Invoice family, category and product name identify devices. Accessory and service keywords take priority. Quantity is signed in invoice units. Product filters show matching lines only. Open the invoice for its full total.</p>
     <p><b>Mac prospects</b> · Positive net iPhone quantity with no Mac purchase across all loaded dates and reps. iPhone only also excludes other purchases. Unresolved lines or mismatches require review. Narrowing dates changes eligibility.</p>
   </section>
@@ -123,7 +135,8 @@
       </button>
     </section>
   </div>
-  <t t-set="exploring" t-value="f.pins.industry and !s.stacked and !inQueue"/>
+  <t t-set="seller" t-value="f.pins.rep"/>
+  <t t-set="exploring" t-value="(seller or f.pins.industry) and !s.stacked and !inQueue"/>
   <section class="board" t-ref="board" t-att-class="{exploring: !!exploring}">
     <div class="trail" t-if="s.history.length" role="navigation" aria-label="Dashboard history">
       <button class="trailBack" t-on-click="goBack"><i class="fa fa-arrow-left"/> Back</button>
@@ -137,31 +150,34 @@
     </div>
     <div t-if="exploring" class="industryPanel">
       <div class="industryHeading">
-        <em t-att-class="industryIcon(f.pins.industry)" aria-hidden="true"/>
-        <div><small>Industry</small><h2 t-esc="f.pins.industry"/></div>
+        <em t-att-class="seller ? 'fa fa-user' : industryIcon(f.pins.industry)" aria-hidden="true"/>
+        <div><small t-esc="seller ? 'Sales rep' : 'Industry'"/><h2 t-esc="seller || f.pins.industry"/></div>
         <div class="industryNet"><small>Net sales · <t t-esc="data.currency"/></small><strong t-esc="money(t.net)"/></div>
-        <button t-on-click="() => this.entireIndustry(true)">All industries <i class="fa fa-th-large"/></button>
+        <button t-on-click="() => this.resetExplorer(true)"><t t-esc="seller ? 'All sales reps' : 'All industries'"/> <i class="fa fa-th-large"/></button>
       </div>
+      <small t-if="seller" class="repSources">Rep source · <t t-esc="repSources"/></small>
+      <p t-if="seller === 'Unassigned'" class="warn">These documents have no confirmed rep. Open Invoices to check the original. Archive salesperson hints are excluded from rep rankings.</p>
       <div class="industryScope" t-if="pins.length > 1">
-        <button t-foreach="pins.filter(p => p.key !== 'industry')" t-as="part" t-key="part.key" t-on-click="() => this.removePin(part.key)">
+        <button t-foreach="pins.filter(p => p.key !== (seller ? 'rep' : 'industry'))" t-as="part" t-key="part.key" t-on-click="() => this.removePin(part.key)">
           <t t-esc="part.label"/> ×
         </button>
       </div>
-      <div class="industryChoices" role="group" aria-label="View industry by">
-        <button t-foreach="industryViews" t-as="v" t-key="v.key" t-att-aria-pressed="f.dimension === v.key ? 'true' : 'false'"
-          t-att-title="v.key === 'invoice' ? 'Invoices and credits' : panelNames[v.key]" t-on-click="() => this.viewIndustryBy(v.key)">
+      <div class="industryChoices" role="group" t-att-aria-label="seller ? 'View sales rep by' : 'View industry by'">
+        <button t-foreach="explorerViews" t-as="v" t-key="v.key" t-att-aria-pressed="f.dimension === v.key ? 'true' : 'false'"
+          t-att-title="v.key === 'invoice' ? 'Invoices and credits' : panelNames[v.key]" t-on-click="() => this.exploreBy(v.key)">
           <i t-att-class="'fa fa-' + v.icon" aria-hidden="true"/>
           <span t-esc="panelNames[v.key]"/><b t-esc="v.count"/>
         </button>
       </div>
       <div class="industryTools">
-        <small t-if="co">Choose a company to see what it buys.</small>
+        <small t-if="seller and f.dimension === 'industry'">Choose an industry to see this rep’s customers. Industry rows include unclassified accounts and credits.</small>
+        <small t-elif="co">Choose a company to see what it buys.</small>
         <small t-elif="inv">Select a document to open the original. Counts include credits.</small>
         <small t-elif="f.dimension === 'product'">Choose a product for its invoices, or Companies to see who bought it.</small>
         <small t-else="" t-esc="panelNames[f.dimension] + ' · ' + d.rows.length + ' results'"/>
         <button t-if="pins.length > 1 or f.segment or f.flag or f.query or f.source or f.origin !== 'confirmed' or f.differences"
-          t-on-click="() => this.entireIndustry()">Reset to this industry</button>
-        <select aria-label="More industry views" t-on-change="ev => this.viewIndustryBy(ev.target.value)">
+          t-on-click="() => this.resetExplorer()" t-esc="seller ? 'Reset to this rep' : 'Reset to this industry'"/>
+        <select t-att-aria-label="seller ? 'More sales rep views' : 'More industry views'" t-on-change="ev => this.exploreBy(ev.target.value)">
           <option value="">More views</option>
           <option t-foreach="['category','branch','month','day']" t-as="key" t-key="key" t-att-value="key"
             t-att-selected="f.dimension === key" t-esc="panelNames[key]"/>
@@ -255,6 +271,12 @@
           </label>
           <button t-on-click="() => this.switchView(dim)">Full table ↗</button>
         </header>
+        <div class="repAudit" t-if="rep">
+          <span>Recovered from linked records · <b t-esc="t.attribution.linked"/></span>
+          <button t-if="t.attribution.archive or t.attribution.current" t-on-click="openUnassigned">
+            Unassigned documents · <t t-esc="t.attribution.archive"/> archive · <t t-esc="t.attribution.current"/> Odoo ↗
+          </button>
+        </div>
         <div class="scroll" tabindex="0">
           <table t-att-aria-label="panelNames[dim]">
             <thead><tr><th>#</th><th t-esc="rep ? 'Sales rep' : 'Industry'"/><th>Net sales</th><th>Companies</th>
@@ -263,7 +285,7 @@
               <tr t-foreach="rows.slice(0,s.limits[dim])" t-as="entry" t-key="entry.key">
                 <td t-esc="entry.rank"/>
                 <td class="title"><em t-if="!rep" t-att-class="industryIcon(entry.key)" aria-hidden="true"/><button t-on-click="() => this.follow(dim, entry, rep ? 'industry' : 'company')" t-esc="entry.label"/>
-                  <div class="shortcuts" t-if="!rep">
+                  <div class="shortcuts">
                     <button t-on-click="() => this.follow(dim, entry, 'company')">Companies ↗</button>
                     <button t-on-click="() => this.follow(dim, entry, 'product')">Products ↗</button>
                   </div>
@@ -313,7 +335,7 @@
     <div class="scroll" tabindex="0">
     <table class="resultTable" t-att-aria-label="panelNames[f.dimension]">
       <thead><tr><th>#</th><th t-esc="inv ? 'Document' : co ? 'Company' : f.dimension === 'product' ? 'Product / SKU' : 'Ranking'"/>
-        <t t-if="co and f.segment"><th>Next step</th><th>Net iPhones / orders</th></t><th t-if="(co or inv) and (!exploring or s.checks)">Tradeline industry</th><th t-if="co and (!exploring or s.checks)">Odoo industry (tags)</th><th t-if="co">Comparison</th><th t-if="co">Leading rep</th>
+        <t t-if="co and f.segment"><th>Next step</th><th>Net iPhones / orders</th></t><th t-if="(co or inv) and (!f.pins.industry or s.checks)">Tradeline industry</th><th t-if="co and (!exploring or s.checks)">Odoo industry (tags)</th><th t-if="co">Comparison</th><th t-if="co and !seller">Leading rep</th>
         <th t-if="inv">Company / rep</th>
         <th>Net sales</th><th>Net qty</th><th t-if="f.dimension === 'product'">Net / unit</th>
         <t t-if="!inv"><th>Invoices / credits</th><th t-if="!co">Accounts</th><th t-if="f.dimension === 'rep' and !exploring">Industries</th></t>
@@ -324,7 +346,8 @@
         <tr t-att-class="{prospect: co and f.segment}">
           <td t-esc="r.rank"/>
           <td class="title"><em t-if="f.dimension === 'industry'" t-att-class="industryIcon(r.key)" aria-hidden="true"/><button t-on-click="() => this.drill(r)" t-esc="f.dimension === 'product' ? r.product : r.label"/>
-            <div t-if="f.dimension === 'industry'" class="shortcuts">
+            <div t-if="f.dimension === 'industry' or f.dimension === 'rep'" class="shortcuts">
+              <button t-if="f.dimension === 'rep'" t-on-click="() => this.drill(r, 'industry')">Industries ↗</button>
               <button t-on-click="() => this.drill(r, 'company')">Companies ↗</button>
               <button t-on-click="() => this.drill(r, 'product')">Products ↗</button>
             </div>
@@ -336,7 +359,7 @@
               <small><b t-esc="r.sku || 'No SKU'"/> · <t t-esc="Array.from(r.categories).join(' / ')"/></small>
               <div class="shortcuts">
                 <button t-on-click="() => this.drill(r, 'company')">Companies ↗</button>
-                <button t-if="!exploring" t-on-click="() => this.drill(r, 'industry')">Industries ↗</button>
+                <button t-if="!f.pins.industry" t-on-click="() => this.drill(r, 'industry')">Industries ↗</button>
                 <button t-on-click="() => this.drill(r, 'invoice')">Invoices ↗</button>
               </div>
             </t>
@@ -353,10 +376,10 @@
             <i t-att-style="'width:' + r.width + '%'"/>
           </td>
           <t t-if="co and f.segment"><td data-label="Next step" class="next" t-esc="opportunity(profiles.get(r.key)) || 'Review product mix'"/><td data-label="iPhones / orders"><t t-esc="r.phones"/> / <t t-esc="r.orders"/></td></t>
-          <td data-label="Industry" t-if="(co or inv) and (!exploring or s.checks)">
+          <td data-label="Industry" t-if="(co or inv) and (!f.pins.industry or s.checks)">
             <button class="tentative" t-if="co and c.status === 'Tentative'" t-on-click="() => this.expand(r)" t-att-aria-expanded="s.expanded === r.key ? 'true' : 'false'">⚠ Tentative · <t t-esc="c.hints"/></button>
             <span class="tentative" t-elif="c.status === 'Tentative'">⚠ Tentative · <t t-esc="c.hints"/></span>
-            <button t-elif="!exploring" class="industryLink" t-on-click="() => this.focus('industry', c.industry)" t-att-title="'Explore ' + c.industry"><t t-esc="c.industry"/> ↗</button>
+            <button t-elif="!f.pins.industry" class="industryLink" t-on-click="() => this.focus('industry', c.industry)" t-att-title="'Explore ' + c.industry"><t t-esc="c.industry"/> ↗</button>
             <b t-else="" t-esc="c.industry"/>
             <small class="reviewNote" t-if="inQueue and c.evidence" t-esc="c.evidence"/>
             <small t-if="c.status === 'Proposed'">Recommended · <t t-esc="c.confidence"/> confidence</small><small t-esc="c.origin === 'Needs research' ? c.research || c.hints || 'No clear signal' : c.origin"/></td>
@@ -367,8 +390,8 @@
               <button t-att-disabled="s.busy or s.saving" t-on-click="() => this.editIndustry(r)" t-esc="(c.status === 'Tentative' or c.status === 'Tagged') ? 'Review suggestion' : c.industry === 'Unclassified' ? 'Classify' : 'Correct Tradeline'"/>
             </div>
           </td>
-          <td data-label="Leading rep" t-if="co"><button t-on-click="() => this.drill(r, 'rep')" t-esc="r.leadingRep"/></td>
-          <td data-label="Company / rep" t-if="inv"><t t-esc="c.name"/><small t-esc="r.doc.keys.rep"/></td>
+          <td data-label="Leading rep" t-if="co and !seller"><button t-on-click="() => this.drill(r, 'rep')" t-esc="r.leadingRep"/></td>
+          <td data-label="Company / rep" t-if="inv"><t t-esc="c.name"/><small t-esc="r.doc.keys.rep"/><small t-esc="r.doc.repSource"/><small class="warn" t-if="r.doc.repHint">Archive salesperson · <t t-esc="r.doc.repHint"/> (unverified)</small></td>
           <td data-label="Net sales"><button t-on-click="() => this.drill(r, 'invoice')" t-esc="money(r.net)"/></td>
           <td data-label="Net qty" t-esc="r.units"/>
           <td data-label="Net / unit" t-if="f.dimension === 'product'" t-esc="r.units > 0 ? money(r.net / r.units) : '—'"/>

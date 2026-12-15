@@ -57,6 +57,24 @@ for(const entry of [".sector",'.league table[aria-label="Industries"] td.title b
     assert.ok(vm.s.stacked);
 }
 console.log("Industry chart, rankings, companies, products, invoices and industry reset passed.");
+assert.equal(vm.report.total.attribution.current,0);
+assert.equal(vm.report.total.attribution.archive,0);
+await click('.league table[aria-label="Sales reps"] td.title button');
+assert.equal(vm.s.f.pins.rep,"Test · Odoo");
+assert.equal(vm.s.f.dimension,"industry");
+await click(".resultTable td.title button");
+assert.equal(vm.s.f.dimension,"company");
+await click(".resultTable td.title button");
+assert.equal(vm.s.f.dimension,"product");
+await click(".resultTable td.title button");
+assert.equal(vm.s.f.dimension,"invoice");
+assert.equal(vm.report.rows[0].doc.number,"INV1");
+await click(".industryTools button");
+assert.deepEqual(Object.keys(vm.s.f.pins),["rep"]);
+await click(".industryHeading button");
+assert.equal(vm.s.f.dimension,"rep");
+await click(".steps button");
+console.log("Sales rep to industry, customer, product, invoice and reset passed.");
 vm.s.start="2026-02-01";vm.s.end="2026-02-28";
 await vm.refresh();await settle();
 assert.equal(find(".graphs h2").textContent,"Daily sales");
