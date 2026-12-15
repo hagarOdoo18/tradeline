@@ -144,7 +144,7 @@
         <option value="confirmed">Business invoices</option><option value="current">Odoo company</option><option value="archive">Archive company</option><option value="possible">Possible businesses</option><option value="all">Include possible</option>
       </select></label>
       <label>Classification<select t-model="f.flag" t-on-change="changed">
-        <option value="">All classifications</option><option value="Proposed">Recommended</option><option value="Tentative">Tentative · review</option><option value="Tagged">Tag only</option><option value="Tag conflict">Tag conflict</option><option value="auto">Classified locally</option><option value="source">Has public reference</option><option value="Approved">Approved source</option><option value="Match">Match</option><option value="Different">Different</option><option value="Missing in Odoo">Missing in Odoo</option><option value="research">Unclassified</option><option value="Identity needed">Unclassified · Identity needed</option><option value="More evidence">Unclassified · More evidence</option><option value="type">Customer type conflict</option><option value="Verified">Administrator reviewed</option><option value="review">All needing review</option>
+        <option value="">All classifications</option><option value="Proposed">Recommended</option><option value="Tentative">Tentative · review</option><option value="Tagged">Tag only</option><option value="Tag conflict">Tag conflict</option><option value="auto">Rule-based</option><option value="source">Has public reference</option><option value="Approved">Approved source</option><option value="Match">Match</option><option value="Different">Different</option><option value="Missing in Odoo">Missing in Odoo</option><option value="research">Unclassified</option><option value="Identity needed">Unclassified · Identity needed</option><option value="More evidence">Unclassified · More evidence</option><option value="type">Customer type conflict</option><option value="Verified">Administrator reviewed</option><option value="review">All needing review</option>
       </select></label>
       <label>Buying pattern<select t-model="f.segment" t-on-change="changed">
         <option value="">All purchases</option><option value="only" t-att-disabled="data.incomplete">iPhone only</option><option value="mac" t-att-disabled="data.incomplete">iPhone, no Mac</option><option value="mixed">iPhone + others, no Mac</option><option value="tablet">iPad without Mac or active iPhone</option><option value="repeat">Repeat iPhone buyers, no Mac</option><option value="phone">All iPhone buyers</option><option value="check">Check before outreach</option>
@@ -159,7 +159,8 @@
         <i class="fa fa-tags"/> Company checks <t t-esc="s.checks ? '−' : '+'"/>
       </button>
       <t t-if="s.checks">
-      <button t-on-click="() => this.audit('auto')" t-att-class="{active: f.flag === 'auto'}">Classified locally <b t-esc="t.suggested.size"/></button>
+      <small style="flex-basis:100%">Rankings include rule-based, recommended and tentative industries. Tentative matches need review. Odoo tags change only when you update them.</small>
+      <button t-on-click="() => this.audit('auto')" t-att-class="{active: f.flag === 'auto'}">Rule-based <b t-esc="t.suggested.size"/></button>
       <button t-if="t.proposed.size" t-on-click="() => this.audit('Proposed')" t-att-class="{active: f.flag === 'Proposed'}">Recommended <b t-esc="t.proposed.size"/></button>
       <button class="tentative" t-if="t.tagged.size" t-on-click="() => this.audit('Tagged')" t-att-class="{active: f.flag === 'Tagged'}">⚠ Tag only <b t-esc="t.tagged.size"/></button>
       <button class="tentative" t-if="t.tagIssues.size" t-on-click="() => this.audit('Tag conflict')" t-att-class="{active: f.flag === 'Tag conflict'}">⚠ Tag conflict <b t-esc="t.tagIssues.size"/></button>
@@ -176,7 +177,7 @@
     </div>
     <div t-if="pins.length or f.segment or f.flag or f.source or f.origin !== 'confirmed'" class="chips">
       <button t-if="f.segment" t-on-click="() => this.selectGroup(f.segment)"><t t-esc="segmentLabel"/> ×</button>
-      <button t-if="f.flag" t-on-click="() => this.audit(f.flag)"><t t-esc="f.flag === 'Proposed' ? 'Recommended' : f.flag === 'research' ? 'Unclassified' : f.flag"/> ×</button>
+      <button t-if="f.flag" t-on-click="() => this.audit(f.flag)"><t t-esc="f.flag === 'Proposed' ? 'Recommended' : f.flag === 'auto' ? 'Rule-based' : f.flag === 'research' ? 'Unclassified' : f.flag"/> ×</button>
       <button t-if="f.source" t-on-click="() => {f.source = ''; this.changed()}"><t t-esc="f.source"/> ×</button>
       <button t-if="f.origin !== 'confirmed'" t-on-click="() => {f.origin = 'confirmed'; this.changed()}">Customer type · <t t-esc="f.origin"/> ×</button>
       <button t-foreach="pins" t-as="pin" t-key="pin.key" t-on-click="() => {delete f.pins[pin.key]; this.changed()}"><t t-esc="pin.label"/> ×</button>

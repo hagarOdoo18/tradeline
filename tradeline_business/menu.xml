@@ -5,7 +5,7 @@
     </record>
     <menuitem id="business_root" name="Tradeline Business" sequence="6"
         groups="base.group_system"
-        web_icon="tradeline_business,static/description/icon.png"/>
+        web_icon="tradeline_business,static/description/launcher.png"/>
     <menuitem id="business_report" name="Business sales" parent="business_root"
         action="dashboard" groups="base.group_system"/>
 </odoo>
