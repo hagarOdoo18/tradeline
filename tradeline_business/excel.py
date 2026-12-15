@@ -84,7 +84,11 @@ def workbook(data):
     main.merge_range(7, 1, 7, 7, data["notes"] or
                      "Line variance should be zero. Sales follow the selected filters. Buying patterns use the full loaded period.", alert)
 
-    for key, (name, headers) in TABLES.items():
+    daily = bool(data["months"] and len(str(data["months"][0][0])) == 10)
+    tables = dict(TABLES)
+    if daily:
+        tables["months"] = ("Days", ["Date", "Net sales"])
+    for key, (name, headers) in tables.items():
         rows = data[key]
         if len(rows) > 1048571:
             raise BadRequest("Too many lines for Excel. Narrow the date range.")
@@ -119,7 +123,7 @@ def workbook(data):
                                       {"type": "data_bar", "bar_color": "#94DEB7"})
 
     def chart(key, kind, label, cell, limit=None):
-        name = TABLES[key][0]
+        name = tables[key][0]
         count = min(len(data[key]), limit or len(data[key]))
         if not count:
             main.write(cell, label + " · No data", sub)
@@ -144,7 +148,7 @@ def workbook(data):
         graph.set_size({"width": 530, "height": 274})
         main.insert_chart(cell, graph, {"x_offset": 74 if cell.startswith("E") else 0})
 
-    chart("months", "line", "Monthly net sales", "B10")
+    chart("months", "line", "Daily net sales" if daily else "Monthly net sales", "B10")
     chart("mix", "pie", "Product mix · positive family sales", "E10")
     chart("sectors", "bar", "Top industries by net sales", "B25", 8)
     chart("families", "bar", "Top families by net sales", "E25", 8)

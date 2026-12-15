@@ -162,3 +162,50 @@ class TestMCPReporting(TransactionCase):
             body = response.get_data(as_text=True)
             self.assertEqual(response.status_code, 403)
             self.assertNotIn("Private exception detail", body)
+
+    def test_business_gate_and_ranking(self):
+        from ..models.business_report import summarize, validate
+        self.settings.enable_mcp_business = True
+        with self.assertRaises(AccessError):
+            self.bridge._dispatch("tradeline_business", {"spec": {}})
+        today = "2026-12-15"
+        for invalid in ({"model": "res.users"}, {"offset": -1}, {"date_from": "2024-01-01"}, {"limit": True}):
+            with self.assertRaises(ValidationError):
+                validate(invalid, today)
+        customer = {"name": "QA", "industry": "Education", "status": "Proposed"}
+        def doc(i, business, net):
+            return dict(id=i, source="Odoo", date=today, business=business, rep="QA", customer="a",
+                        number=str(i), refund=net < 0, items=[dict(product="Phone", family="iPhone",
+                                                                  sku="ABC", net=net, qty=1 if net > 0 else -1)])
+        data = dict(customers={"a": customer}, currency="EGP", company="QA",
+                    docs=[doc(1, True, 80), doc(2, True, -20), doc(3, False, 500)])
+        for dim in ("company", "industry", "rep", "product", "invoice", "classification", "month", "family"):
+            opts = validate({"group_by": dim, "sku": "ABC", "classification": "Recommended", "limit": 1}, today)
+            result = summarize(data, opts)
+            self.assertEqual(result["totals"], dict(net_sales=60, accounts=1, documents=2))
+            self.assertEqual(result["next_offset"], 1 if dim == "invoice" else None)
+        self.assertEqual(summarize(data, validate({"sku": "XYZ"}, today))["rows"], [])
+
+        opts = validate({"segment": "iphone_only", "sku": "ABC"}, today)
+        data["docs"][1]["items"][0]["qty"] = -0.5
+        self.assertEqual(summarize(data, opts)["totals"]["accounts"], 1)
+        mac = doc(4, True, 100)
+        mac["items"][0].update(family="Mac", sku="DEF")
+        data["docs"].append(mac)
+        self.assertEqual(summarize(data, opts)["totals"]["accounts"], 0)
+
+    def test_business_administrator_opt_in(self):
+        if "tradeline.business.dashboard" not in self.env:
+            self.skipTest("Optional Business report is not installed.")
+        admin = self.env.ref("base.user_admin")
+        admin.groups_id = [(4, self.env.ref("tradeline_mcp_reporting.group_mcp_reporting_user").id)]
+        bridge = self.bridge.with_user(admin)
+        self.settings.enable_mcp_business = False
+        with self.assertRaises(AccessError):
+            bridge._dispatch("tradeline_business", {"spec": {}})
+        self.settings.enable_mcp_business = True
+        result = bridge._dispatch("tradeline_business", {"spec": {"group_by": "company"}})
+        self.assertEqual(result["company"], admin.company_id.name)
+        self.assertNotIn("customers", result)
+        self.assertNotIn("docs", result)
+        self.assertIn("totals", result)

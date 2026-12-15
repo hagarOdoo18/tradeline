@@ -53,7 +53,7 @@ assert.equal(chartReport.trend.get("2026-02"),2000);
 assert.equal(chartReport.sectors.get("Education"),2000);
 const {visuals} = await import("../static/src/insights.js");
 const charts = visuals(run({}),["2025-12-01","2026-02-28"],2,"");
-assert.deepEqual(charts.months.map(m=>m.value),[20,0,52]);
+assert.deepEqual(charts.periods.map(m=>m.value),[20,0,52]);
 assert.equal(charts.slices.reduce((a,r)=>a+r.percent,0).toFixed(1),"100.0");
 assert.equal(charts.industries.reduce((a,r)=>a+r.value,0),72);
 customers.phone.status = "Verified";
@@ -111,10 +111,10 @@ const chartData = visuals({
     trend: new Map([["2026-02", -100], ["2026-03", 200]]),
     sectors: new Map(), total: {mix: new Map()},
 }, ["2026-01-02", "2026-04-15"], 2, "Odoo");
-assert.deepEqual(chartData.months.map(m => m.complete), [false, true, true, false]);
+assert.deepEqual(chartData.periods.map(m => m.complete), [false, true, true, false]);
 assert.equal(chartData.low, -1);
 assert.equal(chartData.high, 2);
-assert.ok(chartData.months[1].y > chartData.zero && chartData.months[2].y < chartData.zero);
+assert.ok(chartData.periods[1].y > chartData.zero && chartData.periods[2].y < chartData.zero);
 
 const variants = structuredClone(data);
 variants.docs[0].items[0].sku = "A1";
@@ -132,3 +132,19 @@ assert.equal(first.units,2);
 assert.deepEqual(view("company", {product:first.key}).rows.map(r=>r.key), ["phone"]);
 assert.equal(view("invoice", {product:first.key}).rows.length, 2);
 console.log("Family, SKU, customer and credit drill-downs reconcile.");
+
+const current = run({dimension:"day", pins:{month:"2026-02"}});
+const feb = visuals(current, ["2025-01-01","2026-12-15"], 2, "", {month:"2026-02"});
+assert.equal(feb.periodKey, "day");
+assert.equal(feb.periods.length, 28);
+assert.equal(feb.periods[0].value, current.total.net);
+assert.equal(feb.periods[1].value, 0);
+assert.equal(run({dimension:"invoice", pins:{day:"2026-02-01"}}).total.net, feb.periods[0].value);
+const two = visuals(run({}),["2025-12-01","2026-01-31"],2,"",{},"2026-01-31");
+assert.equal(two.periods.length,62);
+assert.equal(two.periods[30].value,20);
+assert.equal(two.periods.at(-1).complete,false);
+assert.equal(visuals(run({}),["2025-12-01","2026-02-01"],2,"").periodKey,"month");
+const one = visuals(run({}),["2026-02-01","2026-02-01"],2,"");
+assert.equal(one.periods[0].x,250);
+console.log("Day drill-down, zero days, month scope, partial day and cross-year periods passed.");

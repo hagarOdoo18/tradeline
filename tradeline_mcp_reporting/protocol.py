@@ -29,6 +29,11 @@ CATALOG.append({
         "required": ["spec"], "additionalProperties": False},
     "annotations": {"readOnlyHint": True, "destructiveHint": False,
                     "idempotentHint": True, "openWorldHint": True}})
+CATALOG.append({
+    "name": "tradeline_business",
+    "description": "Optional segment iphone_only or iphone_without_mac uses all visible purchases in the period before product filters. Administrator-only Tradeline Business rankings by net sales before tax, net of credits. Confirmed business invoices since 2025, main company. Use spec.group_by industry, company, family, product, invoice, rep, month or classification. Optional date_from/date_to YYYY-MM-DD, exact text filters company, industry, product, family, sku, rep, classification or comparison. Limit 1-100, offset. Return invoice links via group_by invoice. Use totals across pages. Recommended and tentative are included, not verified. Check prepared_utc.",
+    "inputSchema": {"type":"object", "properties":{"spec":{"type":"object"}}, "required":["spec"], "additionalProperties":False},
+    "annotations":{"readOnlyHint":True, "destructiveHint":False, "idempotentHint":True, "openWorldHint":False}})
 for tool in CATALOG:
     tool["description"] += " Use the returned verified_summary when present, check answer_contract limits, and cite the source. Never invent causes or label unsupported claims 'likely'."
     if tool["name"] in LIMITS:

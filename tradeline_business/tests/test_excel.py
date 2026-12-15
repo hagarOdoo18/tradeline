@@ -28,3 +28,7 @@ class BusinessExcelTest(TransactionCase):
             self.assertIn(b"=1+2", archive.read("xl/sharedStrings.xml"))
             self.assertNotIn(b"<f>", archive.read("xl/worksheets/sheet2.xml"))
             self.assertIn(b"autoFilter", archive.read("xl/worksheets/sheet9.xml"))
+        data["months"] = [["2025-02-01", 0], ["2025-02-02", 50]]
+        with ZipFile(BytesIO(workbook(data))) as archive:
+            self.assertIn(b"Daily net sales", archive.read("xl/charts/chart1.xml"))
+            self.assertIn(b"Days!", archive.read("xl/charts/chart1.xml"))

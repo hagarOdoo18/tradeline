@@ -29,6 +29,7 @@ TOOLS = {
     "search_legacy_products": (None, {"search", "source_db", "limit"}, {"search", "source_db"}),
     "legacy_product_sales_units": (None, {"spec"}, {"spec"}),
     "repeat_customers": (None, {"spec"}, {"spec"}),
+    "tradeline_business": (None, {"spec"}, {"spec"}),
     "live_shopify": (None, {"spec"}, {"spec"}),
 }
 
@@ -103,6 +104,9 @@ class MCPReportingBridge(models.AbstractModel):
             raise UserError("Reporting could not complete within the read-only database safeguards. Narrow the request or ask the administrator to review it.") from exc
 
     def _dispatch(self, tool, arguments):
+        if tool == "tradeline_business":
+            from .business_report import report
+            return report(self, arguments["spec"])
         if tool == "live_shopify":
             return self._live_shopify(arguments["spec"])
         if tool in {"search_legacy_products", "legacy_product_sales_units"}:
@@ -122,11 +126,13 @@ class MCPReportingBridge(models.AbstractModel):
         if tool == "reporting_coverage":
             return self._reporting_coverage(**arguments)
         if tool == "connection_info":
+            from .business_report import enabled
             return {"schema_version": 1, "read_only": True, "user": self.env.user.name,
                     "user_id": self.env.uid, "superuser": False,
                     "company_scope": [{"id": c.id, "name": c.name} for c in self.env.companies],
                     "queried_at_utc": fields.Datetime.to_string(fields.Datetime.now()),
-                    "scope": "Only explicitly MCP-approved models/fields, within this Odoo user's ACLs and record rules. All assigned companies; main company retained as default. Filter company_id for a narrower business scope.",
+                    "scope": "Generic queries require explicit field approval and follow Odoo permissions across assigned companies. The separately approved Tradeline Business report is restricted to the named Administrator and main company.",
+                    "tradeline_business_enabled": enabled(self.env),
                     "live_shopify_enabled": self._live_shopify_enabled(),
                     "limitations": ["No raw SQL, arbitrary RPC, business changes, chat history, credentials or attachments.",
                                     "Live Shopify order reads require a separate administrator opt-in and successful live connection check. Saved Odoo Shopify data is separate. No original Odoo 12 connection.",

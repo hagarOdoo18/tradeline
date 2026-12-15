@@ -1,5 +1,6 @@
 /** @odoo-module **/
 import { Component, onMounted, onWillUnmount, onWillDestroy, useState, useRef } from "@odoo/owl";
+import { router, routerBus } from "@web/core/browser/router";
 import { ConfirmationDialog } from "@web/core/confirmation_dialog/confirmation_dialog";
 import { download } from "@web/core/network/download";
 import { visuals, groups, opportunity } from "./insights";
@@ -15,7 +16,15 @@ const defaults = () => ({
 // Keep one short-lived snapshot for invoice drill-downs in this tab.
 // Never serialize invoices into browser storage, URLs or the action state.
 let lastDrill;
+let activeDashboard;
 let expiry;
+// Keep the opaque step in the fragment as well. The web client can replace
+// history.state when an action updates its own controller state.
+function currentStep() {
+    const match = /^#tb=([a-f0-9-]+)\.(\d+)$/.exec(window.location.hash);
+    return match ? {id: match[1], step: Number(match[2])} : window.history.state?.tlBusiness;
+}
+
 const industries = {
     Agriculture:"leaf", Automotive:"car", Biotechnology:"flask", "Business services":"briefcase",
     Chemicals:"flask", Construction:"building", "Consumer goods":"shopping-cart",
@@ -55,12 +64,39 @@ class Business extends Component {
             editor: "", choices: [], selection: "", saving: false,
             history: [], stacked: true, sorts: {rep: "breadth", industry: "net"}, limits: {rep: 8, industry: 8},
             charts: true, checks: false, filters: false, exporting: false, page: 0, expanded: "", help: false, revision: 0});
+        // Odoo may set up the next client action before unmounting the old one.
+        if (activeDashboard && currentStep()?.id === activeDashboard.trailId) {
+            activeDashboard.rememberDrill();
+        }
         const previous = lastDrill;
+        const route = currentStep();
         clearTimeout(expiry);
         lastDrill = null;
-        onMounted(() => this.startReport(previous));
+        this.trail = [];
+        this.step = 0;
+        this.trailId = crypto.randomUUID();
+        const navigateHistory = () => {
+            const marker = currentStep();
+            if (marker?.id !== this.trailId || !this.data || !this.trail[marker.step]) return;
+            // This hook runs inside Odoo's popstate handler. The router clears
+            // skipLoad after this event, so unrelated forms still navigate normally.
+            router.skipLoad = true;
+            if (marker.step === this.step) return;
+            this.trail[this.step] = this.captureView();
+            this.step = marker.step;
+            this.restoreView();
+        };
+        onMounted(() => {
+            activeDashboard = this;
+            routerBus.addEventListener("BEFORE_ROUTE_CHANGE", navigateHistory);
+            this.startReport(previous, route);
+        });
         onWillUnmount(() => {
-            if (this.data && !this.leavingForContact) this.rememberDrill();
+            routerBus.removeEventListener("BEFORE_ROUTE_CHANGE", navigateHistory);
+            if (activeDashboard === this) {
+                activeDashboard = null;
+                if (this.data && !this.leavingForContact) this.rememberDrill();
+            }
         });
         onWillDestroy(() => clearTimeout(this.searchTimer));
     }
@@ -69,6 +105,7 @@ class Business extends Component {
         if (this.s.saving || this.s.busy || this.s.failure || !this.root.el) return;
         const {f, page, stacked, sorts, limits, charts, filters, checks, expanded, history} = this.s;
         lastDrill = {
+            trail: this.trail, step: this.step, trailId: this.trailId,
             data: this.data, dates: this.dates, loaded: this.loaded,
             scope: this.scope, scroll: this.root.el.scrollTop,
             view: JSON.parse(JSON.stringify({f, page, stacked, sorts, limits, charts, filters, checks, expanded, history})),
@@ -81,7 +118,7 @@ class Business extends Component {
         return "fa fa-" + (industries[key] || "building-o");
     }
 
-    async startReport(previous) {
+    async startReport(previous, route) {
         this.scope = JSON.stringify([this.company.currentCompany.id, this.company.activeCompanyIds, this.today]);
         if (previous?.scope === this.scope) {
             Object.assign(this.s, previous.view, {input: previous.view.f.query,
@@ -90,6 +127,19 @@ class Business extends Component {
                 try {
                     if (await this.orm.call("tradeline.business.dashboard", "can_resume", [previous.data.scope])) {
                         this.applyData(previous.data, previous.dates, previous.loaded);
+                        if (route?.id === previous.trailId || (!route && previous.trail.length)) {
+                            this.trail = previous.trail;
+                            this.step = previous.step;
+                            this.trailId = previous.trailId;
+                            const target = route?.step ?? previous.step;
+                            if (target !== this.step && this.trail[target]) {
+                                this.trail[this.step] = {...this.captureView(), scroll:previous.scroll};
+                                this.step = target;
+                                this.restoreView();
+                            }
+                        } else {
+                            this.s.history = [];
+                        }
                         this.s.resumed = true;
                         this.s.busy = false;
                         requestAnimationFrame(() => {
@@ -116,6 +166,12 @@ class Business extends Component {
         this.asOf = luxon.DateTime.fromMillis(loaded).toFormat("HH:mm");
         this.format = new Intl.NumberFormat("en-US", {maximumFractionDigits: data.digits});
         this.s.revision++;
+    }
+
+    selectedPeriod(months) {
+        const now = luxon.DateTime.fromISO(this.today);
+        const start = months ? now.startOf("month").minus({months: months - 1}).toISODate() : "2025-01-01";
+        return this.dates[0] === start && this.dates[1] === this.today;
     }
 
     period(months) {
@@ -156,8 +212,15 @@ class Business extends Component {
                 data = raw;
             }
             const loaded = data.asOf ? luxon.DateTime.fromSQL(data.asOf, {zone:"utc"}).toMillis() : Date.now();
+            if (this.dates && this.dates.join() !== dates.join()) {
+                delete s.f.pins.month;
+                delete s.f.pins.day;
+            }
             this.applyData(data, dates, loaded);
             s.resumed = Boolean(data.asOf);
+            this.trailId = crypto.randomUUID();
+            this.step = 0;
+            this.trail = [];
             s.history = [];
             this.changed();
         } catch {
@@ -173,7 +236,7 @@ class Business extends Component {
             this.cached = rank(this.data, this.profiles, this.s.f, this.s.stacked);
             this.panelSorts = {};
             this.s.highlight = null;
-            this.chart = visuals(this.cached, this.dates, this.data.digits, this.s.f.source);
+            this.chart = visuals(this.cached, this.dates, this.data.digits, this.s.f.source, this.s.f.pins, this.today);
             this.signature = signature;
         }
         for (const dim of Object.keys(this.cached.boards)) {
@@ -187,12 +250,19 @@ class Business extends Component {
     }
 
     get peak() {
-        return this.chart.months.reduce((a,b) => !a || b.value > a.value ? b : a, null);
+        return this.chart.periods.reduce((a,b) => !a || b.value > a.value ? b : a, null);
+    }
+
+    get dayAverage() {
+        if (this.data.incomplete || !this.chart.daily) return null;
+        const days = this.chart.periods.filter(day => day.complete);
+        if (!days.length) return null;
+        return this.money(days.reduce((total, day) => total + day.value, 0) / days.length);
     }
 
     get movement() {
         if (this.data.incomplete) return null;
-        const complete = this.chart.months.filter(m => m.complete);
+        const complete = this.chart.periods.filter(m => m.complete);
         if (complete.length < 2) return null;
         const [prev, current] = complete.slice(-2);
         if (prev.value <= 0) return null;
@@ -216,7 +286,7 @@ class Business extends Component {
 
     reset() {
         clearTimeout(this.searchTimer);
-        this.s.history = [];
+        this.saveView();
         this.s.input = "";
         this.s.f = defaults();
         this.s.stacked = true;
@@ -234,6 +304,7 @@ class Business extends Component {
     }
 
     selectGroup(key) {
+        this.saveView();
         const f = this.s.f;
         f.segment = f.segment === key ? "" : key;
         this.tab("company");
@@ -241,7 +312,7 @@ class Business extends Component {
     }
 
     chooseMonth(event) {
-        if (event.target.value) this.focus("month", event.target.value);
+        if (event.target.value) this.focus(this.chart.periodKey, event.target.value);
         event.target.value = "";
     }
 
@@ -254,32 +325,100 @@ class Business extends Component {
         for (const slice of this.chart.slices) {
             end += slice.percent;
             if (angle * 100 < end) {
-                return slice.other ? this.tab("family") : this.focus("family", slice.key);
+                return slice.other ? this.switchView("family") : this.focus("family", slice.key);
             }
         }
     }
 
-    saveView() {
+    get viewTitle() {
+        return this.inQueue ? "Unclassified" : this.s.stacked ? "All rankings" : dimensions[this.s.f.dimension];
+    }
+
+    captureView() {
         const {f, page, stacked, sorts, limits, charts, filters, checks, expanded} = this.s;
-        const title = this.inQueue ? "Unclassified" : stacked ? "All rankings" : dimensions[f.dimension];
-        this.s.history.push({title, view: JSON.parse(JSON.stringify({
+        const root = this.root.el;
+        const pins = this.pins;
+        const label = pins.length ? pins[pins.length - 1].label : "";
+        const title = (label ? label.slice(0, 32) + (label.length > 32 ? "…" : "") + " · " : "") +
+            this.viewTitle + (page ? " · " + (page + 1) : "");
+        return {title, view: JSON.parse(JSON.stringify({
             f, page, stacked, sorts, limits, charts, filters, checks, expanded,
-        })), scroll: this.root.el.scrollTop});
-        if (this.s.history.length > 12) this.s.history.shift();
+        })), scroll: root.scrollTop, tables: [...root.querySelectorAll(".scroll")].map(el => [el.scrollLeft, el.scrollTop])};
+    }
+
+    saveView() {
+        const history = window.history;
+        this.trail[this.step] = this.captureView();
+        this.trail.length = this.step + 1;
+        // Never put searches, invoice data or customer identifiers in history or URLs.
+        const state = step => ({...history.state, nextState: router.current, tlBusiness: {id: this.trailId, step}});
+        const url = index => "#tb=" + this.trailId + "." + index;
+        history.replaceState(state(this.step), "", url(this.step));
+        history.pushState(state(this.step + 1), "", url(this.step + 1));
+        this.step++;
+        this.s.history = this.trail.map(({title}) => ({title}));
+    }
+
+    restoreView() {
+        clearTimeout(this.searchTimer);
+        const {view, scroll, tables} = this.trail[this.step];
+        Object.assign(this.s, JSON.parse(JSON.stringify(view)), {
+            input: view.f.query, editor: "", history: this.trail.slice(0, this.step).map(({title}) => ({title})),
+        });
+        this.s.page = Math.min(view.page, Math.max(0, Math.ceil(this.report.rows.length / 30) - 1));
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            this.root.el?.scrollTo(0, scroll);
+            this.root.el?.querySelectorAll(".scroll").forEach((el, i) => el.scrollTo(...(tables[i] || [0, 0])));
+        }));
     }
 
     goBack() {
-        clearTimeout(this.searchTimer);
-        const {view, scroll} = this.s.history.pop();
-        Object.assign(this.s, view, {input: view.f.query, editor: ""});
-        this.s.page = Math.min(view.page, Math.max(0, Math.ceil(this.report.rows.length / 30) - 1));
-        requestAnimationFrame(() => this.root.el?.scrollTo(0, scroll));
+        this.goToStep(this.step - 1);
+    }
+
+    goToStep(index) {
+        if (index < 0 || index >= this.step) return;
+        const delta = index - this.step;
+        const linked = currentStep()?.id === this.trailId;
+        this.trail[this.step] = this.captureView();
+        this.step = index;
+        this.restoreView();
+        if (linked) window.history.go(delta);
+    }
+
+    removePin(key) {
+        this.saveView();
+        delete this.s.f.pins[key];
+        this.changed();
+    }
+
+    switchView(key) {
+        if (!this.s.stacked && this.s.f.dimension === key) {
+            this.board.el.scrollIntoView({block: "start"});
+            return;
+        }
+        this.saveView();
+        this.tab(key);
+    }
+
+    showDifferences() {
+        this.saveView();
+        this.s.f.differences = !this.s.f.differences;
+        this.tab("invoice");
+    }
+
+    changePage(delta) {
+        this.saveView();
+        this.s.page += delta;
+        this.s.expanded = "";
+        this.s.editor = "";
+        this.board.el.querySelectorAll(".scroll").forEach(el => el.scrollTo(0, 0));
     }
 
     focus(key, value) {
         this.saveView();
         if (value) this.s.f.pins[key] = value;
-        this.tab(key === "industry" ? "family" : key === "family" ? "product" : key === "month" ? "invoice" : "company");
+        this.tab(key === "industry" ? "family" : key === "family" ? "product" : ["month", "day"].includes(key) ? "invoice" : "company");
     }
 
     jumpTo(key) {
@@ -297,6 +436,8 @@ class Business extends Component {
     }
 
     navigate(key) {
+        if (key === (this.inQueue ? "queue" : this.s.stacked ? "overview" : this.s.f.dimension)) return;
+        this.saveView();
         if (key === "queue") {
             this.s.f.flag = "research";
             this.tab("company");
@@ -326,10 +467,11 @@ class Business extends Component {
         this.saveView();
         this.s.f.pins[dim] = row.key;
         this.tab(next || (["family", "category", "company"].includes(dim) ? "product" :
-            dim === "product" ? "invoice" : dim === "rep" ? "industry" : "family"));
+            ["product", "day"].includes(dim) ? "invoice" : dim === "month" ? "day" : dim === "rep" ? "industry" : "family"));
     }
 
     audit(flag) {
+        this.saveView();
         this.s.f.flag = this.s.f.flag === flag ? "" : flag;
         this.tab("company");
     }
@@ -468,7 +610,7 @@ class Business extends Component {
                     report.total.credits, this.data.incomplete ? "Paused" : report.leads, report.reviews],
                 ranking:report.rows.map(r => [...summary(r), r.phones ?? "", r.orders ?? ""]),
                 reps:rows("rep").map(summary),
-                months:chart.months.map(m => [m.key, m.value]),
+                months:chart.periods.map(m => [m.key, m.value]),
                 families:chart.families.map(r => [r.key, r.value]),
                 mix:chart.slices.map(r => [r.key, r.value]),
                 sectors:chart.industries.map(r => [r.key, r.value]),

@@ -129,7 +129,7 @@ class ConnectorTests(unittest.TestCase):
                 "--config", str(self.directory / "missing.json")])
             async with Client(params, read_timeout_seconds=30) as client:
                 tools = await client.list_tools()
-                self.assertEqual(len(tools.tools), 12)
+                self.assertEqual(len(tools.tools), 13)
                 response = await client.call_tool("connection_info", {})
                 self.assertTrue(response.is_error)
                 self.assertIn("configuration", str(response.content).lower())

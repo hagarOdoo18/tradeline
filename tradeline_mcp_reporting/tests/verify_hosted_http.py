@@ -105,7 +105,7 @@ def run(env):
 
         result = rpc("initialize", {"protocolVersion": "2025-11-25", "clientInfo": {"name": "local QA", "version": "1"}, "capabilities": {}})
         assert result["result"]["capabilities"] == {"tools": {}}
-        assert len(rpc("tools/list")["result"]["tools"]) == 16
+        assert len(rpc("tools/list")["result"]["tools"]) == 17
         response = session.post(resource, json={"jsonrpc": "2.0", "method": "notifications/initialized"}, headers=headers, timeout=30)
         assert response.status_code == 202
         info = rpc("tools/call", {"name": "connection_info"})["result"]["structuredContent"]

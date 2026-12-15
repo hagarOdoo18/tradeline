@@ -854,7 +854,7 @@ class AICopilotService(models.AbstractModel):
         if not entry or not entry.enabled:
             raise AccessError("Model is not enabled for copilot usage.")
         model = self.env[model_name]
-        model.check_access_rights("read")
+        model.check_access("read")
         return model, entry
 
     @api.model

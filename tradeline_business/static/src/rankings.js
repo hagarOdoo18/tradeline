@@ -2,7 +2,7 @@
 
 export const dimensions = {
     industry: "Industries", company: "Companies", rep: "Sales reps", family: "Families",
-    product: "Products", category: "Categories", branch: "Branches", month: "Months",
+    product: "Products", category: "Categories", branch: "Branches", month: "Months", day: "Days",
     invoice: "Invoices",
 };
 
@@ -31,7 +31,7 @@ export function prepare(data) {
         doc.keys = {
             company: doc.customer, industry: customer.industry, rep,
             invoice: doc.source + "-" + doc.id, branch: doc.branch || "Unassigned",
-            month: doc.date.slice(0, 7),
+            month: doc.date.slice(0, 7), day: doc.date,
         };
         profile.uncertain ||= Boolean(doc.mismatch || customer.partial || customer.typeConflict);
         for (const item of doc.items) {
@@ -115,7 +115,7 @@ export function rank(data, profiles, filters, stacked = false) {
     const groups = new Map();
     const total = bucket();
     const reviews = new Set(), leads = new Set(), missing = new Set();
-    const trend = new Map(), sectors = new Map(), patterns = new Map();
+    const trend = new Map(), daily = new Map(), sectors = new Map(), patterns = new Map();
     const needle = query.toLowerCase().trim();
     const tests = Object.entries(pins);
     for (const doc of data.docs) {
@@ -142,6 +142,7 @@ export function rank(data, profiles, filters, stacked = false) {
             if (!patterns.has(doc.customer)) patterns.set(doc.customer, profile);
             if (segment && !profile[segment]) continue;
             const cents = Math.round(item.net * factor);
+            daily.set(doc.date, (daily.get(doc.date) || 0) + cents);
             trend.set(doc.keys.month, (trend.get(doc.keys.month) || 0) + cents);
             sectors.set(c.industry, (sectors.get(c.industry) || 0) + cents);
             const key = doc.keys[dimension] ?? item.keys[dimension];
@@ -187,7 +188,7 @@ export function rank(data, profiles, filters, stacked = false) {
     for (const key of ["only", "mixed", "tablet", "check", "repeat", "mac"]) {
         segments[key] = [...patterns.values()].filter(p => p[key]).length;
     }
-    return {rows, boards, segments, trend, sectors, total: finish(total, factor), reviews: reviews.size, leads: leads.size,
+    return {rows, boards, segments, trend, daily, sectors, total: finish(total, factor), reviews: reviews.size, leads: leads.size,
         missing: missing.size};
 }
 
