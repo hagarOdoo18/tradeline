@@ -114,6 +114,7 @@ export function rank(data, profiles, filters, stacked = false) {
     const panels = stacked ? [["rep", new Map()], ["industry", new Map()]] : [];
     const groups = new Map();
     const total = bucket();
+    if (pins.industry) total.products = new Set();
     const reviews = new Set(), leads = new Set(), missing = new Set();
     const trend = new Map(), daily = new Map(), sectors = new Map(), patterns = new Map();
     const needle = query.toLowerCase().trim();
@@ -159,6 +160,7 @@ export function rank(data, profiles, filters, stacked = false) {
                 (row.categories ??= new Set()).add(item.keys.category);
             }
             add(row, doc, item, factor, c);
+            total.products?.add(item.keys.product);
             add(total, doc, item, factor, c);
             for (const [dim, map] of panels) {
                 const id = doc.keys[dim];
