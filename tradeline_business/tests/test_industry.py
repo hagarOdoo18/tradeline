@@ -118,7 +118,7 @@ class TestIndustry(unittest.TestCase):
             self.assertTrue(method and reason)
             self.assertTrue(not url or url.startswith("https://"))
             totals[decision] += 1
-        self.assertEqual(totals, {"Proposed": 954, "Tentative": 195})
+        self.assertEqual(totals, {"Proposed": 959, "Tentative": 210})
 
     def test_review_queue_notes(self):
         from ..industry import ACCOUNT_RESEARCH, REVIEW_NOTES

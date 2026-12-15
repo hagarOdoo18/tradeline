@@ -74,7 +74,7 @@ class Business extends Component {
             view: JSON.parse(JSON.stringify({f, page, stacked, sorts, limits, charts, filters, checks, expanded, history})),
         };
         clearTimeout(expiry);
-        expiry = setTimeout(() => { lastDrill = null; }, Math.max(0, this.loaded + 300000 - Date.now()));
+        expiry = setTimeout(() => { lastDrill = null; }, Math.max(0, this.loaded + (this.data.asOf ? 900000 : 300000) - Date.now()));
     }
 
     industryIcon(key) {
@@ -86,7 +86,7 @@ class Business extends Component {
         if (previous?.scope === this.scope) {
             Object.assign(this.s, previous.view, {input: previous.view.f.query,
                 start: previous.dates[0], end: previous.dates[1]});
-            if (Date.now() - previous.loaded < 300000) {
+            if (Date.now() - previous.loaded < (previous.data.asOf ? 900000 : 300000)) {
                 try {
                     if (await this.orm.call("tradeline.business.dashboard", "can_resume", [previous.data.scope])) {
                         this.applyData(previous.data, previous.dates, previous.loaded);
@@ -105,7 +105,7 @@ class Business extends Component {
             }
         }
         this.s.busy = false;
-        await this.refresh();
+        await this.refresh(true);
     }
 
     applyData(data, dates, loaded) {
@@ -122,7 +122,7 @@ class Business extends Component {
         const now = luxon.DateTime.fromISO(this.today);
         this.s.start = months ? now.startOf("month").minus({months: months - 1}).toISODate() : "2025-01-01";
         this.s.end = this.today;
-        return this.refresh();
+        return this.refresh(months === 0);
     }
 
     search(ev) {
@@ -134,16 +134,18 @@ class Business extends Component {
         }, 220);
     }
 
-    async refresh() {
+    async refresh(opening = false) {
         const s = this.s;
         if (s.busy) return;
         s.busy = true;
         s.failure = false;
         try {
             const dates = [s.start, s.end];
-            const data = await this.orm.call("tradeline.business.dashboard", "report", dates);
-            this.applyData(data, dates, Date.now());
-            s.resumed = false;
+            const method = opening === true ? "open_report" : "report";
+            const data = await this.orm.call("tradeline.business.dashboard", method, dates);
+            const loaded = data.asOf ? luxon.DateTime.fromSQL(data.asOf, {zone:"utc"}).toMillis() : Date.now();
+            this.applyData(data, dates, loaded);
+            s.resumed = Boolean(data.asOf);
             s.history = [];
             this.changed();
         } catch {
@@ -449,7 +451,7 @@ class Business extends Component {
                 ...this.pins.map(p => dimensions[p.key] + " / " + p.label)].filter(Boolean).join(" · ");
             const payload = {
                 company:this.data.company, currency:this.data.currency, digits:this.data.digits,
-                period:this.dates.join(" to "), scope, notes:this.data.notes.join(" "),
+                period:this.dates.join(" to "), scope, notes:[...this.data.notes, this.data.asOf ? "Snapshot " + this.data.asOf + " UTC" : ""].join(" ").trim(),
                 metrics:[report.total.net, report.total.accounts, report.total.count,
                     report.total.credits, this.data.incomplete ? "Paused" : report.leads, report.reviews],
                 ranking:report.rows.map(r => [...summary(r), r.phones ?? "", r.orders ?? ""]),
