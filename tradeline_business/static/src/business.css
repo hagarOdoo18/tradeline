@@ -272,3 +272,16 @@
  .tlb .monthPicker label {display:flex;align-items:center;gap:8px;justify-content:space-between}
  .tlb .monthPicker select {max-width:56%}
 }
+
+.tlb .trail,.tlb .steps,.tlb .contextTabs,.tlb .contextTabs div {display:flex;align-items:center;gap:8px}
+.tlb .trail {position:sticky;top:0;background:white;z-index:4;padding:8px 0;border-bottom:1px solid #e4ebe7;margin-bottom:10px}
+.tlb .steps {overflow-x:auto;white-space:nowrap;color:var(--muted)}
+.tlb .steps button {color:var(--green);border:0;padding:6px;background:transparent}
+.tlb .steps b {color:var(--ink)}
+.tlb .trailBack {white-space:nowrap;background:var(--green);color:white}
+.tlb .contextTabs {justify-content:space-between;flex-wrap:wrap;margin-bottom:12px;padding:10px 14px;background:#f1faf5;border-radius:12px}
+.tlb .contextTabs strong {overflow-wrap:anywhere}
+.tlb .contextTabs div {overflow:auto;max-width:100%}
+.tlb .contextTabs button {white-space:nowrap;font-size:13px}
+.tlb .contextTabs button.selected {background:var(--ink);color:white}
+.tlb .board [data-board] {scroll-margin-top:62px}

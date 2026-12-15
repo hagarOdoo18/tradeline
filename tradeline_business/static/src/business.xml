@@ -49,9 +49,9 @@
   </section>
   <p class="alert" t-foreach="data.notes" t-as="note" t-key="note" t-esc="note"/>
   <div class="metrics">
-    <button t-on-click="() => this.tab('invoice')"><i class="statIcon fa fa-line-chart" aria-hidden="true"/>Net sales · <t t-esc="data.currency"/><strong t-att-title="money(t.net)" t-esc="money(t.net)"/><small><t t-esc="t.count"/> invoices · <t t-esc="t.credits"/> credits ↗</small></button>
-    <button t-on-click="() => this.tab('company')"><i class="statIcon fa fa-building-o" aria-hidden="true"/>Companies<strong t-esc="t.accounts"/><small><t t-esc="t.breadth"/> industries reached ↗</small></button>
-    <button t-on-click="() => {f.flag = 'review'; this.tab('company')}"><i class="statIcon fa fa-flag-o" aria-hidden="true"/>Needs review<strong t-esc="d.reviews"/><small>Review classifications ↗</small></button>
+    <button t-on-click="() => this.switchView('invoice')"><i class="statIcon fa fa-line-chart" aria-hidden="true"/>Net sales · <t t-esc="data.currency"/><strong t-att-title="money(t.net)" t-esc="money(t.net)"/><small><t t-esc="t.count"/> invoices · <t t-esc="t.credits"/> credits ↗</small></button>
+    <button t-on-click="() => this.switchView('company')"><i class="statIcon fa fa-building-o" aria-hidden="true"/>Companies<strong t-esc="t.accounts"/><small><t t-esc="t.breadth"/> industries reached ↗</small></button>
+    <button t-on-click="() => this.audit('review')"><i class="statIcon fa fa-flag-o" aria-hidden="true"/>Needs review<strong t-esc="d.reviews"/><small>Review classifications ↗</small></button>
     <button class="lead" t-att-disabled="data.incomplete" t-on-click="() => this.selectGroup('mac')"><i class="statIcon fa fa-laptop" aria-hidden="true"/>Mac prospects<strong t-esc="data.incomplete ? '—' : d.leads"/><small t-esc="data.incomplete ? 'Incomplete coverage' : 'iPhone buyers without Mac ↗'"/></button>
   </div>
   <div class="quick">
@@ -62,7 +62,7 @@
   </div>
   <div t-if="s.charts and d.rows.length" class="graphs">
     <section>
-      <header><h2>Monthly sales</h2><button t-on-click="() => this.tab('month')">Months ↗</button></header>
+      <header><h2>Monthly sales</h2><button t-on-click="() => this.switchView('month')">Months ↗</button></header>
       <small t-if="data.incomplete">Coverage gaps may appear as zero.</small>
       <small t-elif="peak">Select a month for invoices<t t-if="chart.months.some(m => !m.complete)"> · Amber = partial month</t></small>
       <div class="trendRead" t-if="peak">
@@ -101,20 +101,20 @@
       </button>
     </section>
     <section>
-      <header><h2>Product mix</h2><button t-on-click="() => this.tab('family')">Families ↗</button><button t-on-click="() => this.tab('product')">Products ↗</button></header>
+      <header><h2>Product mix</h2><button t-on-click="() => this.switchView('family')">Families ↗</button><button t-on-click="() => this.switchView('product')">Products ↗</button></header>
       <small>Share of positive family sales</small>
       <div class="mix" t-if="chart.slices.length">
         <div class="ring"><div class="pie" title="Select a family to see its products" t-on-click="pickSlice" t-att-style="'background:' + chart.fill"/>
           <div class="ringLabel"><b t-esc="Math.round(chart.slices[0].percent) + '%'"/><small t-esc="chart.slices[0].key"/></div>
         </div>
-        <div><button t-foreach="chart.slices" t-as="slice" t-key="slice_index" t-att-title="money(slice.value)" t-on-click="() => slice.other ? this.tab('family') : this.focus('family', slice.key)">
+        <div><button t-foreach="chart.slices" t-as="slice" t-key="slice_index" t-att-title="money(slice.value)" t-on-click="() => slice.other ? this.switchView('family') : this.focus('family', slice.key)">
           <i t-att-style="'background:' + slice.color"/><span t-esc="slice.key"/><b t-esc="slice.percent &lt; 0.05 ? '&lt;0.1%' : slice.percent.toFixed(1) + '%'"/>
         </button></div>
       </div>
       <p t-else="">No positive family sales.</p>
     </section>
     <section>
-      <header><h2>Top industries</h2><button t-on-click="() => this.tab('industry')">View all ↗</button></header>
+      <header><h2>Top industries</h2><button t-on-click="() => this.switchView('industry')">View all ↗</button></header>
       <small>Net <t t-esc="data.currency"/> · Select an industry for its products</small>
       <button class="sector" t-foreach="chart.industries.slice(0,5)" t-as="sector" t-key="sector.key" t-on-click="() => this.focus('industry', sector.key)" t-att-title="money(sector.value)">
         <em aria-hidden="true" t-att-class="industryIcon(sector.key)"/><span t-esc="sector.key"/><b t-esc="compact.format(sector.value)"/><i t-att-style="'--ratio:' + sector.width / 100" t-att-class="{loss: sector.value &lt; 0}"/>
@@ -122,8 +122,22 @@
     </section>
   </div>
   <section class="board" t-ref="board">
+    <div class="trail" t-if="s.history.length" role="navigation" aria-label="Dashboard history">
+      <button class="trailBack" t-on-click="goBack"><i class="fa fa-arrow-left"/> Back</button>
+      <div class="steps">
+        <t t-foreach="s.history" t-as="step" t-key="step_index">
+          <button t-on-click="() => this.goToStep(step_index)" t-esc="step.title"/>
+          <i class="fa fa-angle-right" aria-hidden="true"/>
+        </t>
+        <b aria-current="page" t-esc="viewTitle"/>
+      </div>
+    </div>
+    <div class="contextTabs" t-if="pins.length">
+      <strong t-esc="pins.map(p => p.label).join('  /  ')"/>
+      <div><button t-foreach="['company','product','invoice','rep']" t-as="dest" t-key="dest"
+        t-att-class="{selected: !s.stacked and f.dimension === dest}" t-on-click="() => this.switchView(dest)" t-esc="panelNames[dest]"/></div>
+    </div>
     <div class="backBar" t-if="!s.stacked or pins.length or f.segment or f.flag or f.query">
-      <button t-if="s.history.length" t-on-click="goBack"><i class="fa fa-arrow-left"/> Back to <t t-esc="s.history[s.history.length - 1].title"/></button>
       <button t-on-click="() => this.root.el.scrollTo(0, 0)"><i class="fa fa-arrow-up"/> Overview</button>
       <span t-esc="panelNames[f.dimension] + ' · ' + d.rows.length + ' results'"/>
       <button t-on-click="reset">Clear all filters</button>
@@ -180,9 +194,9 @@
       <button t-if="f.flag" t-on-click="() => this.audit(f.flag)"><t t-esc="f.flag === 'Proposed' ? 'Recommended' : f.flag === 'auto' ? 'Rule-based' : f.flag === 'research' ? 'Unclassified' : f.flag"/> ×</button>
       <button t-if="f.source" t-on-click="() => {f.source = ''; this.changed()}"><t t-esc="f.source"/> ×</button>
       <button t-if="f.origin !== 'confirmed'" t-on-click="() => {f.origin = 'confirmed'; this.changed()}">Customer type · <t t-esc="f.origin"/> ×</button>
-      <button t-foreach="pins" t-as="pin" t-key="pin.key" t-on-click="() => {delete f.pins[pin.key]; this.changed()}"><t t-esc="pin.label"/> ×</button>
+      <button t-foreach="pins" t-as="pin" t-key="pin.key" t-on-click="() => this.removePin(pin.key)"><t t-esc="pin.label"/> ×</button>
     </div>
-    <p class="alert" t-if="d.missing or f.differences"><t t-esc="d.missing"/> <t t-esc="d.missing === 1 ? 'document' : 'documents'"/> with missing lines or differences. <button t-on-click="() => {f.differences = !f.differences; this.tab('invoice')}" t-esc="f.differences ? 'Show all documents' : 'Inspect differences'"/></p>
+    <p class="alert" t-if="d.missing or f.differences"><t t-esc="d.missing"/> <t t-esc="d.missing === 1 ? 'document' : 'documents'"/> with missing lines or differences. <button t-on-click="() => this.showDifferences()" t-esc="f.differences ? 'Show all documents' : 'Inspect differences'"/></p>
     <t t-if="s.stacked and d.rows.length">
       <div class="jumpList">
         <b>Jump to</b>
@@ -201,7 +215,7 @@
               </t>
             </select>
           </label>
-          <button t-on-click="() => this.tab(dim)">Full table ↗</button>
+          <button t-on-click="() => this.switchView(dim)">Full table ↗</button>
         </header>
         <div class="scroll">
           <table t-att-aria-label="panelNames[dim]">
@@ -371,9 +385,9 @@
     </div>
     <p t-if="!d.rows.length and f.flag === 'review'">No reviews left in this selection. <button t-on-click="() => this.audit('Verified')">See verified accounts</button></p>
     <p t-elif="!d.rows.length and !inQueue">No matching sales. Check the date range or reset filters.</p>
-    <footer><button t-att-disabled="!s.page" t-on-click="() => s.page--">← Previous</button>
+    <footer><button t-att-disabled="!s.page" t-on-click="() => this.changePage(-1)">← Previous</button>
       <span>Page <t t-esc="s.page + 1"/> of <t t-esc="Math.max(1, Math.ceil(d.rows.length / 30))"/></span>
-      <button t-att-disabled="(s.page + 1) * 30 >= d.rows.length" t-on-click="() => s.page++">Next →</button>
+      <button t-att-disabled="(s.page + 1) * 30 >= d.rows.length" t-on-click="() => this.changePage(1)">Next →</button>
     </footer>
   </section>
   </t>

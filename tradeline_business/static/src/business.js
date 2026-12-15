@@ -58,8 +58,24 @@ class Business extends Component {
         const previous = lastDrill;
         clearTimeout(expiry);
         lastDrill = null;
-        onMounted(() => this.startReport(previous));
+        this.trail = [];
+        this.step = 0;
+        this.trailId = crypto.randomUUID();
+        const pop = event => {
+            const marker = event.state?.tlBusiness;
+            if (marker?.id !== this.trailId || !this.data || !this.trail[marker.step]) return;
+            // Only handle same-dashboard entries. Odoo owns forms and other actions.
+            event.stopImmediatePropagation();
+            this.trail[this.step] = this.captureView();
+            this.step = marker.step;
+            this.restoreView();
+        };
+        onMounted(() => {
+            window.addEventListener("popstate", pop, true);
+            this.startReport(previous);
+        });
         onWillUnmount(() => {
+            window.removeEventListener("popstate", pop, true);
             if (this.data && !this.leavingForContact) this.rememberDrill();
         });
         onWillDestroy(() => clearTimeout(this.searchTimer));
@@ -69,6 +85,7 @@ class Business extends Component {
         if (this.s.saving || this.s.busy || this.s.failure || !this.root.el) return;
         const {f, page, stacked, sorts, limits, charts, filters, checks, expanded, history} = this.s;
         lastDrill = {
+            trail: this.trail, step: this.step, trailId: this.trailId,
             data: this.data, dates: this.dates, loaded: this.loaded,
             scope: this.scope, scroll: this.root.el.scrollTop,
             view: JSON.parse(JSON.stringify({f, page, stacked, sorts, limits, charts, filters, checks, expanded, history})),
@@ -90,6 +107,13 @@ class Business extends Component {
                 try {
                     if (await this.orm.call("tradeline.business.dashboard", "can_resume", [previous.data.scope])) {
                         this.applyData(previous.data, previous.dates, previous.loaded);
+                        if (window.history.state?.tlBusiness?.id === previous.trailId) {
+                            this.trail = previous.trail;
+                            this.step = previous.step;
+                            this.trailId = previous.trailId;
+                        } else {
+                            this.s.history = [];
+                        }
                         this.s.resumed = true;
                         this.s.busy = false;
                         requestAnimationFrame(() => {
@@ -158,6 +182,9 @@ class Business extends Component {
             const loaded = data.asOf ? luxon.DateTime.fromSQL(data.asOf, {zone:"utc"}).toMillis() : Date.now();
             this.applyData(data, dates, loaded);
             s.resumed = Boolean(data.asOf);
+            this.trailId = crypto.randomUUID();
+            this.step = 0;
+            this.trail = [];
             s.history = [];
             this.changed();
         } catch {
@@ -216,7 +243,7 @@ class Business extends Component {
 
     reset() {
         clearTimeout(this.searchTimer);
-        this.s.history = [];
+        this.saveView();
         this.s.input = "";
         this.s.f = defaults();
         this.s.stacked = true;
@@ -234,6 +261,7 @@ class Business extends Component {
     }
 
     selectGroup(key) {
+        this.saveView();
         const f = this.s.f;
         f.segment = f.segment === key ? "" : key;
         this.tab("company");
@@ -254,26 +282,93 @@ class Business extends Component {
         for (const slice of this.chart.slices) {
             end += slice.percent;
             if (angle * 100 < end) {
-                return slice.other ? this.tab("family") : this.focus("family", slice.key);
+                return slice.other ? this.switchView("family") : this.focus("family", slice.key);
             }
         }
     }
 
-    saveView() {
+    get viewTitle() {
+        return this.inQueue ? "Unclassified" : this.s.stacked ? "All rankings" : dimensions[this.s.f.dimension];
+    }
+
+    captureView() {
         const {f, page, stacked, sorts, limits, charts, filters, checks, expanded} = this.s;
-        const title = this.inQueue ? "Unclassified" : stacked ? "All rankings" : dimensions[f.dimension];
-        this.s.history.push({title, view: JSON.parse(JSON.stringify({
+        const root = this.root.el;
+        const pins = this.pins;
+        const label = pins.length ? pins[pins.length - 1].label : "";
+        const title = (label ? label.slice(0, 32) + (label.length > 32 ? "…" : "") + " · " : "") +
+            this.viewTitle + (page ? " · " + (page + 1) : "");
+        return {title, view: JSON.parse(JSON.stringify({
             f, page, stacked, sorts, limits, charts, filters, checks, expanded,
-        })), scroll: this.root.el.scrollTop});
-        if (this.s.history.length > 12) this.s.history.shift();
+        })), scroll: root.scrollTop, tables: [...root.querySelectorAll(".scroll")].map(el => [el.scrollLeft, el.scrollTop])};
+    }
+
+    saveView() {
+        const history = window.history;
+        this.trail[this.step] = this.captureView();
+        this.trail.length = this.step + 1;
+        // Never put searches, invoice data or customer identifiers in history or URLs.
+        const state = step => ({...history.state, tlBusiness: {id: this.trailId, step}});
+        history.replaceState(state(this.step), "");
+        history.pushState(state(this.step + 1), "");
+        this.step++;
+        this.s.history = this.trail.map(({title}) => ({title}));
+    }
+
+    restoreView() {
+        clearTimeout(this.searchTimer);
+        const {view, scroll, tables} = this.trail[this.step];
+        Object.assign(this.s, JSON.parse(JSON.stringify(view)), {
+            input: view.f.query, editor: "", history: this.trail.slice(0, this.step).map(({title}) => ({title})),
+        });
+        this.s.page = Math.min(view.page, Math.max(0, Math.ceil(this.report.rows.length / 30) - 1));
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            this.root.el?.scrollTo(0, scroll);
+            this.root.el?.querySelectorAll(".scroll").forEach((el, i) => el.scrollTo(...(tables[i] || [0, 0])));
+        }));
     }
 
     goBack() {
-        clearTimeout(this.searchTimer);
-        const {view, scroll} = this.s.history.pop();
-        Object.assign(this.s, view, {input: view.f.query, editor: ""});
-        this.s.page = Math.min(view.page, Math.max(0, Math.ceil(this.report.rows.length / 30) - 1));
-        requestAnimationFrame(() => this.root.el?.scrollTo(0, scroll));
+        this.goToStep(this.step - 1);
+    }
+
+    goToStep(index) {
+        if (index < 0 || index >= this.step) return;
+        if (window.history.state?.tlBusiness?.id === this.trailId) {
+            window.history.go(index - this.step);
+        } else {
+            this.step = index;
+            this.restoreView();
+        }
+    }
+
+    removePin(key) {
+        this.saveView();
+        delete this.s.f.pins[key];
+        this.changed();
+    }
+
+    switchView(key) {
+        if (!this.s.stacked && this.s.f.dimension === key) {
+            this.board.el.scrollIntoView({block: "start"});
+            return;
+        }
+        this.saveView();
+        this.tab(key);
+    }
+
+    showDifferences() {
+        this.saveView();
+        this.s.f.differences = !this.s.f.differences;
+        this.tab("invoice");
+    }
+
+    changePage(delta) {
+        this.saveView();
+        this.s.page += delta;
+        this.s.expanded = "";
+        this.s.editor = "";
+        this.board.el.querySelectorAll(".scroll").forEach(el => el.scrollTo(0, 0));
     }
 
     focus(key, value) {
@@ -297,6 +392,8 @@ class Business extends Component {
     }
 
     navigate(key) {
+        if (key === (this.inQueue ? "queue" : this.s.stacked ? "overview" : this.s.f.dimension)) return;
+        this.saveView();
         if (key === "queue") {
             this.s.f.flag = "research";
             this.tab("company");
@@ -330,6 +427,7 @@ class Business extends Component {
     }
 
     audit(flag) {
+        this.saveView();
         this.s.f.flag = this.s.f.flag === flag ? "" : flag;
         this.tab("company");
     }
