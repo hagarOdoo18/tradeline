@@ -16,6 +16,13 @@ const defaults = () => ({
 // Never serialize invoices into browser storage, URLs or the action state.
 let lastDrill;
 let expiry;
+// Keep the opaque step in the fragment as well. The web client can replace
+// history.state when an action updates its own controller state.
+function currentStep() {
+    const match = /^#tb=([a-f0-9-]+)\.(\d+)$/.exec(window.location.hash);
+    return match ? {id: match[1], step: Number(match[2])} : window.history.state?.tlBusiness;
+}
+
 const industries = {
     Agriculture:"leaf", Automotive:"car", Biotechnology:"flask", "Business services":"briefcase",
     Chemicals:"flask", Construction:"building", "Consumer goods":"shopping-cart",
@@ -62,10 +69,11 @@ class Business extends Component {
         this.step = 0;
         this.trailId = crypto.randomUUID();
         const pop = event => {
-            const marker = event.state?.tlBusiness;
+            const marker = currentStep();
             if (marker?.id !== this.trailId || !this.data || !this.trail[marker.step]) return;
             // Only handle same-dashboard entries. Odoo owns forms and other actions.
             event.stopImmediatePropagation();
+            if (marker.step === this.step) return;
             this.trail[this.step] = this.captureView();
             this.step = marker.step;
             this.restoreView();
@@ -107,10 +115,16 @@ class Business extends Component {
                 try {
                     if (await this.orm.call("tradeline.business.dashboard", "can_resume", [previous.data.scope])) {
                         this.applyData(previous.data, previous.dates, previous.loaded);
-                        if (window.history.state?.tlBusiness?.id === previous.trailId) {
+                        if (currentStep()?.id === previous.trailId) {
                             this.trail = previous.trail;
                             this.step = previous.step;
                             this.trailId = previous.trailId;
+                            const target = currentStep().step;
+                            if (target !== this.step && this.trail[target]) {
+                                this.trail[this.step] = {...this.captureView(), scroll:previous.scroll};
+                                this.step = target;
+                                this.restoreView();
+                            }
                         } else {
                             this.s.history = [];
                         }
@@ -326,8 +340,9 @@ class Business extends Component {
         this.trail.length = this.step + 1;
         // Never put searches, invoice data or customer identifiers in history or URLs.
         const state = step => ({...history.state, tlBusiness: {id: this.trailId, step}});
-        history.replaceState(state(this.step), "");
-        history.pushState(state(this.step + 1), "");
+        const url = index => "#tb=" + this.trailId + "." + index;
+        history.replaceState(state(this.step), "", url(this.step));
+        history.pushState(state(this.step + 1), "", url(this.step + 1));
         this.step++;
         this.s.history = this.trail.map(({title}) => ({title}));
     }
@@ -351,12 +366,12 @@ class Business extends Component {
 
     goToStep(index) {
         if (index < 0 || index >= this.step) return;
-        if (window.history.state?.tlBusiness?.id === this.trailId) {
-            window.history.go(index - this.step);
-        } else {
-            this.step = index;
-            this.restoreView();
-        }
+        const delta = index - this.step;
+        const linked = currentStep()?.id === this.trailId;
+        this.trail[this.step] = this.captureView();
+        this.step = index;
+        this.restoreView();
+        if (linked) window.history.go(delta);
     }
 
     removePin(key) {
