@@ -283,7 +283,7 @@
 .tlb .steps {overflow-x:auto;white-space:nowrap;color:var(--muted)}
 .tlb .steps button {color:var(--green);border:0;padding:6px;background:transparent}
 .tlb .steps b {color:var(--ink)}
-.tlb .trailBack {white-space:nowrap;background:var(--green);color:white}
+.tlb .trailBack {flex:none;white-space:nowrap;background:var(--green);color:white}
 .tlb .contextTabs {justify-content:space-between;flex-wrap:wrap;margin-bottom:12px;padding:10px 14px;background:#f1faf5;border-radius:12px}
 .tlb .contextTabs strong {overflow-wrap:anywhere}
 .tlb .contextTabs div {overflow:auto;max-width:100%}
@@ -301,13 +301,14 @@
 .tlb .industryNet {margin-left:auto;text-align:right;padding-right:10px}
 .tlb .industryChoices {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px;margin:16px 0 12px}
 .tlb .industryChoices button {display:flex;align-items:center;justify-content:center;gap:8px;padding:12px 6px;
-    font-size:14px;font-weight:550;border-color:#dce6e0;transition:background .15s}
+    font-size:14px;font-weight:550;border-color:#dce6e0}
 .tlb .industryChoices i {color:#087548}
 .tlb .industryChoices b {font-weight:600;font-size:12px;padding:2px 7px;border-radius:20px;background:#eaf4ef;color:#16623c}
 .tlb .industryChoices button[aria-pressed=true] {background:#075c3c;border-color:#075c3c;color:white}
 .tlb .industryChoices [aria-pressed=true] i {color:white}
 .tlb .industryChoices [aria-pressed=true] b {background:#ffffff26;color:white}
 .tlb .industryTools small {flex:1;margin:0}
+.tlb .industryTools select {width:auto;min-width:120px}
 .tlb .industryTools select,.tlb .industryTools button {font-size:12px;padding:5px 9px}
 .tlb .industryTools button {color:var(--green);font-weight:600}
 .tlb .exploring .audit {margin-bottom:10px}
@@ -361,7 +362,10 @@
     .tlb .industryChoices button:last-child {grid-column:1/-1}
     .tlb .industryChoices b {padding:2px 5px}
     .tlb .board tbody tr {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-    .tlb .steps button {max-width:125px!important}
+    .tlb .steps {min-width:0;gap:4px}
+    .tlb .steps button:not(:first-child),.tlb .steps i:not(:last-of-type) {display:none}
+    .tlb .steps b {overflow:hidden;text-overflow:ellipsis}
+    .tlb .steps button {max-width:110px!important}
     .tlb .board .rankHeader h2 {flex-basis:100%}
     .tlb .exploring .rankHeader h2 {font-size:17px}
 }
