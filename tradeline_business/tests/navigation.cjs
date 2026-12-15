@@ -16,7 +16,7 @@ const click=async s=>{find(s).dispatchEvent(new w.MouseEvent("click",{bubbles:tr
 (async()=>{
 const app=new w.owl.App(w.B,{templates:read(path+"business.xml")});
 const vm=await app.mount(w.document.body);await settle();
-await click("td.title .shortcuts button");
+await click(".resultTable td.title .shortcuts button");
 assert.equal(vm.s.f.dimension,"product");
 await click(".contextTabs button:nth-child(3)");
 assert.equal(vm.s.f.dimension,"invoice");
@@ -28,6 +28,35 @@ w.history.back();await settle();assert.equal(vm.s.f.dimension,"product");
 w.history.forward();await settle();assert.equal(vm.s.f.dimension,"invoice");
 await click(".steps button");assert.ok(vm.s.stacked);
 console.log("Owl clicks, pin removal, Back twice, Forward and breadcrumb passed");
+for(const entry of [".sector",'.league table[aria-label="Industries"] td.title button']) {
+    await click(entry);
+    assert.equal(vm.s.f.pins.industry,"Education");
+    assert.equal(vm.s.f.dimension,"company");
+    assert.equal(find(".industryHeading h2").textContent, "Education");
+    assert.equal(find(".industryChoices button:nth-child(2) b").textContent,"1");
+    await click(".industryChoices button:nth-child(2)");
+    assert.equal(vm.s.f.dimension, "product");
+    assert.equal(vm.report.total.net, 5);
+    await click(".resultTable td.title .shortcuts button");
+    assert.equal(vm.s.f.dimension,"company");
+    assert.ok(vm.s.f.pins.product);
+    await click(".industryTools button");
+    assert.deepEqual(Object.keys(vm.s.f.pins),["industry"]);
+    await click(".resultTable td.title button");
+    assert.equal(vm.s.f.pins.company, "a");
+    assert.equal(vm.s.f.dimension, "product");
+    await click(".industryChoices button:last-child");
+    assert.equal(vm.s.f.dimension, "invoice");
+    assert.equal(vm.report.rows.length, 1);
+    await click(".industryHeading button");
+    assert.deepEqual(Object.keys(vm.s.f.pins),[]);
+    assert.equal(vm.s.f.dimension, "industry");
+    await click(".resultTable td.title button");
+    assert.equal(vm.s.f.dimension,"company");
+    await click(".steps button");
+    assert.ok(vm.s.stacked);
+}
+console.log("Industry chart, rankings, companies, products, invoices and industry reset passed.");
 vm.s.start="2026-02-01";vm.s.end="2026-02-28";
 await vm.refresh();await settle();
 assert.equal(find(".graphs h2").textContent,"Daily sales");

@@ -412,13 +412,17 @@ class Business extends Component {
         this.s.page += delta;
         this.s.expanded = "";
         this.s.editor = "";
-        this.board.el.querySelectorAll(".scroll").forEach(el => el.scrollTo(0, 0));
+        requestAnimationFrame(() => {
+            this.jumpTo("company");
+            this.board.el?.querySelectorAll(".scroll").forEach(el => el.scrollTo(0, 0));
+        });
     }
 
     focus(key, value) {
         this.saveView();
+        if (key === "industry") delete this.s.f.pins.company;
         if (value) this.s.f.pins[key] = value;
-        this.tab(key === "industry" ? "family" : key === "family" ? "product" : ["month", "day"].includes(key) ? "invoice" : "company");
+        this.tab(key === "family" ? "product" : ["month", "day"].includes(key) ? "invoice" : "company");
     }
 
     jumpTo(key) {
@@ -429,6 +433,35 @@ class Business extends Component {
         this.saveView();
         this.s.f.pins[dim] = row.key;
         this.tab(next);
+    }
+
+    get industryViews() {
+        const t = this.report.total;
+        return [
+            {key:"company", icon:"building-o", count:t.accounts},
+            {key:"product", icon:"cube", count:t.products.size},
+            {key:"family", icon:"cubes", count:t.mix.size},
+            {key:"rep", icon:"users", count:t.reps.size},
+            {key:"invoice", icon:"file-text-o", count:t.count + t.credits},
+        ];
+    }
+
+    entireIndustry(all = false) {
+        this.saveView();
+        const industry = this.s.f.pins.industry;
+        clearTimeout(this.searchTimer);
+        this.s.input = "";
+        this.s.f = defaults();
+        if (!all) this.s.f.pins.industry = industry;
+        this.tab(all ? "industry" : "company");
+    }
+
+    viewIndustryBy(key) {
+        if (!key) return;
+        if (!this.s.f.pins[key]) return this.switchView(key);
+        this.saveView();
+        delete this.s.f.pins[key];
+        this.tab(key);
     }
 
     get inQueue() {
@@ -455,6 +488,8 @@ class Business extends Component {
             const el = this.board.el;
             if (el) el.scrollIntoView({block:"start"});
             el?.querySelectorAll(".scroll").forEach(table => table.scrollTo(0, 0));
+            const steps = el?.querySelector(".steps");
+            if (steps) steps.scrollLeft = steps.scrollWidth;
         });
         this.s.f.dimension = key;
         this.s.f.metric = this.s.sorts[key] || (key === "invoice" ? "last" : "net");
@@ -467,7 +502,7 @@ class Business extends Component {
         this.saveView();
         this.s.f.pins[dim] = row.key;
         this.tab(next || (["family", "category", "company"].includes(dim) ? "product" :
-            ["product", "day"].includes(dim) ? "invoice" : dim === "month" ? "day" : dim === "rep" ? "industry" : "family"));
+            ["product", "day"].includes(dim) ? "invoice" : dim === "month" ? "day" : dim === "rep" ? "industry" : dim === "industry" ? "company" : "family"));
     }
 
     audit(flag) {
