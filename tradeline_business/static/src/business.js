@@ -1,5 +1,6 @@
 /** @odoo-module **/
 import { Component, onMounted, onWillUnmount, onWillDestroy, useState, useRef } from "@odoo/owl";
+import { router, routerBus } from "@web/core/browser/router";
 import { ConfirmationDialog } from "@web/core/confirmation_dialog/confirmation_dialog";
 import { download } from "@web/core/network/download";
 import { visuals, groups, opportunity } from "./insights";
@@ -15,6 +16,7 @@ const defaults = () => ({
 // Keep one short-lived snapshot for invoice drill-downs in this tab.
 // Never serialize invoices into browser storage, URLs or the action state.
 let lastDrill;
+let activeDashboard;
 let expiry;
 // Keep the opaque step in the fragment as well. The web client can replace
 // history.state when an action updates its own controller state.
@@ -62,29 +64,39 @@ class Business extends Component {
             editor: "", choices: [], selection: "", saving: false,
             history: [], stacked: true, sorts: {rep: "breadth", industry: "net"}, limits: {rep: 8, industry: 8},
             charts: true, checks: false, filters: false, exporting: false, page: 0, expanded: "", help: false, revision: 0});
+        // Odoo may set up the next client action before unmounting the old one.
+        if (activeDashboard && currentStep()?.id === activeDashboard.trailId) {
+            activeDashboard.rememberDrill();
+        }
         const previous = lastDrill;
+        const route = currentStep();
         clearTimeout(expiry);
         lastDrill = null;
         this.trail = [];
         this.step = 0;
         this.trailId = crypto.randomUUID();
-        const pop = event => {
+        const navigateHistory = () => {
             const marker = currentStep();
             if (marker?.id !== this.trailId || !this.data || !this.trail[marker.step]) return;
-            // Only handle same-dashboard entries. Odoo owns forms and other actions.
-            event.stopImmediatePropagation();
+            // This hook runs inside Odoo's popstate handler. The router clears
+            // skipLoad after this event, so unrelated forms still navigate normally.
+            router.skipLoad = true;
             if (marker.step === this.step) return;
             this.trail[this.step] = this.captureView();
             this.step = marker.step;
             this.restoreView();
         };
         onMounted(() => {
-            window.addEventListener("popstate", pop, true);
-            this.startReport(previous);
+            activeDashboard = this;
+            routerBus.addEventListener("BEFORE_ROUTE_CHANGE", navigateHistory);
+            this.startReport(previous, route);
         });
         onWillUnmount(() => {
-            window.removeEventListener("popstate", pop, true);
-            if (this.data && !this.leavingForContact) this.rememberDrill();
+            routerBus.removeEventListener("BEFORE_ROUTE_CHANGE", navigateHistory);
+            if (activeDashboard === this) {
+                activeDashboard = null;
+                if (this.data && !this.leavingForContact) this.rememberDrill();
+            }
         });
         onWillDestroy(() => clearTimeout(this.searchTimer));
     }
@@ -106,7 +118,7 @@ class Business extends Component {
         return "fa fa-" + (industries[key] || "building-o");
     }
 
-    async startReport(previous) {
+    async startReport(previous, route) {
         this.scope = JSON.stringify([this.company.currentCompany.id, this.company.activeCompanyIds, this.today]);
         if (previous?.scope === this.scope) {
             Object.assign(this.s, previous.view, {input: previous.view.f.query,
@@ -115,11 +127,11 @@ class Business extends Component {
                 try {
                     if (await this.orm.call("tradeline.business.dashboard", "can_resume", [previous.data.scope])) {
                         this.applyData(previous.data, previous.dates, previous.loaded);
-                        if (currentStep()?.id === previous.trailId) {
+                        if (route?.id === previous.trailId || (!route && previous.trail.length)) {
                             this.trail = previous.trail;
                             this.step = previous.step;
                             this.trailId = previous.trailId;
-                            const target = currentStep().step;
+                            const target = route?.step ?? previous.step;
                             if (target !== this.step && this.trail[target]) {
                                 this.trail[this.step] = {...this.captureView(), scroll:previous.scroll};
                                 this.step = target;
@@ -339,7 +351,7 @@ class Business extends Component {
         this.trail[this.step] = this.captureView();
         this.trail.length = this.step + 1;
         // Never put searches, invoice data or customer identifiers in history or URLs.
-        const state = step => ({...history.state, tlBusiness: {id: this.trailId, step}});
+        const state = step => ({...history.state, nextState: router.current, tlBusiness: {id: this.trailId, step}});
         const url = index => "#tb=" + this.trailId + "." + index;
         history.replaceState(state(this.step), "", url(this.step));
         history.pushState(state(this.step + 1), "", url(this.step + 1));

@@ -7,7 +7,8 @@ for(const lib of ["owl/owl","luxon/luxon"])w.eval(read(process.env.ODOO_ROOT+"/a
 const path=__dirname+"/../static/src/";
 w.HTMLElement.prototype.scrollTo=w.HTMLElement.prototype.scrollIntoView=()=>{};
 w.data={company:"Demo",currency:"EGP",digits:2,notes:[],customers:{a:{name:"Demo School",industry:"Education",aliases:[],tags:[],types:[],status:"Proposed",comparison:"Match"}},docs:[{business:true,id:1,date:"2026-02-01",number:"INV1",source:"Odoo",rep:"Test",customer:"a",net:5,items:[{family:"Mac",product:"Air",category:"Laptop",sku:"A1",net:5,qty:1}]}]};
-w.eval("const {Component,onMounted,onWillUnmount,onWillDestroy,useState,useRef}=owl;const useService=name=>name==='orm'?{call:async()=>data}:{currentCompany:{id:1},activeCompanyIds:[1]};"+
+w.eval("const routerBus=new EventTarget(),router={current:{action:1}};window.addEventListener('popstate',()=>{routerBus.dispatchEvent(new Event('BEFORE_ROUTE_CHANGE'));router.skipLoad=false;});"+
+"const {Component,onMounted,onWillUnmount,onWillDestroy,useState,useRef}=owl;const useService=name=>name==='orm'?{call:async()=>data}:{currentCompany:{id:1},activeCompanyIds:[1]};"+
 ["rankings","insights","business"].map(name=>read(path+name+".js").replace(/^import .*$/gm,"").replace(/^export /gm,"").replace(/^registry.category.*$/m,"window.B=Business;")).join("\n"));
 const settle=()=>new Promise(r=>w.requestAnimationFrame(()=>w.requestAnimationFrame(()=>w.requestAnimationFrame(r))));
 const find=(s)=>{const el=w.document.querySelector(s);assert.ok(el,s);return el};
