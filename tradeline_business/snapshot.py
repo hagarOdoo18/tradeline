@@ -36,6 +36,7 @@ class BusinessStartup(models.AbstractModel):
     @api.model
     def _prepare_snapshot(self):
         # A scheduled job must never generate the data as superuser.
+        self._check_reviewer()
         admin = self.env.ref("base.user_admin")
         service = self.with_user(admin).with_context(
             {}, allowed_company_ids=[admin.company_id.id], lang=admin.lang, tz=admin.tz or "UTC")

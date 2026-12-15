@@ -199,7 +199,9 @@ class BusinessReportTest(TransactionCase):
         args = ("2025-01-01", today)
         sample = dict(incomplete=False, customers={}, docs=[], scope=service._report_scope())
         with patch.object(type(service), "report", return_value=sample) as report:
-            service._prepare_snapshot()
+            job = self.env.ref("tradeline_business.cron_business_snapshot")
+            self.assertEqual(job.user_id, self.admin)
+            job.ir_actions_server_id.with_user(job.user_id).run()
             report.assert_called_once()
             report.reset_mock()
             self.assertIn("asOf", service.open_report(*args))

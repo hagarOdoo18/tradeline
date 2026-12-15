@@ -6,6 +6,10 @@ from odoo import SUPERUSER_ID, api
 
 def migrate(cr, version):
     env = api.Environment(cr, SUPERUSER_ID, {})
+    # Existing noupdate jobs need the same authorization as new installations.
+    job = env.ref("tradeline_business.cron_business_snapshot")
+    if not job.groups_id:
+        job.write({"groups_id": [(4, env.ref("base.group_system").id)]})
     rule = env.ref("branch.res_branch_user_rule", raise_if_not_found=False)
     if not rule:
         return
