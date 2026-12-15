@@ -267,7 +267,7 @@ class Business extends Component {
     focus(key, value) {
         this.saveView();
         if (value) this.s.f.pins[key] = value;
-        this.tab(key === "industry" ? "family" : key === "month" ? "invoice" : "company");
+        this.tab(key === "industry" ? "family" : key === "family" ? "product" : key === "month" ? "invoice" : "company");
     }
 
     jumpTo(key) {
@@ -486,12 +486,15 @@ class Business extends Component {
             "Credits", "Net quantity", "Accounts", "Industries", "Leading family", "Latest purchase",
             "Company flag", "Odoo industry (tags)", "Suggested industry", "Status", "Customer ID",
             "Invoice source", "Invoice ID", "Leading rep by net sales", "Start", "End", "Tradeline industry", "Classified by", "Comparison", "Invoice customer type", "Public source", "Confidence", "Evidence", "Odoo tags"]];
+        if (dim === "product") records[0].push("SKU", "Categories", "Net sales per net unit");
         for (const r of this.report.rows) {
             const c = ["company", "invoice"].includes(dim) ? r.customer : null;
             const doc = dim === "invoice" ? r.doc : null;
             records.push([r.rank, r.label, r.net, r.count, r.credits, r.units, r.accounts, r.breadth,
                 r.top, r.last, c && this.companySource(c), c?.saved, c?.hints, c?.status,
                 c && r.doc.customer, doc?.source, doc?.id, doc?.keys.rep || r.leadingRep, ...this.dates, c?.industry, c?.origin, c?.comparison, doc?.customerType || c?.types.join(", "), c?.reference, c?.confidence, c?.evidence, c?.tags?.join(" | ")]);
+            if (dim === "product") records[records.length - 1].push(r.sku, [...r.categories].join(" | "),
+                r.units > 0 ? (r.net / r.units).toFixed(this.data.digits) : "");
         }
         const cell = v => {
             const text = String(v ?? "");

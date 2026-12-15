@@ -101,10 +101,10 @@
       </button>
     </section>
     <section>
-      <header><h2>Product mix</h2><button t-on-click="() => this.tab('family')">Families ↗</button></header>
+      <header><h2>Product mix</h2><button t-on-click="() => this.tab('family')">Families ↗</button><button t-on-click="() => this.tab('product')">Products ↗</button></header>
       <small>Share of positive family sales</small>
       <div class="mix" t-if="chart.slices.length">
-        <div class="ring"><div class="pie" title="Select a slice to see its buyers" t-on-click="pickSlice" t-att-style="'background:' + chart.fill"/>
+        <div class="ring"><div class="pie" title="Select a family to see its products" t-on-click="pickSlice" t-att-style="'background:' + chart.fill"/>
           <div class="ringLabel"><b t-esc="Math.round(chart.slices[0].percent) + '%'"/><small t-esc="chart.slices[0].key"/></div>
         </div>
         <div><button t-foreach="chart.slices" t-as="slice" t-key="slice_index" t-att-title="money(slice.value)" t-on-click="() => slice.other ? this.tab('family') : this.focus('family', slice.key)">
@@ -252,13 +252,14 @@
       <button t-if="s.stacked" t-on-click="() => this.jumpTo('rep')">Back to reps ↑</button>
       <button t-on-click="exportRows" t-esc="s.stacked ? 'Company CSV ↓' : 'Export CSV ↓'"/>
     </header>
+    <small class="scope" t-if="f.dimension === 'product'">Grouped by invoice product name and SKU. Select a product for its invoices. Net sales per unit includes credits and appears only for positive net quantities.</small>
     <small class="scope" t-if="co and f.segment">iPhone quantities and orders use the full loaded period across reps. Sales reflect the filters above.</small>
     <div class="scroll">
     <table>
-      <thead><tr><th>#</th><th t-esc="inv ? 'Document' : co ? 'Company' : 'Ranking'"/>
+      <thead><tr><th>#</th><th t-esc="inv ? 'Document' : co ? 'Company' : f.dimension === 'product' ? 'Product / SKU' : 'Ranking'"/>
         <t t-if="co and f.segment"><th>Next step</th><th>Net iPhones / orders</th></t><th t-if="co or inv">Tradeline industry</th><th t-if="co">Odoo industry (tags)</th><th t-if="co">Comparison</th><th t-if="co">Leading rep</th>
         <th t-if="inv">Company / rep</th>
-        <th>Net sales</th><th>Net qty</th>
+        <th>Net sales</th><th>Net qty</th><th t-if="f.dimension === 'product'">Net / unit</th>
         <t t-if="!inv"><th>Invoices / credits</th><th t-if="!co">Accounts</th><th t-if="f.dimension === 'rep'">Industries</th></t>
         <th t-if="f.dimension !== 'family'">Top family</th><th t-esc="inv ? 'Date' : 'Last sale'"/><th>Details</th></tr></thead>
       <tbody>
@@ -266,11 +267,24 @@
         <t t-set="c" t-value="r.customer"/>
         <tr t-att-class="{prospect: co and f.segment}">
           <td t-esc="r.rank"/>
-          <td class="title"><em t-if="f.dimension === 'industry'" t-att-class="industryIcon(r.key)" aria-hidden="true"/><button t-on-click="() => this.drill(r)" t-esc="r.label"/>
+          <td class="title"><em t-if="f.dimension === 'industry'" t-att-class="industryIcon(r.key)" aria-hidden="true"/><button t-on-click="() => this.drill(r)" t-esc="f.dimension === 'product' ? r.product : r.label"/>
+            <div t-if="f.dimension === 'family'" class="shortcuts">
+              <button t-on-click="() => this.drill(r, 'product')"><t t-esc="r.products.size"/> products ↗</button>
+              <button t-on-click="() => this.drill(r, 'company')">Companies ↗</button>
+            </div>
+            <t t-if="f.dimension === 'product'">
+              <small><b t-esc="r.sku || 'No SKU'"/> · <t t-esc="Array.from(r.categories).join(' / ')"/></small>
+              <div class="shortcuts">
+                <button t-on-click="() => this.drill(r, 'company')">Companies ↗</button>
+                <button t-on-click="() => this.drill(r, 'industry')">Industries ↗</button>
+                <button t-on-click="() => this.drill(r, 'invoice')">Invoices ↗</button>
+              </div>
+            </t>
             <small t-if="inv"><t t-esc="r.doc.source"/> · <t t-esc="r.doc.customerType"/> · <t t-esc="r.doc.refund ? 'Credit' : 'Invoice'"/> · <t t-esc="r.doc.branch"/></small>
             <button t-if="co and c.review" class="mobileWarning" t-on-click="() => this.expand(r)">⚠ Review</button>
             <small class="mobileRep" t-if="co and f.segment" t-esc="r.leadingRep"/>
             <div t-if="co" class="shortcuts">
+              <button t-on-click="() => this.drill(r, 'product')">Products ↗</button>
               <button t-on-click="() => this.drill(r, 'invoice')">Invoices ↗</button>
               <button t-if="c.partner" t-on-click="() => this.contact(c)">Contact ↗</button>
             </div>
@@ -295,6 +309,7 @@
           <td t-if="inv"><t t-esc="c.name"/><small t-esc="r.doc.keys.rep"/></td>
           <td><button t-on-click="() => this.drill(r, 'invoice')" t-esc="money(r.net)"/></td>
           <td t-esc="r.units"/>
+          <td t-if="f.dimension === 'product'" t-esc="r.units > 0 ? money(r.net / r.units) : '—'"/>
           <t t-if="!inv"><td><button t-on-click="() => this.drill(r, 'invoice')"><t t-esc="r.count"/> / <t t-esc="r.credits"/></button></td>
           <td t-if="!co"><button t-on-click="() => this.drill(r, 'company')" t-esc="r.accounts"/></td>
           <td t-if="f.dimension === 'rep'"><button t-on-click="() => this.drill(r, 'industry')" t-esc="r.breadth"/></td></t>

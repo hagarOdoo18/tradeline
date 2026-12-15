@@ -115,3 +115,20 @@ assert.deepEqual(chartData.months.map(m => m.complete), [false, true, true, fals
 assert.equal(chartData.low, -1);
 assert.equal(chartData.high, 2);
 assert.ok(chartData.months[1].y > chartData.zero && chartData.months[2].y < chartData.zero);
+
+const variants = structuredClone(data);
+variants.docs[0].items[0].sku = "A1";
+variants.docs[1].items[0].sku = "A1";
+variants.docs[2].items[0].sku = "B2";
+const variantProfiles = prepare(variants);
+const view = (dimension, pins) => rank(variants, variantProfiles, {dimension, pins, query:"", metric:"net"});
+const phones = view("family", {}).rows.find(r=>r.key==="iPhone");
+const models = view("product", {family:"iPhone"}).rows;
+assert.equal(phones.products.size, 3);
+assert.equal(models.reduce((sum,r)=>sum+r.net,0), phones.net);
+const first = models.find(r=>r.sku==="A1");
+assert.equal(first.net,20);
+assert.equal(first.units,2);
+assert.deepEqual(view("company", {product:first.key}).rows.map(r=>r.key), ["phone"]);
+assert.equal(view("invoice", {product:first.key}).rows.length, 2);
+console.log("Family, SKU, customer and credit drill-downs reconcile.");
