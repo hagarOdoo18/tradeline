@@ -57,6 +57,8 @@ for(const entry of [".sector",'.league table[aria-label="Industries"] td.title b
     assert.ok(vm.s.stacked);
 }
 console.log("Industry chart, rankings, companies, products, invoices and industry reset passed.");
+assert.equal(vm.report.total.attribution.current,0);
+assert.equal(vm.report.total.attribution.archive,0);
 await click('.league table[aria-label="Sales reps"] td.title button');
 assert.equal(vm.s.f.pins.rep,"Test · Odoo");
 assert.equal(vm.s.f.dimension,"industry");

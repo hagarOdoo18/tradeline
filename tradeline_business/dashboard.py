@@ -293,6 +293,15 @@ class BusinessDashboard(models.AbstractModel):
             rep_id = record.source_sales_rep_id if old else record.sales_rep_id.id
             rep, code, rep_id, rep_source = self._resolve_rep(rep, code, rep_id, evidence.get(record.id))
             source = "Archive" if old else "Odoo"
+            # The legacy Salesperson is a user, distinct from the CRM sales rep.
+            # Display it as context for review only, never as ranking evidence.
+            hint = ""
+            if old and not rep and "source_salesperson_name" in items._fields:
+                names = {line.source_salesperson_name for line in lines[record.id] if line.source_salesperson_name}
+                if len(names) == 1:
+                    hint = names.pop()
+                elif names:
+                    hint = "Multiple salespeople"
             products = []
             for line in lines[record.id]:
                 product = line.product_id
@@ -321,6 +330,6 @@ class BusinessDashboard(models.AbstractModel):
                              customerType=selected[record.id][1], business=selected[record.id][2],
                              number=(record.number if old else record.name) or str(record.id),
                              date=fields.Date.to_string(record.invoice_date), refund=refund,
-                             rep=rep or "", repSource=rep_source, code=str(code or ""), repId=rep_id or 0,
+                             rep=rep or "", repSource=rep_source, repHint=hint, code=str(code or ""), repId=rep_id or 0,
                              branch=(record.source_team_name if old else (record.branch_id.name if "branch_id" in record._fields else "")) or "",
                              net=currency.round(total), mismatch=mismatch, items=products))

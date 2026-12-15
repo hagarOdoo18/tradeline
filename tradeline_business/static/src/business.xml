@@ -156,6 +156,7 @@
         <button t-on-click="() => this.resetExplorer(true)"><t t-esc="seller ? 'All sales reps' : 'All industries'"/> <i class="fa fa-th-large"/></button>
       </div>
       <small t-if="seller" class="repSources">Rep source · <t t-esc="repSources"/></small>
+      <p t-if="seller === 'Unassigned'" class="warn">These documents have no confirmed rep. Open Invoices to check the original. Archive salesperson hints are excluded from rep rankings.</p>
       <div class="industryScope" t-if="pins.length > 1">
         <button t-foreach="pins.filter(p => p.key !== (seller ? 'rep' : 'industry'))" t-as="part" t-key="part.key" t-on-click="() => this.removePin(part.key)">
           <t t-esc="part.label"/> ×
@@ -270,6 +271,12 @@
           </label>
           <button t-on-click="() => this.switchView(dim)">Full table ↗</button>
         </header>
+        <div class="repAudit" t-if="rep">
+          <span>Recovered from linked records · <b t-esc="t.attribution.linked"/></span>
+          <button t-if="t.attribution.archive or t.attribution.current" t-on-click="openUnassigned">
+            Unassigned documents · <t t-esc="t.attribution.archive"/> archive · <t t-esc="t.attribution.current"/> Odoo ↗
+          </button>
+        </div>
         <div class="scroll" tabindex="0">
           <table t-att-aria-label="panelNames[dim]">
             <thead><tr><th>#</th><th t-esc="rep ? 'Sales rep' : 'Industry'"/><th>Net sales</th><th>Companies</th>
@@ -384,7 +391,7 @@
             </div>
           </td>
           <td data-label="Leading rep" t-if="co and !seller"><button t-on-click="() => this.drill(r, 'rep')" t-esc="r.leadingRep"/></td>
-          <td data-label="Company / rep" t-if="inv"><t t-esc="c.name"/><small t-esc="r.doc.keys.rep"/><small t-esc="r.doc.repSource"/></td>
+          <td data-label="Company / rep" t-if="inv"><t t-esc="c.name"/><small t-esc="r.doc.keys.rep"/><small t-esc="r.doc.repSource"/><small class="warn" t-if="r.doc.repHint">Archive salesperson · <t t-esc="r.doc.repHint"/> (unverified)</small></td>
           <td data-label="Net sales"><button t-on-click="() => this.drill(r, 'invoice')" t-esc="money(r.net)"/></td>
           <td data-label="Net qty" t-esc="r.units"/>
           <td data-label="Net / unit" t-if="f.dimension === 'product'" t-esc="r.units > 0 ? money(r.net / r.units) : '—'"/>
