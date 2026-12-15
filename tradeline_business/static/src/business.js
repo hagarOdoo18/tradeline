@@ -142,6 +142,12 @@ class Business extends Component {
         this.s.revision++;
     }
 
+    selectedPeriod(months) {
+        const now = luxon.DateTime.fromISO(this.today);
+        const start = months ? now.startOf("month").minus({months: months - 1}).toISODate() : "2025-01-01";
+        return this.dates[0] === start && this.dates[1] === this.today;
+    }
+
     period(months) {
         const now = luxon.DateTime.fromISO(this.today);
         this.s.start = months ? now.startOf("month").minus({months: months - 1}).toISODate() : "2025-01-01";
@@ -180,6 +186,10 @@ class Business extends Component {
                 data = raw;
             }
             const loaded = data.asOf ? luxon.DateTime.fromSQL(data.asOf, {zone:"utc"}).toMillis() : Date.now();
+            if (this.dates && this.dates.join() !== dates.join()) {
+                delete s.f.pins.month;
+                delete s.f.pins.day;
+            }
             this.applyData(data, dates, loaded);
             s.resumed = Boolean(data.asOf);
             this.trailId = crypto.randomUUID();
@@ -200,7 +210,7 @@ class Business extends Component {
             this.cached = rank(this.data, this.profiles, this.s.f, this.s.stacked);
             this.panelSorts = {};
             this.s.highlight = null;
-            this.chart = visuals(this.cached, this.dates, this.data.digits, this.s.f.source);
+            this.chart = visuals(this.cached, this.dates, this.data.digits, this.s.f.source, this.s.f.pins, this.today);
             this.signature = signature;
         }
         for (const dim of Object.keys(this.cached.boards)) {
@@ -214,12 +224,19 @@ class Business extends Component {
     }
 
     get peak() {
-        return this.chart.months.reduce((a,b) => !a || b.value > a.value ? b : a, null);
+        return this.chart.periods.reduce((a,b) => !a || b.value > a.value ? b : a, null);
+    }
+
+    get dayAverage() {
+        if (this.data.incomplete || !this.chart.daily) return null;
+        const days = this.chart.periods.filter(day => day.complete);
+        if (!days.length) return null;
+        return this.money(days.reduce((total, day) => total + day.value, 0) / days.length);
     }
 
     get movement() {
         if (this.data.incomplete) return null;
-        const complete = this.chart.months.filter(m => m.complete);
+        const complete = this.chart.periods.filter(m => m.complete);
         if (complete.length < 2) return null;
         const [prev, current] = complete.slice(-2);
         if (prev.value <= 0) return null;
@@ -269,7 +286,7 @@ class Business extends Component {
     }
 
     chooseMonth(event) {
-        if (event.target.value) this.focus("month", event.target.value);
+        if (event.target.value) this.focus(this.chart.periodKey, event.target.value);
         event.target.value = "";
     }
 
@@ -374,7 +391,7 @@ class Business extends Component {
     focus(key, value) {
         this.saveView();
         if (value) this.s.f.pins[key] = value;
-        this.tab(key === "industry" ? "family" : key === "family" ? "product" : key === "month" ? "invoice" : "company");
+        this.tab(key === "industry" ? "family" : key === "family" ? "product" : ["month", "day"].includes(key) ? "invoice" : "company");
     }
 
     jumpTo(key) {
@@ -423,7 +440,7 @@ class Business extends Component {
         this.saveView();
         this.s.f.pins[dim] = row.key;
         this.tab(next || (["family", "category", "company"].includes(dim) ? "product" :
-            dim === "product" ? "invoice" : dim === "rep" ? "industry" : "family"));
+            ["product", "day"].includes(dim) ? "invoice" : dim === "month" ? "day" : dim === "rep" ? "industry" : "family"));
     }
 
     audit(flag) {
@@ -566,7 +583,7 @@ class Business extends Component {
                     report.total.credits, this.data.incomplete ? "Paused" : report.leads, report.reviews],
                 ranking:report.rows.map(r => [...summary(r), r.phones ?? "", r.orders ?? ""]),
                 reps:rows("rep").map(summary),
-                months:chart.months.map(m => [m.key, m.value]),
+                months:chart.periods.map(m => [m.key, m.value]),
                 families:chart.families.map(r => [r.key, r.value]),
                 mix:chart.slices.map(r => [r.key, r.value]),
                 sectors:chart.industries.map(r => [r.key, r.value]),

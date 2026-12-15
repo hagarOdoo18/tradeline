@@ -285,3 +285,4 @@
 .tlb .contextTabs button {white-space:nowrap;font-size:13px}
 .tlb .contextTabs button.selected {background:var(--ink);color:white}
 .tlb .board [data-board] {scroll-margin-top:62px}
+.tlb .periods button[aria-pressed="true"] {background:white;color:var(--green);box-shadow:0 1px 4px #153a2719;font-weight:650}

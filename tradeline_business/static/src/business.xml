@@ -23,9 +23,10 @@
     <h1><img src="/tradeline_business/static/description/tradeline_logo.png" alt="Tradeline"/> Business</h1>
     <form t-on-submit.prevent="refresh">
       <div class="periods" aria-label="Reporting period">
-        <button type="button" t-att-disabled="s.busy or s.saving" t-on-click="() => this.period(1)">This month</button>
-        <button type="button" t-att-disabled="s.busy or s.saving" t-on-click="() => this.period(3)">3 months</button>
-        <button type="button" t-att-disabled="s.busy or s.saving" t-on-click="() => this.period(0)">Since 2025</button>
+        <button type="button" t-att-disabled="s.busy or s.saving" t-att-aria-pressed="selectedPeriod(1) ? 'true' : 'false'" t-on-click="() => this.period(1)">This month</button>
+        <button type="button" t-att-disabled="s.busy or s.saving" t-att-aria-pressed="selectedPeriod(2) ? 'true' : 'false'" t-on-click="() => this.period(2)">2 months</button>
+        <button type="button" t-att-disabled="s.busy or s.saving" t-att-aria-pressed="selectedPeriod(3) ? 'true' : 'false'" t-on-click="() => this.period(3)">3 months</button>
+        <button type="button" t-att-disabled="s.busy or s.saving" t-att-aria-pressed="selectedPeriod(0) ? 'true' : 'false'" t-on-click="() => this.period(0)">Since 2025</button>
       </div>
       <label>From <input required="required" type="date" min="2025-01-01" t-model="s.start" t-att-max="s.end" t-att-disabled="s.busy"/></label>
       <label>To <input required="required" type="date" t-model="s.end" t-att-max="today" t-att-min="s.start" t-att-disabled="s.busy"/></label>
@@ -62,42 +63,43 @@
   </div>
   <div t-if="s.charts and d.rows.length" class="graphs">
     <section>
-      <header><h2>Monthly sales</h2><button t-on-click="() => this.switchView('month')">Months ↗</button></header>
+      <header><h2 t-esc="chart.daily ? 'Daily sales' : 'Monthly sales'"/><button t-on-click="() => this.switchView(chart.periodKey)" t-esc="chart.daily ? 'Days ↗' : 'Months ↗'"/></header>
       <small t-if="data.incomplete">Coverage gaps may appear as zero.</small>
-      <small t-elif="peak">Select a month for invoices<t t-if="chart.months.some(m => !m.complete)"> · Amber = partial month</t></small>
+      <small t-elif="peak">Select a <t t-esc="chart.periodKey"/> for invoices<t t-if="chart.periods.some(m => !m.complete)"> · Amber = partial <t t-esc="chart.periodKey"/></t></small>
       <div class="trendRead" t-if="peak">
         <b t-esc="(s.highlight ? '' : 'Peak · ') + (s.highlight || peak).label"/> <span t-esc="money((s.highlight || peak).value)"/> <small t-esc="data.currency"/>
       </div>
+      <small t-if="dayAverage">Average per full day · <b t-esc="dayAverage"/> <t t-esc="data.currency"/></small>
       <div class="monthPicker">
-        <label>Open invoices by month
+        <label>Open invoices by <t t-esc="chart.periodKey"/>
           <select t-on-change="chooseMonth">
-            <option value="">Choose month</option>
-            <option t-foreach="chart.months" t-as="m" t-key="m.key" t-att-value="m.key"><t t-esc="m.label"/> · <t t-esc="money(m.value)"/></option>
+            <option value="">Choose <t t-esc="chart.periodKey"/></option>
+            <option t-foreach="chart.periods" t-as="m" t-key="m.key" t-att-value="m.key"><t t-esc="m.label"/> · <t t-esc="money(m.value)"/></option>
           </select>
         </label>
       </div>
       <div class="trendWrap">
       <div class="scale"><span t-esc="compact.format(chart.high)"/><span t-if="chart.high !== chart.low" t-esc="compact.format(chart.low)"/></div>
       <div>
-      <svg class="trend" viewBox="0 0 500 130" aria-label="Monthly net sales">
+      <svg class="trend" viewBox="0 0 500 130" t-att-aria-label="chart.daily ? 'Daily net sales' : 'Monthly net sales'">
         <path d="M8 10H492 M8 63H492 M8 117H492" stroke="#e5ebe7"/>
         <line x1="8" x2="492" t-att-y1="chart.zero" t-att-y2="chart.zero" stroke="#bfcac3"/>
         <defs><linearGradient id="tlbSales" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stop-color="#00aa68" stop-opacity=".32"/>
           <stop offset="100%" stop-color="#00aa68" stop-opacity=".02"/>
         </linearGradient></defs>
-        <polygon t-if="chart.months.length > 1" t-att-points="'8,' + chart.zero + ' ' + chart.points + ' 492,' + chart.zero" fill="url(#tlbSales)"/>
+        <polygon t-if="chart.periods.length > 1" t-att-points="'8,' + chart.zero + ' ' + chart.points + ' 492,' + chart.zero" fill="url(#tlbSales)"/>
         <polyline t-att-points="chart.points" fill="none" stroke="#00804a" stroke-width="3" stroke-linejoin="round"/>
-        <g t-foreach="chart.months" t-as="m" t-key="m.key" t-on-mouseenter="() => s.highlight = m" t-on-mouseleave="() => s.highlight = null" t-on-focus="() => s.highlight = m" t-on-blur="() => s.highlight = null" t-att-aria-label="m.label + ' · ' + money(m.value)" role="button" tabindex="0" t-on-click="() => this.focus('month', m.key)" t-on-keydown="ev => ev.key === 'Enter' and this.focus('month', m.key)">
+        <g t-foreach="chart.periods" t-as="m" t-key="m.key" t-on-mouseenter="() => s.highlight = m" t-on-mouseleave="() => s.highlight = null" t-on-focus="() => s.highlight = m" t-on-blur="() => s.highlight = null" t-att-aria-label="m.label + ' · ' + money(m.value)" role="button" tabindex="0" t-on-click="() => this.focus(chart.periodKey, m.key)" t-on-keydown="ev => ev.key === 'Enter' and this.focus(chart.periodKey, m.key)">
           <title><t t-esc="m.label"/> · <t t-esc="money(m.value)"/></title>
-          <circle t-att-cx="m.x" t-att-cy="m.y" r="4.5" t-att-fill="m.complete ? '#00804a' : '#be7a19'" stroke="white" stroke-width="1.5"/>
-          <circle t-att-cx="m.x" t-att-cy="m.y" r="10" fill="transparent"/>
+          <circle t-att-cx="m.x" t-att-cy="m.y" t-att-r="chart.periods.length > 36 ? 3 : 4.5" t-att-fill="m.complete ? '#00804a' : '#be7a19'" stroke="white" stroke-width="1.5"/>
+          <circle t-att-cx="m.x" t-att-cy="m.y" t-att-r="Math.min(10, 242 / Math.max(1, chart.periods.length - 1))" fill="transparent"/>
         </g>
       </svg>
-      <div class="axis"><span t-foreach="chart.months.filter((m,i) => i === 0 || i === chart.months.length - 1 || (i % Math.ceil(chart.months.length / 4) === 0 and i &lt; chart.months.length - 2))" t-as="m" t-key="m.key" t-esc="m.label"/></div>
+      <div class="axis"><span t-foreach="chart.periods.filter((m,i) => i === 0 || i === chart.periods.length - 1 || (i % Math.ceil(chart.periods.length / 4) === 0 and i &lt; chart.periods.length - 2))" t-as="m" t-key="m.key" t-esc="m.label"/></div>
       </div></div>
-      <button t-if="movement" class="movement" t-on-click="() => this.focus('month', movement.key)">
-        <b t-att-class="{down:movement.down}" t-esc="movement.amount"/> <t t-esc="movement.label"/> · Full months ↗
+      <button t-if="movement" class="movement" t-on-click="() => this.focus(chart.periodKey, movement.key)">
+        <b t-att-class="{down:movement.down}" t-esc="movement.amount"/> <t t-esc="movement.label"/> · <t t-esc="chart.daily ? 'Full days' : 'Full months'"/> ↗
       </button>
     </section>
     <section>
