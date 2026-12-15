@@ -205,6 +205,9 @@ class BusinessReportTest(TransactionCase):
             report.assert_called_once()
             report.reset_mock()
             self.assertIn("asOf", service.open_report(*args))
+            import base64, json, zlib
+            wire = service.open_report(*args, packed=True)
+            self.assertEqual(json.loads(zlib.decompress(base64.b64decode(wire["deflate"]))), sample)
             report.assert_not_called()
             with self.assertRaises(AccessError):
                 service.with_user(self.env.ref("base.public_user")).open_report(*args)

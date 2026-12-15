@@ -51,7 +51,7 @@ class BusinessStartup(models.AbstractModel):
             return
         vals = dict(company_id=service.env.company.id, signature=signature, prepared=prepared,
                     payload=base64.b64encode(zlib.compress(json.dumps(
-                        data, ensure_ascii=False, separators=(",", ":")).encode(), 1)))
+                        data, ensure_ascii=False, separators=(",", ":")).encode(), 7)))
         row = service._snapshot_row()
         if row:
             row.write(vals)
@@ -59,7 +59,7 @@ class BusinessStartup(models.AbstractModel):
             service.env["tradeline.business.snapshot"].sudo().create(vals)
 
     @api.model
-    def open_report(self, start, end):
+    def open_report(self, start, end, packed=False):
         self._check_reviewer()
         today = fields.Date.context_today(self)
         if (start == "2025-01-01" and end == today.isoformat()
@@ -67,6 +67,8 @@ class BusinessStartup(models.AbstractModel):
             row = self._snapshot_row()
             if (row and row.prepared >= fields.Datetime.now() - timedelta(minutes=15)
                     and row.signature == self._signature(today)):
+                if packed:
+                    return dict(deflate=row.payload.decode("ascii"), asOf=fields.Datetime.to_string(row.prepared))
                 data = json.loads(zlib.decompress(base64.b64decode(row.payload)))
                 data["asOf"] = fields.Datetime.to_string(row.prepared)
                 return data

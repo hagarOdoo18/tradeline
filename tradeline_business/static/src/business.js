@@ -142,7 +142,19 @@ class Business extends Component {
         try {
             const dates = [s.start, s.end];
             const method = opening === true ? "open_report" : "report";
-            const data = await this.orm.call("tradeline.business.dashboard", method, dates);
+            const packed = opening === true && typeof DecompressionStream === "function";
+            let data = await this.orm.call("tradeline.business.dashboard", method,
+                packed ? [...dates, true] : dates);
+            if (data.deflate) {
+                // Keep the scheduled payload compressed through the RPC boundary.
+                const bytes = atob(data.deflate);
+                const buffer = new Uint8Array(bytes.length);
+                for (let i = 0; i < bytes.length; i++) buffer[i] = bytes.charCodeAt(i);
+                const stream = new Blob([buffer]).stream().pipeThrough(new DecompressionStream("deflate"));
+                const raw = await new Response(stream).json();
+                raw.asOf = data.asOf;
+                data = raw;
+            }
             const loaded = data.asOf ? luxon.DateTime.fromSQL(data.asOf, {zone:"utc"}).toMillis() : Date.now();
             this.applyData(data, dates, loaded);
             s.resumed = Boolean(data.asOf);
