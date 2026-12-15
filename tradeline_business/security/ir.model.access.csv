@@ -1,2 +1,3 @@
 id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
 access_business_review_private,Private review history via Business service only,model_tradeline_business_review,base.group_system,0,0,0,0
+access_business_snapshot_private,Private dashboard snapshots via Business service only,model_tradeline_business_snapshot,base.group_system,0,0,0,0

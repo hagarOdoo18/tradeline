@@ -25,7 +25,9 @@ export function visuals(report, dates, digits, source) {
     while (start.toISOString().slice(0, 7) <= dates[1].slice(0, 7)) {
         const key = start.toISOString().slice(0, 7);
         if (!source || (source === "Archive") === key.startsWith("2025")) {
-            months.push({key, label: start.toLocaleString("en-US", {month:"short", year:"2-digit", timeZone:"UTC"}),
+            const lastDay = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0));
+            const complete = dates[0] <= key + "-01" && dates[1] >= lastDay.toISOString().slice(0, 10);
+            months.push({key, complete, label: start.toLocaleString("en-US", {month:"short", year:"2-digit", timeZone:"UTC"}),
                 value: (report.trend.get(key) || 0) / factor});
         }
         start.setUTCMonth(start.getUTCMonth() + 1);
@@ -56,7 +58,7 @@ export function visuals(report, dates, digits, source) {
         end += r.percent;
         return r.color + " " + from + "% " + end + "%";
     });
-    return {months, industries, families, slices, zero:y(0),
+    return {months, industries, families, slices, high, low, zero:y(0),
         fill: stops.length ? "conic-gradient(" + stops.join(",") + ")" : "#eef1ef",
         points:months.map(m => m.x + "," + m.y).join(" ")};
 }

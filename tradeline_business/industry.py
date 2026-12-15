@@ -4,10 +4,10 @@ from hashlib import sha256
 import unicodedata
 
 if __package__:
-    from .account_research import ACCOUNT_RESEARCH, IDENTITY_NEEDED
+    from .account_research import ACCOUNT_RESEARCH, IDENTITY_NEEDED, REVIEW_NOTES
     from .research import MANUAL_ONLY, PUBLIC_NAMES
 else:  # Standalone classifier checks
-    from account_research import ACCOUNT_RESEARCH, IDENTITY_NEEDED
+    from account_research import ACCOUNT_RESEARCH, IDENTITY_NEEDED, REVIEW_NOTES
     from research import MANUAL_ONLY, PUBLIC_NAMES
 
 
@@ -264,8 +264,10 @@ def classify(name, company, saved, archive_name="", *, account_key=None):
     # Restrict this review to the specific account and current billing name.
     # Administrator decisions are applied last by _annotate_reviews.
     identity_needed = False
+    note = None
     if account_key and name and company and not (origin == "Approved source" and industry != "Unclassified"):
         digest = sha256((account_key + "\0" + normalize(name)).encode()).hexdigest()
+        note = REVIEW_NOTES.get(digest)
         identity_needed = digest in IDENTITY_NEEDED
         entry = ACCOUNT_RESEARCH.get(digest)
         if entry:
@@ -285,8 +287,11 @@ def classify(name, company, saved, archive_name="", *, account_key=None):
               "Ambiguous" if len(hints) > 1 else "Unknown" if not hints else
               "Check industry" if comparison == "Different" else "Suggested")
     reference = sources.get(industry) or REFERENCES.get(hints.get(industry), ("", ""))[1]
+    evidence = ", ".join(filter(None, [*hints.values(), legal]))
+    if note and industry == "Unclassified":
+        status_reason, evidence = note
     return dict(industry=industry, research=status_reason if industry == "Unclassified" else "", reference=reference, saved=saved or "", comparison=comparison, origin=origin,
-                hints=", ".join(hints), evidence=", ".join(filter(None, [*hints.values(), legal])),
+                hints=", ".join(hints), evidence=evidence,
                 status=status, candidate=not company,
                 review=not company or comparison != "Match" or origin in ("Broad activity", "Brand estimate"))
 

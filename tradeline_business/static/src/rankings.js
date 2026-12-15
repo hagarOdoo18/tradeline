@@ -150,6 +150,13 @@ export function rank(data, profiles, filters, stacked = false) {
                 groups.set(key, bucket(key, label, doc, c));
             }
             const row = groups.get(key);
+            if (dimension === "family") {
+                (row.products ??= new Set()).add(item.keys.product);
+            } else if (dimension === "product") {
+                row.product = item.product;
+                row.sku = item.sku || "";
+                (row.categories ??= new Set()).add(item.keys.category);
+            }
             add(row, doc, item, factor, c);
             add(total, doc, item, factor, c);
             for (const [dim, map] of panels) {

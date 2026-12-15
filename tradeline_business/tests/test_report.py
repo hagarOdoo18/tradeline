@@ -157,6 +157,13 @@ class BusinessReportTest(TransactionCase):
         with self.assertRaises(ValidationError):
             service.review_industry(*args)
 
+    def test_resume_access(self):
+        from odoo.exceptions import AccessError
+        self.assertTrue(self.service.can_resume(self.service._report_scope()))
+        self.assertFalse(self.service.can_resume([]))
+        with self.assertRaises(AccessError):
+            self.service.with_user(self.env.ref("base.public_user")).can_resume([])
+
     def test_only_designated_administrator(self):
         from odoo.exceptions import AccessError
         from odoo.tests.common import new_test_user
@@ -180,3 +187,46 @@ class BusinessReportTest(TransactionCase):
             service.review_choices(self.admin.partner_id.id)
         with self.assertRaises(AccessError):
             service.review_industry(self.admin.partner_id.id, 1, False, 0, "Admin")
+
+    def test_private_snapshot(self):
+        from odoo import fields
+        from odoo.exceptions import AccessError
+        from unittest.mock import patch
+        from datetime import timedelta
+        service = self.service.with_context({}, allowed_company_ids=[self.admin.company_id.id],
+                                            lang=self.admin.lang, tz=self.admin.tz or "UTC")
+        today = fields.Date.context_today(service).isoformat()
+        args = ("2025-01-01", today)
+        sample = dict(incomplete=False, customers={}, docs=[], scope=service._report_scope())
+        with patch.object(type(service), "report", return_value=sample) as report:
+            job = self.env.ref("tradeline_business.cron_business_snapshot")
+            self.assertEqual(job.user_id, self.admin)
+            job.ir_actions_server_id.with_user(job.user_id).run()
+            report.assert_called_once()
+            report.reset_mock()
+            self.assertIn("asOf", service.open_report(*args))
+            import base64, json, zlib
+            wire = service.open_report(*args, packed=True)
+            self.assertEqual(json.loads(zlib.decompress(base64.b64decode(wire["deflate"]))), sample)
+            report.assert_not_called()
+            with self.assertRaises(AccessError):
+                service.with_user(self.env.ref("base.public_user")).open_report(*args)
+            self.assertFalse(service.env["tradeline.business.snapshot"].has_access("read"))
+            row = service._snapshot_row()
+            row.signature = "different"
+            self.assertNotIn("asOf", service.open_report(*args))
+            row.signature = service._signature(fields.Date.context_today(service))
+            row.prepared = fields.Datetime.now() - timedelta(minutes=16)
+            self.assertNotIn("asOf", service.open_report(*args))
+            self.assertEqual(report.call_count, 2)
+
+    def test_assigned_branches_only(self):
+        from odoo.tests.common import new_test_user
+        if not self.env.ref("branch.res_branch_user_rule", raise_if_not_found=False):
+            self.skipTest("Branch module unavailable")
+        branches = self.env["res.branch"].create([
+            dict(name=name, company_id=self.env.company.id) for name in ("Alpha", "Beta", "Other")])
+        user = new_test_user(self.env, login="tlb_assigned", groups="branch.group_branch_user")
+        user.branch_ids = [Command.set(branches[:2].ids)]
+        visible = branches.with_user(user).search([("id", "in", branches.ids)])
+        self.assertEqual(set(visible.ids), set(branches[:2].ids))
