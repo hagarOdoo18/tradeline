@@ -6,7 +6,7 @@ from odoo import api, fields, models, _
 from odoo.exceptions import ValidationError
 from odoo.osv import expression
 
-from .industry import classify, has_signal
+from .industry import classify, has_signal, tag_industry
 from .products import family_for
 
 
@@ -49,6 +49,17 @@ class BusinessDashboard(models.AbstractModel):
     _name = "tradeline.business.dashboard"
     _description = "Business sales"
 
+    def _report_scope(self):
+        branches = getattr(self.env.user, "branch_ids", False)
+        return [self.env.uid, self.env.company.id, sorted(self.env.companies.ids),
+                sorted(branches.ids) if branches else []]
+
+    @api.model
+    def can_resume(self, scope):
+        self._check_reviewer()
+        return scope == self._report_scope() and all(self.env[name].has_access("read") for name in (
+            "account.move", "account.move.line", "legacy.invoice", "legacy.invoice.line", "res.partner"))
+
     @api.model
     def report(self, start, end):
         self._check_reviewer()
@@ -79,22 +90,10 @@ class BusinessDashboard(models.AbstractModel):
                 incomplete = True
                 notes.append("2025 unavailable. No operating company mapping.")
             else:
-                foreign = expression.OR([
-                    [("currency_id", "!=", currency.id)],
-                    [("source_currency_name", "!=", False), ("source_currency_name", "!=", currency.name)],
-                ])
-                excluded = model.search(domain + foreign)
+                excluded = self._collect(model, domain, True, customers, docs, excluded_keys)
                 if excluded:
-                    for doc in excluded:
-                        root = doc.partner_id.commercial_partner_id
-                        excluded_keys.add(f"p{root.id}" if root else
-                                          f"legacy:{doc.source_db}:{doc.source_partner_id}")
-                    notes.append(f"Excluded {len(excluded)} archive documents outside {currency.name}. "
+                    notes.append(f"Excluded {excluded} archive documents outside {currency.name}. "
                                  "Affected accounts require review before outreach.")
-                domestic = [("currency_id", "=", currency.id), "|",
-                            ("source_currency_name", "=", False),
-                            ("source_currency_name", "=", currency.name)]
-                self._collect(model, domain + domestic, True, customers, docs)
                 if not docs:
                     incomplete = True
                     notes.append("No matching archived business invoices in the selected period.")
@@ -117,17 +116,20 @@ class BusinessDashboard(models.AbstractModel):
             customer["partial"] = key in excluded_keys or not customer["partner"]
             aliases = customer.pop("aliases")
             info = classify(customer["name"], customer["company"] or "Business" in customer["types"],
-                            customer["saved"], sorted(aliases))
+                            customer["saved"], sorted(aliases),
+                            account_key=key if company.name.strip().casefold() == "tradeline" else None)
             customer.update(info, aliases=sorted(aliases))
             customer["review"] |= customer["typeConflict"]
         self._annotate_reviews(customers)
-        return dict(incomplete=incomplete, customers=customers, docs=docs, notes=notes, company=company.name,
+        return dict(scope=self._report_scope(), incomplete=incomplete, customers=customers, docs=docs, notes=notes, company=company.name,
                     currency=currency.name, digits=currency.decimal_places)
 
-    def _collect(self, model, domain, old, customers, docs):
+    def _collect(self, model, domain, old, customers, docs, excluded_keys=None):
+        excluded = 0
+        currency = self.env.company.currency_id
         partners = self.env["res.partner"].with_context(active_test=False)
         keys = ["partner_id", "source_partner_name", "source_partner_type",
-                "source_db", "source_partner_id"] if old else ["commercial_partner_id", "company_type"]
+                "source_db", "source_partner_id", "currency_id", "source_currency_name"] if old else ["commercial_partner_id", "company_type"]
         eligible = lru_cache(maxsize=32768)(has_signal)
         # Inspect narrow header projections before loading any retail invoice lines.
         for rows in batches(model, domain, keys):
@@ -138,9 +140,32 @@ class BusinessDashboard(models.AbstractModel):
                 mapping = {p["id"]: p["commercial_partner_id"] for p in contacts}
             else:
                 mapping = {key: key for key in ids}
-            roots = partners.search_fetch([("id", "in", list(set(mapping.values())))],
-                                          ["name", "is_company", "industry_id"])
-            roots_by_id = {p.id: p for p in roots}
+            # Read narrow projections once. Avoid building a recordset per retail
+            # invoice or prefetching every contact field to obtain size and devices.
+            fields_needed = ["name", "is_company", "category_id"] + [
+                f for f in ("company_size", "company_device") if f in partners._fields]
+            if old:
+                # Partition once instead of evaluating archive_scope on the entire ledger twice.
+                domestic = []
+                for row in rows:
+                    if (row["currency_id"] == currency.id and
+                            row["source_currency_name"] in (None, False, currency.name)):
+                        domestic.append(row)
+                    else:
+                        excluded += 1
+                        root = mapping.get(row["partner_id"])
+                        excluded_keys.add(f"p{root}" if root else archive_key(
+                            row["source_db"], row["source_partner_id"], row["id"]))
+                rows = domestic
+            roots = partners.search_read([("id", "in", list(set(mapping.values())))],
+                                         fields_needed, load=None, order="id")
+            tag_ids = {tid for root in roots for tid in root["category_id"]}
+            tags = self.env["res.partner.category"].with_context(active_test=True, lang="en_US")
+            labels = {tag.id: tag.name for tag in tags.browse(list(tag_ids)) if tag.active}
+            snapshots = {r["id"]: sorted([[t, labels[t]] for t in r["category_id"] if t in labels])
+                         for r in roots if r["category_id"]}
+            sectors = {pid: tag_industry(label for _, label in values) for pid, values in snapshots.items()}
+            roots_by_id = {r["id"]: r for r in roots}
             parents = {key: roots_by_id.get(value) for key, value in mapping.items()}
             selected = {}
             for row in rows:
@@ -148,25 +173,26 @@ class BusinessDashboard(models.AbstractModel):
                 if not old and not partner:
                     continue
                 alias = row.get("source_partner_name") or ""
-                name = (partner and partner.name) or alias or "Unnamed company"
-                company = bool(partner and partner.is_company)
+                pid = partner["id"] if partner else False
+                name = (partner and partner["name"]) or alias or "Unnamed company"
+                company = bool(partner and partner["is_company"])
                 kind = (row.get("source_partner_type" if old else "company_type") or "").strip().lower()
                 corporate = kind in ("company", "business")
                 individual = kind in ("person", "individual")
                 archived = old and corporate
-                saved = partner.industry_id.name if partner else ""
-                key = f"p{partner.id}" if partner else archive_key(
+                saved = sectors.get(pid, "") if partner else ""
+                key = f"p{pid}" if partner else archive_key(
                     row["source_db"], row["source_partner_id"], row["id"])
                 if key not in customers and not (company or corporate or saved or eligible(name, alias)):
                     continue
                 if key not in customers:
                     customers[key] = dict(
-                        name=name, partner=partner.id if partner else False, saved=saved,
-                        industryId=partner.industry_id.id if partner else False,
+                        name=name, partner=pid, saved=saved,
+                        tagSnapshot=snapshots.get(pid, []) if partner else [],
                         archiveInvoice=False if partner else row["id"],
                         company=company, archived=False, aliases=set(), types=set(),
-                        size=getattr(partner, "company_size", False) or "",
-                        devices=getattr(partner, "company_device", False) or 0)
+                        size=(partner or {}).get("company_size") or "",
+                        devices=(partner or {}).get("company_device") or 0)
                 customer = customers[key]
                 customer["archived"] |= archived
                 label = "Business" if corporate else "Individual" if individual else "Unspecified"
@@ -178,7 +204,64 @@ class BusinessDashboard(models.AbstractModel):
                 self._documents(model.browse(list(selected)), selected, old, docs)
             # Release prefetched fields between batches on large retail ledgers.
             model.browse([r["id"] for r in rows]).invalidate_recordset()
-            roots.invalidate_recordset()
+            partners.browse(list(roots_by_id)).invalidate_recordset()
+
+        return excluded
+
+    def _linked_reps(self, records, old, lines):
+        """Only resolve missing headers. Never substitute salesperson login or cashier."""
+        evidence = defaultdict(list)
+        if old:
+            for record in records:
+                if not record.source_sales_rep_name:
+                    for line in lines[record.id]:
+                        if line.source_line_sales_rep_name:
+                            evidence[record.id].append((line.source_line_sales_rep_name,
+                                line.source_line_sales_rep_code, line.source_line_sales_rep_id, "Archive line"))
+            return evidence
+        missing = records.filtered(lambda move: not move.sales_rep_id)
+        if not missing:
+            return evidence
+        def add(move_id, seller, source):
+            if seller:
+                evidence[move_id].append((seller.name, seller.code, seller.id, source))
+        company = self.env.company
+        original = self.env["account.move"].search([
+            ("id", "in", missing.reversed_entry_id.ids), ("company_id", "=", company.id),
+            ("move_type", "=", "out_invoice"), ("state", "=", "posted")])
+        by_id = {move.id: move.sales_rep_id for move in original}
+        for move in missing:
+            if move.move_type == "out_refund":
+                add(move.id, by_id.get(move.reversed_entry_id.id), "Original invoice")
+        if "pos.order" in self.env:
+            pos = self.env["pos.order"]
+            if "sales_rep_id" in pos._fields and pos.has_access("read"):
+                for order in pos.search([("account_move", "in", missing.ids),
+                                         ("company_id", "=", company.id), ("state", "!=", "cancel")]):
+                    add(order.account_move.id, order.sales_rep_id, "POS order")
+        sale = self.env["sale.order"]
+        if sale.has_access("read") and self.env["sale.order.line"].has_access("read"):
+            items = self.env["account.move.line"].search([
+                ("move_id", "in", missing.ids), ("sale_line_ids", "!=", False)])
+            orders = sale.search([("id", "in", items.sale_line_ids.order_id.ids),
+                                  ("company_id", "=", company.id), ("state", "=", "sale")])
+            sellers = {order.id: order.sales_rep_id for order in orders}
+            for item in items:
+                for order in item.sale_line_ids.order_id:
+                    add(item.move_id.id, sellers.get(order.id), "Sales order")
+        return evidence
+
+    @staticmethod
+    def _resolve_rep(name, code, rep_id, candidates):
+        if name:
+            return name, code, rep_id, "Invoice Sales Rep"
+        if not candidates:
+            return "", "", 0, "No recorded rep"
+        identities = {(n, c, i) for n, c, i, _ in candidates}
+        n, c, i = candidates[0][:3]
+        if len(identities) != 1 or (rep_id and rep_id != i) or (code and code != c):
+            return "", "", 0, "Conflicting rep records"
+        return n, c, i, " + ".join(sorted({row[3] for row in candidates}))
 
     def _documents(self, records, selected, old, docs):
         currency = self.env.company.currency_id
@@ -188,8 +271,19 @@ class BusinessDashboard(models.AbstractModel):
         else:
             items = self.env["account.move.line"].search([
                 ("move_id", "in", records.ids), ("display_type", "=", "product")])
+        # Batch only fields the dashboard consumes, including product metadata.
+        records.fetch(["invoice_date"] + ([
+            "number", "invoice_type", "amount_untaxed", "source_sales_rep_name",
+            "source_sales_rep_code", "source_sales_rep_id", "source_team_name"
+        ] if old else ["name", "move_type", "amount_untaxed_signed", "sales_rep_id"] +
+            (["branch_id"] if "branch_id" in records._fields else [])))
+        items.fetch(["product_id", "quantity", "name"] + ([
+            "invoice_id", "product_name", "item_code", "source_family_name",
+            "source_sub_category_name", "product_category_id", "price_subtotal"
+        ] if old else ["move_id", "family_id", "categ_id", "balance"]))
         for item in items:
             lines[(item.invoice_id if old else item.move_id).id].append(item)
+        evidence = self._linked_reps(records, old, lines)
         for record in records:
             refund = (record.invoice_type if old else record.move_type) == "out_refund"
             sign = -1 if refund else 1
@@ -197,7 +291,17 @@ class BusinessDashboard(models.AbstractModel):
             rep = record.source_sales_rep_name if old else record.sales_rep_id.name
             code = record.source_sales_rep_code if old else record.sales_rep_id.code
             rep_id = record.source_sales_rep_id if old else record.sales_rep_id.id
+            rep, code, rep_id, rep_source = self._resolve_rep(rep, code, rep_id, evidence.get(record.id))
             source = "Archive" if old else "Odoo"
+            # The legacy Salesperson is a user, distinct from the CRM sales rep.
+            # Display it as context for review only, never as ranking evidence.
+            hint = ""
+            if old and not rep and "source_salesperson_name" in items._fields:
+                names = {line.source_salesperson_name for line in lines[record.id] if line.source_salesperson_name}
+                if len(names) == 1:
+                    hint = names.pop()
+                elif names:
+                    hint = "Multiple salespeople"
             products = []
             for line in lines[record.id]:
                 product = line.product_id
@@ -226,6 +330,6 @@ class BusinessDashboard(models.AbstractModel):
                              customerType=selected[record.id][1], business=selected[record.id][2],
                              number=(record.number if old else record.name) or str(record.id),
                              date=fields.Date.to_string(record.invoice_date), refund=refund,
-                             rep=rep or "", code=str(code or ""), repId=rep_id or 0,
+                             rep=rep or "", repSource=rep_source, repHint=hint, code=str(code or ""), repId=rep_id or 0,
                              branch=(record.source_team_name if old else (record.branch_id.name if "branch_id" in record._fields else "")) or "",
                              net=currency.round(total), mismatch=mismatch, items=products))

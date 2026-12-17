@@ -9,7 +9,7 @@ from xmlrpc.client import Fault, ProtocolError, SafeTransport, ServerProxy
 
 
 TOOL_NAMES = frozenset({"connection_info", "reporting_coverage", "search_models", "describe_model", "query", "search_products",
-    "product_sales_units", "metric_definitions", "financial_report", "data_freshness", "customer_sets", "analyze_baskets"})
+    "product_sales_units", "metric_definitions", "financial_report", "data_freshness", "customer_sets", "analyze_baskets", "tradeline_business"})
 
 
 class ReportingError(Exception):

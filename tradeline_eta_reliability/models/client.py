@@ -149,7 +149,10 @@ class EtaClient:
             'Authorization': 'Bearer ' + self.token, 'Accept': 'application/json',
             'Content-Type': 'application/json',
         }, timeout=(5, 25), **kwargs)
-        if not response.ok:
+        if method == 'PUT' and path.endswith('/decline/rejection') and response.status_code == 200:
+            # ETA returns an empty 200. Only a subsequent details read proves the outcome.
+            return {}
+        if not response.ok or 300 <= response.status_code < 400:
             try:
                 body = response.json()
                 error = body.get('error', body) if isinstance(body, dict) else None

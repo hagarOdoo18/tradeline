@@ -4,7 +4,8 @@ import binascii
 import hashlib
 import json
 import re
-from datetime import datetime, time
+from datetime import datetime, time, timedelta, timezone
+from .rejection_review import rejection_state
 from collections import defaultdict
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -432,8 +433,123 @@ class AccountMove(models.Model):
             issued = cairo.localize(midnight, is_dst=False)
         return issued.astimezone(pytz.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
-    def _eta_queue_corrected_document(self, *, staff_operation=None):
-        """Explicit owner action; an unchanged or still-accepted document is never resent."""
+    def action_eta_review_dr321(self):
+        """Explicit accounting manager decision, never invoked by automatic retries."""
+        self.ensure_one()
+        self._eta_require_central_staff()
+        if not self.env.user.has_group('account.group_account_manager'):
+            raise AccessError(_('Only an accounting manager may contest an ETA rejection.'))
+        try:
+            return self._eta_queue_corrected_document(contest_rejection=True)
+        except EtaError as exc:
+            if exc.status == 429:
+                company = self.company_id.sudo()
+                until = exc.retry_at or fields.Datetime.now() + timedelta(seconds=exc.retry_after)
+                company.eta_authority_retry_at = max(company.eta_authority_retry_at or until, until)
+            return self._eta_review_notice(_('ETA could not confirm the operation (%s). No credit note queued.',
+                                             exc.code or exc.status or 'unknown'))
+
+    def _eta_reconcile_dr321(self, job):
+        """Recover only an archived terminal attempt, never an unknown POST."""
+        from .historical_recovery import leaf_codes
+        from .rejection_review import verified_attempt
+
+        receipt_id = 'GBRNWEHAAZZJQKYFNBPF5G9M10'
+        source = self.reversed_entry_id
+        if (self.name != 'RI/WH/2026/0305' or self.state != 'posted' or self.move_type != 'out_refund'
+                or source.name != 'WH/2026/2908' or source.state != 'posted'
+                or source.e_invoice_uuid != '25X94A6CZK8RV6RX9BSXMF9M10'
+                or self.e_invoice_credit_src != source.e_invoice_uuid
+                or source.company_id != self.company_id or source.partner_id != self.partner_id
+                or self.e_invoice_sent or self.invoice_signed or self.e_invoice_uuid
+                or self.l10n_eg_uuid and self.l10n_eg_uuid != receipt_id
+                or job.state != 'unknown' or job.attempts != 1 or job.attempted_at
+                or job.payload or job.submission_uuid or job.receipt_reconciliation_required
+                or job.duplicate_retry_at or job.duplicate_payload_hash or job._has_authority_duplicate_review()
+                or job.authority_retry_at and job.authority_retry_at > fields.Datetime.now()):
+            raise UserError(_('Unresolved delivery or mismatched credit note. No retry.'))
+        archived = self.env['ir.attachment'].sudo().search([
+            ('res_model', '=', self._name), ('res_id', '=', self.id),
+            ('name', '=', 'ETA_rejected_%s.json' % receipt_id), ('company_id', '=', self.company_id.id)])
+        if len(archived) != 1:
+            raise UserError(_('A unique archived rejection is required.'))
+        proof = job._history_snapshot()
+        if not proof:
+            raise UserError(_('Complete ETA history is required.'))
+        client = EtaClient(self.company_id.sudo())
+        try:
+            receipts = job._history_candidates(client, proof)
+            if len(receipts) != 1 or set(leaf_codes(receipts[0].get('validationResults') or {})) != {'DR321'}:
+                raise UserError(_('ETA history no longer contains only the original DR321 rejection.'))
+            old = verified_attempt(receipts[0], json.loads(archived.raw), job.payload_hash, self.name, receipt_id)
+            if not old:
+                raise UserError(_('The archived request does not match the signed ETA receipt.'))
+            details = client.request('GET', '/api/v1.0/documents/%s/details' % source.e_invoice_uuid)
+            if rejection_state(details, source.e_invoice_uuid, source.name, old, datetime.now(timezone.utc)) != 'confirmed':
+                raise UserError(_('ETA has not confirmed the decline.'))
+            # A local GET-only reconciliation delay is superseded by this complete search.
+            # No authority deadline, signed payload or outstanding POST is released.
+            with self.env.cr.savepoint():
+                job.write({'state': 'review', 'safe_to_retry': True, 'historical_review': True})
+                job._review_historical(client, verified=(proof, receipts), resolved_dr321=receipt_id)
+                if job.state != 'queued' or not job.historical_submission_verified:
+                    raise UserError(_('Receipt review stopped: %s', job.last_error or job.state))
+                self.message_post(body=_('Reconciled the sole signed DR321 receipt against ETA history. The original invoice is valid and its rejection was declined.'))
+                job._request_priority_dispatch()
+            return {'type': 'ir.actions.client', 'tag': 'reload'}
+        finally:
+            client.close()
+
+
+    def _eta_review_notice(self, message):
+        self.message_post(body=message, subtype_xmlid='mail.mt_note')
+        return {'type': 'ir.actions.client', 'tag': 'display_notification',
+                'params': {'message': message, 'sticky': True, 'type': 'warning'}}
+
+    def _eta_review_reference(self, original, job):
+        source = self.reversed_entry_id
+        reference = source.e_invoice_uuid
+        if (not reference or not re.fullmatch('[A-Z0-9]{26}', reference)
+                or self.name != 'RI/WH/2026/0305' or source.name != 'WH/2026/2908'
+                or reference != '25X94A6CZK8RV6RX9BSXMF9M10'
+                or self.e_invoice_uuid != 'GBRNWEHAAZZJQKYFNBPF5G9M10'
+                or source.company_id != self.company_id or source.partner_id != self.partner_id
+                or source.state != 'posted' or source.move_type != 'out_invoice'
+                or self.move_type != 'out_refund' or self.state != 'posted'
+                or self.e_invoice_credit_src != reference or job.receipt_reconciliation_required):
+            raise UserError(_('This reversal does not match the authorized ETA receipts.'))
+        source.check_access('write')
+        client = EtaClient(self.company_id.sudo())
+        try:
+            details = client.request('GET', '/api/v1.0/documents/%s/details' % reference)
+            try:
+                state = rejection_state(details, reference, source.name, original, datetime.now(timezone.utc))
+            except (ValueError, TypeError, AttributeError) as exc:
+                raise UserError(_('Could not verify the original invoice and taxpayers with ETA.')) from exc
+            if state == 'confirmed':
+                return None
+            if state != 'pending':
+                raise UserError(_('ETA has no verifiable open rejection period or confirmed decline. No retry.'))
+            marker = 'ETA_decline_%s.json' % reference
+            attachments = self.env['ir.attachment'].sudo()
+            if attachments.search_count([('res_model', '=', self._name), ('res_id', '=', self.id),
+                                         ('name', '=', marker)]):
+                raise UserError(_('A decline was already attempted. ETA has not confirmed it yet.'))
+            attachments.create({'res_model': self._name, 'res_id': self.id, 'name': marker,
+                                'company_id': self.company_id.id, 'mimetype': 'application/json',
+                                'raw': json.dumps({'user': self.env.uid, 'uuid': reference,
+                                                   'requested': details['rejectRequestDate']}).encode()})
+            client.request('PUT', '/api/v1.0/documents/state/%s/decline/rejection' % reference,
+                           allow_redirects=False)
+            return self._eta_review_notice(_('Decline sent for %s. Run the review again to verify ETA before retrying.', source.name))
+        except requests.RequestException:
+            return self._eta_review_notice(_('ETA connection interrupted. Verify the decline before retrying.'))
+        finally:
+            client.close()
+
+
+    def _eta_queue_corrected_document(self, *, staff_operation=None, contest_rejection=False):
+        """Explicit owner action; a still-accepted document is never resent."""
         self.ensure_one()
         self.check_access('write')
         if not self.env.is_superuser() and not self.env.user.has_group('account.group_account_invoice'):
@@ -456,6 +572,11 @@ class AccountMove(models.Model):
         confirmed_rejection = (job.state == 'invalid' and not job.historical_review
             and not job._has_authority_duplicate_review()
             and not (self.l10n_eg_uuid and self.l10n_eg_uuid != self.e_invoice_uuid))
+        if contest_rejection and not self.e_invoice_uuid:
+            return self._eta_reconcile_dr321(job)
+        if contest_rejection and (not confirmed_rejection or self.e_invoice_status != 'Invalid'
+                                  or (job.authority_retry_at and job.authority_retry_at > fields.Datetime.now())):
+            raise UserError(_('The credit note must have a confirmed invalid receipt and no ETA hold.'))
         if (job.state == 'unknown' or job.attempted_at and not job.safe_to_retry and not confirmed_rejection
                 or job.duplicate_retry_at or job.duplicate_payload_hash
                 or staff_operation is not STAFF_SEND and job.next_attempt and job.next_attempt > fields.Datetime.now()):
@@ -464,6 +585,8 @@ class AccountMove(models.Model):
         try:
             result = client.request('GET', '/api/v1.0/documents/%s/raw' % self.e_invoice_uuid)
         except (EtaError, requests.RequestException) as exc:
+            if contest_rejection and isinstance(exc, EtaError):
+                raise
             raise UserError(_('ETA could not confirm the previous document status. Nothing was resubmitted.')) from exc
         finally:
             client.close()
@@ -509,7 +632,14 @@ class AccountMove(models.Model):
             return []
         rejected_codes = leaf_codes(result.get('validationResults') or {})
         signature_only = bool(rejected_codes) and set(rejected_codes) == {'4043'}
-        if content(original) == content(corrected) and not signature_only:
+        if contest_rejection:
+            if (set(rejected_codes) != {'DR321'} or content(original) != content(corrected)
+                    or original.get('internalID') != self.name):
+                raise UserError(_('Only an unchanged credit note rejected solely for DR321 can use this action.'))
+            notice = self._eta_review_reference(original, job)
+            if notice:
+                return notice
+        elif content(original) == content(corrected) and not signature_only:
             raise UserError(_('Correct the rejected customer, product or tax details first. Changing the issue date alone cannot retry this document.'))
         # Keep the old government document and UUID before queuing a corrected
         # version. No signing or submission HTTP call occurs in this transaction.
@@ -524,6 +654,12 @@ class AccountMove(models.Model):
         job.write({'state': 'queued', 'payload': False, 'attempted_at': False, 'submission_uuid': False,
                    'next_attempt': False, 'safe_to_retry': False, 'first_submission_candidate': False,
                    'last_error': False, 'failures': 0})
+
+        if contest_rejection:
+            self.message_post(body=_('ETA confirmed the decline for %s. Credit note queued for verification.',
+                                     self.reversed_entry_id.name), subtype_xmlid='mail.mt_note')
+            job._request_priority_dispatch()
+            return {'type': 'ir.actions.client', 'tag': 'reload'}
 
     def action_update_electronic_invoice_status(self):
         self.check_access('write')

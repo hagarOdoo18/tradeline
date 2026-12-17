@@ -4,8 +4,10 @@ from hashlib import sha256
 import unicodedata
 
 if __package__:
+    from .account_research import ACCOUNT_RESEARCH, IDENTITY_NEEDED, REVIEW_NOTES
     from .research import MANUAL_ONLY, PUBLIC_NAMES
 else:  # Standalone classifier checks
+    from account_research import ACCOUNT_RESEARCH, IDENTITY_NEEDED, REVIEW_NOTES
     from research import MANUAL_ONLY, PUBLIC_NAMES
 
 
@@ -85,7 +87,7 @@ def tokens(terms):
 
 
 ALIASES = {
-    "Financial services": {"banking", "finance", "insurance", "banks", "bank", "financial services banking", "بنوك", "البنوك", "خدمات مالية"},
+    "Financial services": {"banking", "finance", "insurance", "finance insurance", "banks", "bank", "financial services banking", "بنوك", "البنوك", "خدمات مالية"},
     "Technology": {"it", "information technology", "computer software", "telecommunications", "information technology and services", "it services", "تكنولوجيا المعلومات"},
     "Healthcare": {"health care", "pharmaceutical", "hospital and health care", "pharmaceuticals", "medical", "الرعاية الصحية"},
     "Education": {"higher education", "education management", "التعليم"},
@@ -208,7 +210,7 @@ def has_signal(name, alias):
     return False
 
 
-SECTORS = sorted(set(RULES) | set(BROAD) | set(BRANDS))
+SECTORS = sorted(set(RULES) | set(BROAD) | set(BRANDS) | {entry[0] for entry in ACCOUNT_RESEARCH.values()})
 CANONICAL = {normalize(name): sector for sector in SECTORS
              for name in ALIASES.get(sector, set()) | {normalize(sector)}}
 
@@ -231,7 +233,7 @@ def compare(industry, saved):
 SOURCES = {normalize(key): value for key, value in PUBLIC_NAMES.items()}
 
 
-def classify(name, company, saved, archive_name=""):
+def classify(name, company, saved, archive_name="", *, account_key=None):
     aliases = [archive_name] if isinstance(archive_name, str) else archive_name
     texts = list(dict.fromkeys(normalize(n) for n in [name, *(aliases or [])] if n))
     legal = next((m.group() for text in texts if (m := LEGAL_RE.search(text))), "")
@@ -259,14 +261,99 @@ def classify(name, company, saved, archive_name=""):
     if not (company or saved or legal or hints):
         return None
     industry = next(iter(hints)) if len(hints) == 1 and not held else "Unclassified"
+    # Restrict this review to the specific account and current billing name.
+    # Administrator decisions are applied last by _annotate_reviews.
+    identity_needed = False
+    note = None
+    if account_key and name and company and not (origin == "Approved source" and industry != "Unclassified"):
+        digest = sha256((account_key + "\0" + normalize(name)).encode()).hexdigest()
+        note = REVIEW_NOTES.get(digest)
+        identity_needed = digest in IDENTITY_NEEDED
+        entry = ACCOUNT_RESEARCH.get(digest)
+        if entry:
+            sector, decision, confidence, method, reason, url = entry
+            pending = decision == "Tentative"
+            comparison = compare(sector, saved)
+            return dict(industry=sector, hints=sector,
+                        status=decision, origin=method, confidence=confidence, evidence=reason,
+                        saved=saved or "", reference=url, candidate=False,
+                        comparison=comparison,
+                        review=pending or comparison != "Match")
     comparison = compare(industry, saved)
     if industry == "Unclassified":
         origin = "Needs research"
+        status_reason = "Identity needed" if identity_needed else "More evidence"
     status = ("Unknown" if held else "Approved" if origin == "Approved source" else
               "Ambiguous" if len(hints) > 1 else "Unknown" if not hints else
               "Check industry" if comparison == "Different" else "Suggested")
     reference = sources.get(industry) or REFERENCES.get(hints.get(industry), ("", ""))[1]
-    return dict(industry=industry, reference=reference, saved=saved or "", comparison=comparison, origin=origin,
-                hints=", ".join(hints), evidence=", ".join(filter(None, [*hints.values(), legal])),
+    evidence = ", ".join(filter(None, [*hints.values(), legal]))
+    if note and industry == "Unclassified":
+        status_reason, evidence = note
+    return dict(industry=industry, research=status_reason if industry == "Unclassified" else "", reference=reference, saved=saved or "", comparison=comparison, origin=origin,
+                hints=", ".join(hints), evidence=evidence,
                 status=status, candidate=not company,
                 review=not company or comparison != "Match" or origin in ("Broad activity", "Brand estimate"))
+
+
+# Exact labels from Contacts. Relationship tags and cross-sector labels
+# (e.g. Supplier (B2B), Manufacturing & Logistics) give no unique sector.
+TAG_LABELS = {
+    "Technology": ("Computer services", "System intergartor", "Systems integrator",
+                   "Systems integration design", "Computer Equipment and Accessories",
+                   "Computer programmers", "Software or hardware engineering",
+                   "Technology and Software", "Telecom", "IT Management Soloutions",
+                   "Information Technology Broadcasting and Telecommunications"),
+    "Financial services": ("Banking, Financial services & fintech", "Banking institutions", "Accounting and finance", "Banking and investment"),
+    "Media": ("Media & Marketing",),
+    "Real estate": ("Real state",),
+    "Energy": ("Oil & Gas", "Energy & Renewables"),
+    "Healthcare": ("Pharma", "Drugs and Pharmaceutical Products", "Medical science and research"),
+    "Public sector": ("Gov. sector",),
+    "Education": ("Univercsity", "School"),
+    "Utilities & environment": ("Water / Environmental Services",),
+    "Food & beverage": ("local coffee shop",),
+    "Retail": ("E-commerce",),
+    "Business services": ("Management advisory services", "Management advisory service",
+                          "Business and corporate management consultation services"),
+    "Fashion & textiles": ("Clothing", "Fabrics and leather production"),
+    "Engineering": ("Mechanical engineering", "Electrical and electronic engineering",
+                    "Engineering and Research and Technology Based Services"),
+    "Consumer goods": ("FMCG", "Cosmetics"),
+    "Automotive": ("Motor vehicles", "Vehicle maintenance and repair services"),
+    "Trade & distribution": ("Non-specialized wholesale trade.",),
+    "Hospitality": ("Hotels and motels and inns",),
+}
+TAG_SECTORS = {**CANONICAL, **{normalize(label): sector for sector, labels in TAG_LABELS.items()
+                              for label in labels}}
+
+
+def tag_sector(name):
+    return TAG_SECTORS.get(normalize(name))
+
+
+def tag_industry(tags):
+    return " | ".join(sorted({tag_sector(label) for label in tags} - {None}))
+
+
+def apply_tags(c):
+    """Compare with active contact tags only, after administrator decisions."""
+    c["saved"] = sector = tag_industry(c.get("tags", []))
+    if not sector:
+        c["comparison"] = "Missing in Odoo"
+        if c.get("partner"):
+            c["review"] = True
+    elif " | " in sector:
+        c.update(comparison="Tag conflict", review=True)
+    elif c["industry"] == "Unclassified":
+        if c.get("company") and not c.get("typeConflict") and not c.get("hints"):
+            c.update(industry=sector, hints=sector, research="", status="Tagged", origin="Odoo tag",
+                     confidence="Low", comparison="Tag only", review=True,
+                     evidence="Industry inferred from contact tags only. Confirm the business activity.")
+        else:
+            c.update(comparison="Needs research", review=True)
+    else:
+        comparison = compare(c["industry"], sector)
+        c.update(comparison=comparison, review=bool(
+            comparison != "Match" or c.get("candidate") or c.get("typeConflict")
+            or c["status"] == "Tentative" or c["origin"] in ("Broad activity", "Brand estimate")))

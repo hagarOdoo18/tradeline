@@ -15,10 +15,10 @@ TABLES = {
     "ranking": ("Rankings", RANK + ["Net iPhones", "iPhone orders"]),
     "customers": ("Companies", ["Company", "Industry", "Net sales", "Leading rep", "Next step",
                                 "Net iPhones", "iPhone orders", "Last iPhone", "Purchases",
-                                "Company flag", "Saved industry", "Name suggests", "Status",
-                                "Matched words", "Customer ID", "Reviewed by", "Reviewed at (UTC)",
+                                "Company flag", "Odoo industry (tags)", "Suggested industry", "Status",
+                                "Evidence", "Customer ID", "Reviewed by", "Reviewed at (UTC)",
                                 "Previous industry", "Verified industry", "Classified by", "Comparison",
-                                "Invoice customer type", "Type discrepancy", "Public source"]),
+                                "Invoice customer type", "Type discrepancy", "Public source", "Confidence", "Odoo tags"]),
     "reps": ("Sales reps", RANK),
     "months": ("Months", ["Month", "Net sales"]),
     "sectors": ("Industries", ["Industry", "Net sales"]),
@@ -84,7 +84,11 @@ def workbook(data):
     main.merge_range(7, 1, 7, 7, data["notes"] or
                      "Line variance should be zero. Sales follow the selected filters. Buying patterns use the full loaded period.", alert)
 
-    for key, (name, headers) in TABLES.items():
+    daily = bool(data["months"] and len(str(data["months"][0][0])) == 10)
+    tables = dict(TABLES)
+    if daily:
+        tables["months"] = ("Days", ["Date", "Net sales"])
+    for key, (name, headers) in tables.items():
         rows = data[key]
         if len(rows) > 1048571:
             raise BadRequest("Too many lines for Excel. Narrow the date range.")
@@ -106,13 +110,20 @@ def workbook(data):
                 ws.write(index, col, v, styles[index % 2][kind])
         if rows:
             ws.autofilter(4, 1, 4 + len(rows), len(headers))
+            if key == "customers":
+                status_col = headers.index("Status") + 1
+                amber = book.add_format({"bg_color": "#FFF0CD", "font_color": "#804300", "bold": True})
+                for status in ("Tentative", "Tagged"):
+                    ws.conditional_format(5, status_col, 4 + len(rows), status_col, {
+                        "type": "cell", "criteria": "==", "value": f'"{status}"', "format": amber,
+                    })
             col = headers.index("Net sales") + 1
             if key != "lines":
                 ws.conditional_format(5, col, 4 + len(rows), col,
                                       {"type": "data_bar", "bar_color": "#94DEB7"})
 
     def chart(key, kind, label, cell, limit=None):
-        name = TABLES[key][0]
+        name = tables[key][0]
         count = min(len(data[key]), limit or len(data[key]))
         if not count:
             main.write(cell, label + " · No data", sub)
@@ -137,7 +148,7 @@ def workbook(data):
         graph.set_size({"width": 530, "height": 274})
         main.insert_chart(cell, graph, {"x_offset": 74 if cell.startswith("E") else 0})
 
-    chart("months", "line", "Monthly net sales", "B10")
+    chart("months", "line", "Daily net sales" if daily else "Monthly net sales", "B10")
     chart("mix", "pie", "Product mix · positive family sales", "E10")
     chart("sectors", "bar", "Top industries by net sales", "B25", 8)
     chart("families", "bar", "Top families by net sales", "E25", 8)
@@ -158,8 +169,8 @@ class BusinessExport(http.Controller):
                 raise ValueError()
             # Support open tabs from before the review and comparison columns.
             for row in data["customers"]:
-                if len(row) in (15, 19, 23):
-                    row.extend([""] * (24 - len(row)))
+                if len(row) in (15, 19, 23, 24, 25):
+                    row.extend([""] * (len(TABLES["customers"][1]) - len(row)))
             for row in data["lines"]:
                 if len(row) == 19:
                     row.append("")

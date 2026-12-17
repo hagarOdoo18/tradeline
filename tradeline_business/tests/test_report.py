@@ -115,52 +115,54 @@ class BusinessReportTest(TransactionCase):
     def test_create_sector_needs_explicit_confirmation(self):
         from odoo.exceptions import ValidationError
         partner = self.env["res.partner"].create({"name": "Hill Works", "is_company": True})
-        args = (partner.id, "local:Business services", False, 0, partner.name, True)
+        tags = self.env["res.partner.category"]
+        tags.search([("name", "=", "Business services")]).write({"active": False})
+        args = (partner.id, "local:Business services", [], 0, partner.name, True)
         with self.assertRaises(ValidationError):
             self.service.review_industry(*args)
-        self.assertFalse(partner.industry_id)
         result = self.service.review_industry(*args, create_sector=True)
         self.assertEqual(result["comparison"], "Match")
-        self.assertEqual(partner.industry_id.name, "Business services")
-
-    def test_local_decision(self):
-        partner = self.env["res.partner"].create({"name": "QA Tech", "is_company": True})
-        result = self.service.review_industry(partner.id, "local:Education", False, 0, partner.name, False)
-        self.assertEqual(result["comparison"], "Missing in Odoo")
-        self.assertEqual(result["industry"], "Education")
+        self.assertEqual(partner.category_id.name, "Business services")
         self.assertFalse(partner.industry_id)
-        other = self.env["res.partner.industry"].create({"name": "Other industry QA"})
-        partner.industry_id = other
-        current = dict(partner=partner.id, name=partner.name, industryId=other.id, saved=other.name, candidate=False)
-        self.service._annotate_reviews({"account": current})
-        self.assertEqual(current["industry"], "Education")
-        self.assertEqual(current["comparison"], "Different")
-        self.assertTrue(current["review"])
 
-    def test_classification_review(self):
+    def test_tag_review(self):
         from odoo.exceptions import AccessError, ValidationError
         service = self.service
         partner = self.env["res.partner"].create({"name": "North Bank", "is_company": True})
-        industry = self.env["res.partner.industry"].create({"name": "Retail QA"})
-        args = (partner.id, industry.id, False, 0, partner.name)
+        partner.industry_id = self.env["res.partner.industry"].create({"name": "Education"})
+        tags = self.env["res.partner.category"]
+        other = tags.create({"name": "Supplier (B2B)"})
+        wrong = tags.create({"name": "Computer services"})
+        partner.category_id = other | wrong
+        snapshot = service._tag_snapshot(partner)
+        args = (partner.id, "local:Education", snapshot, 0, partner.name)
         with self.assertRaises(AccessError):
             service.with_user(self.env.ref("base.public_user")).review_industry(*args)
-        self.assertIn(industry.id, [row["id"] for row in service.review_choices(partner.id)])
-        result = service.review_industry(*args)
+        self.assertIn("local:Education", [row["id"] for row in service.review_choices(partner.id)])
+        local = service.review_industry(*args, sync=False)
+        self.assertEqual(local["comparison"], "Different")
+        self.assertEqual(local["saved"], "Technology")
+        self.assertEqual(partner.category_id, other | wrong)
+        with self.assertRaises(ValidationError):
+            service.review_industry(partner.id, "local:Retail", [], local["decision"], partner.name, True)
+        result = service.review_industry(partner.id, "local:Retail", snapshot, local["decision"],
+                                         partner.name, True, True)
         self.assertEqual(result["status"], "Verified")
-        self.assertEqual(result["industryId"], industry.id)
-        self.assertEqual(result["audit"]["chosen"], industry.name)
-        self.assertEqual(partner.industry_id, industry)
+        self.assertEqual(result["comparison"], "Match")
+        self.assertEqual(result["saved"], "Retail")
+        self.assertEqual(partner.industry_id.name, "Education")
+        self.assertIn(other, partner.category_id)
+        self.assertNotIn(wrong, partner.category_id)
+        self.assertEqual(result["audit"]["by"], self.admin.name)
         with self.assertRaises(ValidationError):
             service.review_industry(*args)
-        customer = dict(partner=partner.id, name=partner.name, industryId=industry.id, candidate=False)
-        service._annotate_reviews({"account": customer})
-        self.assertEqual(customer["status"], "Verified")
-        self.assertFalse(customer["review"])
-        self.assertEqual(customer["audit"]["by"], self.admin.name)
-        service.review_industry(partner.id, industry.id, industry.id, customer["decision"], partner.name)
-        with self.assertRaises(ValidationError):
-            service.review_industry(partner.id, industry.id, industry.id, customer["decision"], partner.name)
+
+    def test_resume_access(self):
+        from odoo.exceptions import AccessError
+        self.assertTrue(self.service.can_resume(self.service._report_scope()))
+        self.assertFalse(self.service.can_resume([]))
+        with self.assertRaises(AccessError):
+            self.service.with_user(self.env.ref("base.public_user")).can_resume([])
 
     def test_only_designated_administrator(self):
         from odoo.exceptions import AccessError
@@ -185,3 +187,95 @@ class BusinessReportTest(TransactionCase):
             service.review_choices(self.admin.partner_id.id)
         with self.assertRaises(AccessError):
             service.review_industry(self.admin.partner_id.id, 1, False, 0, "Admin")
+
+    def test_private_snapshot(self):
+        from odoo import fields
+        from odoo.exceptions import AccessError
+        from unittest.mock import patch
+        from datetime import timedelta
+        service = self.service.with_context({}, allowed_company_ids=[self.admin.company_id.id],
+                                            lang=self.admin.lang, tz=self.admin.tz or "UTC")
+        today = fields.Date.context_today(service).isoformat()
+        args = ("2025-01-01", today)
+        sample = dict(incomplete=False, customers={}, docs=[], scope=service._report_scope())
+        with patch.object(type(service), "report", return_value=sample) as report:
+            job = self.env.ref("tradeline_business.cron_business_snapshot")
+            self.assertEqual(job.user_id, self.admin)
+            job.ir_actions_server_id.with_user(job.user_id).run()
+            report.assert_called_once()
+            report.reset_mock()
+            self.assertIn("asOf", service.open_report(*args))
+            import base64, json, zlib
+            wire = service.open_report(*args, packed=True)
+            self.assertEqual(json.loads(zlib.decompress(base64.b64decode(wire["deflate"]))), sample)
+            report.assert_not_called()
+            with self.assertRaises(AccessError):
+                service.with_user(self.env.ref("base.public_user")).open_report(*args)
+            self.assertFalse(service.env["tradeline.business.snapshot"].has_access("read"))
+            row = service._snapshot_row()
+            row.signature = "different"
+            self.assertNotIn("asOf", service.open_report(*args))
+            row.signature = service._signature(fields.Date.context_today(service))
+            row.prepared = fields.Datetime.now() - timedelta(minutes=16)
+            self.assertNotIn("asOf", service.open_report(*args))
+            self.assertEqual(report.call_count, 2)
+
+    def test_assigned_branches_only(self):
+        from odoo.tests.common import new_test_user
+        if not self.env.ref("branch.res_branch_user_rule", raise_if_not_found=False):
+            self.skipTest("Branch module unavailable")
+        branches = self.env["res.branch"].create([
+            dict(name=name, company_id=self.env.company.id) for name in ("Alpha", "Beta", "Other")])
+        user = new_test_user(self.env, login="tlb_assigned", groups="branch.group_branch_user")
+        user.branch_ids = [Command.set(branches[:2].ids)]
+        visible = branches.with_user(user).search([("id", "in", branches.ids)])
+        self.assertEqual(set(visible.ids), set(branches[:2].ids))
+
+    def test_rep_evidence(self):
+        resolve = self.service._resolve_rep
+        pos = ("Ada", "A", 5, "POS order")
+        sale = ("Ada", "A", 5, "Sales order")
+        other = ("Bob", "B", 6, "Sales order")
+        self.assertEqual(resolve(False, False, False, [pos, sale])[0], "Ada")
+        self.assertEqual(resolve(False, False, False, [pos, other])[-1], "Conflicting rep records")
+        self.assertEqual(resolve("Bob", "B", 6, [pos])[0], "Bob")
+        self.assertFalse(resolve(False, "B", 6, [pos])[0])
+        self.assertFalse(resolve(False, False, False, [])[0])
+
+    def test_digest_totals(self):
+        from datetime import date
+        from ..digest import summaries
+        def doc(day, amount, business=True):
+            return dict(date="2026-03-" + day, business=business, refund=amount < 0,
+                        customer="x", rep="", branch="", items=[dict(net=amount, product="Air", sku="a", family="Mac")])
+        data = dict(docs=[doc("01", 20), doc("02", 15), doc("02", -5), doc("02", 130, False)],
+                    customers={"x": dict(name="Demo", industry="Technology")}, digits=2, currency="EGP", company="Demo")
+        day, month = summaries(data, date(2026, 3, 2))
+        self.assertEqual((day["total"], month["total"]), ("10.00", "30.00"))
+        self.assertEqual((month["unassigned"], day["credits"]), ("30.00", 1))
+        self.assertFalse(day["boards"][0][1])
+        self.assertEqual(month["boards"][3][1][0][1], "30.00")
+
+    def test_digest_delivery(self):
+        from datetime import date
+        from unittest.mock import patch
+        from odoo.exceptions import AccessError, ValidationError
+        service = self.service
+        with self.assertRaises(AccessError):
+            service.with_user(self.env.ref("base.public_user")).digest_settings()
+        with self.assertRaises(ValidationError):
+            service.save_digest_settings("bad", True)
+        self.assertFalse(service.save_digest_settings("", False)["enabled"])
+        params = self.env["ir.config_parameter"].sudo()
+        params.set_param("database.is_neutralized", False)
+        clock = type("Clock", (), {"send_hour": 7, "timezone": "Africa/Cairo"})()
+        files = [(dict(scope=x, period="Sample", total="10", currency="EGP"), b"%PDF-sample") for x in ["Daily", "MTD"]]
+        with patch.object(type(service), "_clock", return_value=clock), patch.object(type(service), "_digest_files", return_value=files):
+            cfg = service.save_digest_settings("one@example.invalid, two@example.invalid, one@example.invalid", True)
+            self.assertEqual(cfg["timing"], "07:00 · Africa/Cairo")
+            for _ in range(2):
+                service._queue_day(date(2026, 3, 31))
+            mails = self.env["mail.mail"].search([("email_to", "in", ["one@example.invalid", "two@example.invalid"])])
+            self.assertEqual(len(mails), 2)
+            self.assertEqual(len(mails.attachment_ids), 4)
+            self.assertTrue(all(m.state == "outgoing" for m in mails))

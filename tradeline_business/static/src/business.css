@@ -37,7 +37,12 @@
 .tlb .filters select,.tlb .filters input {display:block;width:100%;height:38px;font-size:13px;margin-top:5px}
 .tlb .chips {margin-bottom:16px}
 .tlb .chips button,.tlb .detail td {background:#effaf3;color:#17472e}
-.tlb .scroll {overflow:auto;max-height:60vh}
+/* Keep one vertical scrolling surface, including on touch devices. */
+.tlb .scroll {overflow-x:auto;max-width:100%}
+.tlb,.tlb .scroll,.tlb .steps,.tlb nav,.tlb .contextTabs div {scrollbar-width:none}
+.tlb::-webkit-scrollbar,.tlb .scroll::-webkit-scrollbar,.tlb .steps::-webkit-scrollbar,
+.tlb nav::-webkit-scrollbar,.tlb .contextTabs div::-webkit-scrollbar {display:none}
+.tlb .scroll:focus-visible {outline:2px solid var(--green);outline-offset:2px}
 .tlb table {border-collapse:separate;border-spacing:0;width:100%;font-size:13px;color:var(--ink)}
 .tlb th,.tlb td {text-align:left;padding:12px 10px;border-bottom:1px solid var(--rule);white-space:nowrap}
 .tlb thead th {background:#f4f6f5;position:sticky;top:0;font-weight:550;color:#525b56;z-index:1}
@@ -67,6 +72,12 @@
 .tlb .audit button:hover,.tlb .audit .active {background:#e0f7e9;color:#07542e}
 .tlb .audit b {margin-right:4px}
 .tlb .audit button b {margin:0 0 0 6px;color:var(--green)}
+.tlb .tentative,.tlb .audit button.tentative,.tlb td button.tentative {
+    display:inline-block;background:#fff0cd;color:#804300;border:1px solid #e7b95e;
+    border-radius:8px;padding:5px 9px;font-size:13px;font-weight:650;white-space:normal;text-align:left;
+}
+.tlb .audit .tentative b {color:inherit}
+.tlb .audit button.tentative.active,.tlb button.tentative:hover {background:#ffe09c;color:#653400}
 .tlb .audit small {margin:0}
 .tlb .excel {background:var(--green);color:white;border-color:var(--green)}
 .tlb .excel:hover {background:#05532e;color:white}
@@ -205,3 +216,163 @@
 .tlb .queueIntro {padding:16px 18px;background:#edf8f2;border-left:4px solid var(--green);border-radius:10px;margin:0 0 18px}
 .tlb .queueIntro b {font-size:16px;color:#12492e}
 .tlb .queueIntro p {margin:4px 0 10px}
+
+.tlb .periods,.tlb .backBar {display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.tlb .periods {align-self:end;background:#e7eeea;border-radius:11px;padding:3px}
+.tlb .periods button {background:transparent;border:none;padding:6px 9px;font-size:12px}
+.tlb .periods button:hover,.tlb .periods button:focus-visible {background:white}
+.tlb .jump,.tlb .backBar button {color:var(--green);font-weight:600}
+.tlb .backBar {justify-content:space-between;margin-bottom:14px;color:var(--muted)}
+.tlb .statIcon,.tlb em.fa {display:inline-grid;place-items:center;border-radius:9px;color:#08774a;background:#e1f5eb;width:30px;height:30px;font-size:15px;margin-right:8px}
+.tlb .statIcon {float:right;margin:0}
+.tlb .metrics button:nth-child(2) i {color:#3463a1;background:#e7f0ff}
+.tlb .metrics button:nth-child(3) i {color:#925806;background:#fff1d9}
+.tlb .metrics .lead {background:linear-gradient(120deg,#10291f,#07553c)}
+.tlb .lead i {background:#ffffff21;color:white}
+.tlb .ring {position:relative}
+.tlb .ringLabel {position:absolute;inset:16%;border-radius:50%;background:white;display:flex;flex-direction:column;justify-content:center;align-items:center;pointer-events:none;font-size:clamp(14px,1.45vw,24px)}
+.tlb .ringLabel small {max-width:87%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
+.tlb .graphs .mix button {min-height:30px}
+.tlb .trendRead {font-size:18px;margin-top:12px;font-variant-numeric:tabular-nums}
+.tlb .trendRead b {color:var(--green);margin-right:6px;font-size:14px}
+.tlb button.sector {display:grid;grid-template-columns:34px minmax(0,1fr) auto;align-items:center;text-align:left;padding:0 0 4px;gap:6px}
+.tlb button.sector span {max-width:100%}
+.tlb button.sector i {left:40px;width:calc((100% - 40px) * var(--ratio))}
+.tlb button.sector:hover,.tlb .mix button:hover {background:#eff8f4;border-radius:8px;text-decoration:none}
+.tlb button:focus-visible,.tlb .trend g:focus-visible {outline:2px solid var(--green);outline-offset:2px}
+@media(max-width:760px){
+ .tlb .periods {grid-column:1/-1;width:100%;justify-content:space-between}
+ .tlb .statIcon {width:22px;height:22px;font-size:12px}
+ .tlb .graphs .mix button {min-height:36px}
+ .tlb .backBar {font-size:12px}
+}
+
+.tlb .audit button.checksToggle {color:var(--green);background:white;border:1px solid var(--rule)}
+.tlb .trendRead small {display:inline}
+.tlb .trendRead span {letter-spacing:-.02em}
+.tlb .metrics strong {font-size:clamp(19px,1.78vw,30px)}
+@media(max-width:760px){
+ .tlb .metrics button {padding:10px}
+ .tlb .metrics strong {font-size:clamp(15px,4.35vw,21px)}
+ .tlb .metrics small {font-size:11px}
+}
+.tlb .reviewNote {white-space:normal;min-width:155px;max-width:260px;font-size:12px}
+
+.tlb .trendWrap {display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px}
+.tlb .scale {display:flex;flex-direction:column;justify-content:space-between;text-align:right;font-size:11px;color:var(--muted);padding:12px 0 23px}
+.tlb .graphs button.movement {display:flex;align-items:center;gap:5px;margin-top:12px;color:var(--muted);flex-wrap:wrap}
+.tlb .movement b {padding:3px 7px;border-radius:6px;background:#e1f5eb;color:#126444}
+.tlb .movement b.down {background:#fff0e7;color:#a43a13}
+.tlb .trend g:focus circle:first-of-type {stroke:#152b23}
+.tlb .metrics button:first-child strong {font-size:clamp(17px,1.5vw,29px)}
+@media(max-width:760px){
+ .tlb .metrics button:first-child strong {font-size:clamp(13px,3.7vw,20px)}
+ .tlb .sub button {min-height:34px}
+ .tlb .trendRead small {display:inline}
+}
+
+.tlb .monthPicker {display:none}
+@media(max-width:760px){
+ .tlb .monthPicker {display:block;margin:8px 0}
+ .tlb .monthPicker label {display:flex;align-items:center;gap:8px;justify-content:space-between}
+ .tlb .monthPicker select {max-width:56%}
+}
+
+.tlb .trail,.tlb .steps,.tlb .contextTabs,.tlb .contextTabs div {display:flex;align-items:center;gap:8px}
+.tlb .trail {position:sticky;top:0;background:white;z-index:4;padding:8px 0;border-bottom:1px solid #e4ebe7;margin-bottom:10px}
+.tlb .steps {overflow-x:auto;white-space:nowrap;color:var(--muted)}
+.tlb .steps button {color:var(--green);border:0;padding:6px;background:transparent}
+.tlb .steps b {color:var(--ink)}
+.tlb .trailBack {flex:none;white-space:nowrap;background:var(--green);color:white}
+.tlb .contextTabs {justify-content:space-between;flex-wrap:wrap;margin-bottom:12px;padding:10px 14px;background:#f1faf5;border-radius:12px}
+.tlb .contextTabs strong {overflow-wrap:anywhere}
+.tlb .contextTabs div {overflow:auto;max-width:100%}
+.tlb .contextTabs button {white-space:nowrap;font-size:13px}
+.tlb .contextTabs button.selected {background:var(--ink);color:white}
+.tlb .board [data-board] {scroll-margin-top:62px}
+.tlb .periods button[aria-pressed="true"] {background:white;color:var(--green);box-shadow:0 1px 4px #153a2719;font-weight:650}
+
+.tlb .industryPanel {padding:18px;border-radius:16px;background:#f3f9f6;border:1px solid #dcece3}
+.tlb .industryHeading,.tlb .industryTools {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.tlb .industryHeading em.fa {width:44px;height:44px;background:#dbf1e5;font-size:21px;margin:0;flex:none}
+.tlb .industryHeading small {margin:0}
+.tlb .industryHeading h2,.tlb .industryNet strong {font-size:clamp(17px,1.6vw,22px);letter-spacing:-.025em;line-height:1.3}
+.tlb .industryHeading button {color:var(--green);font-size:13px}
+.tlb .industryNet {margin-left:auto;text-align:right;padding-right:10px}
+.tlb .industryChoices {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px;margin:16px 0 12px}
+.tlb .industryChoices button {display:flex;align-items:center;justify-content:center;gap:8px;padding:12px 6px;
+    font-size:14px;font-weight:550;border-color:#dce6e0}
+.tlb .industryChoices i {color:#087548}
+.tlb .industryChoices b {font-weight:600;font-size:12px;padding:2px 7px;border-radius:20px;background:#eaf4ef;color:#16623c}
+.tlb .industryChoices button[aria-pressed=true] {background:#075c3c;border-color:#075c3c;color:white}
+.tlb .industryChoices [aria-pressed=true] i {color:white}
+.tlb .industryChoices [aria-pressed=true] b {background:#ffffff26;color:white}
+.tlb .industryTools small {flex:1;margin:0}
+.tlb .industryTools select {width:auto;min-width:120px}
+.tlb .industryTools select,.tlb .industryTools button {font-size:12px;padding:5px 9px}
+.tlb .industryTools button {color:var(--green);font-weight:600}
+.tlb .exploring .audit {margin-bottom:10px}
+.tlb .exploring .filters {margin:12px 0}
+.tlb .exploring .rankHeader h2 {display:block}
+.tlb .board .scroll th,.tlb .board .scroll td {white-space:normal;overflow-wrap:anywhere}
+.tlb .board td[data-label="Net sales"],.tlb .board td[data-label="Last sale"],.tlb .board td[data-label="Net / unit"] {white-space:nowrap}
+.tlb .board td[data-label="Net sales"] button {font-weight:650}
+.tlb .board td[data-label="Details"] button {margin:3px 7px 3px 0}
+.tlb .board td.title .shortcuts {column-gap:12px;row-gap:1px}
+.tlb .board .steps button {max-width:210px;overflow:hidden;text-overflow:ellipsis;flex:none}
+.tlb .board .steps b {white-space:nowrap}
+@media(max-width:1080px) {
+    .tlb .industryChoices button {gap:4px;font-size:13px}
+    .tlb .industryChoices i {display:none}
+}
+@media(max-width:940px) {
+    .tlb .board .scroll {overflow:visible}
+    .tlb .board table,.tlb .board tbody {display:block;width:100%}
+    .tlb .board thead {position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
+    .tlb .board tbody tr {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;
+        border:1px solid var(--rule);border-radius:14px;margin-bottom:10px;padding:14px;position:relative}
+    .tlb .board tbody td {display:block;border:none;min-width:0;max-width:none;white-space:normal!important;
+        padding:0;position:static;font-size:13px;overflow-wrap:anywhere}
+    .tlb .board tbody td:before {display:block;content:attr(data-label);color:var(--muted);font-size:11px;margin-bottom:2px}
+    .tlb .board tbody td:first-child:not([colspan]) {position:absolute;right:12px;top:14px;color:var(--muted)}
+    .tlb .board tbody td:first-child:not([colspan]):before {content:"#";display:inline}
+    .tlb .board tbody td.title,.tlb .board .detail td {grid-column:1/-1;background:transparent}
+    .tlb .board tbody td.title {padding-right:36px;order:-3}
+    .tlb .board tbody td.title button {font-size:15px}
+    .tlb .board tbody td.title .shortcuts button {font-size:13px;padding:6px 0}
+    .tlb .board tbody td[data-label="Net sales"] {order:-2}
+    .tlb .board tbody td[data-label="Net qty"] {order:-1}
+    .tlb .board tbody td[data-label="Comparison"] {grid-column:1/-1}
+    .tlb .board tbody td[data-label="Details"]:before {display:none}
+    .tlb .board tbody td[data-label="Details"] {align-self:end}
+    .tlb .board tr.detail {background:#f0f8f4}
+    .tlb .industryChoices {display:flex;flex-wrap:wrap}
+    .tlb .industryChoices button {flex:1 1 110px}
+    .tlb .industryTools small {flex-basis:100%}
+}
+@media(max-width:600px) {
+    .tlb .industryPanel {padding:12px}
+    .tlb .industryHeading {gap:8px}
+    .tlb .industryHeading div:nth-child(2) {flex:1;min-width:0;overflow-wrap:anywhere}
+    .tlb .industryNet {order:4;flex-basis:100%;text-align:left;border-top:1px solid #dcece3;padding-top:8px}
+    .tlb .industryHeading button {font-size:11px;padding:6px}
+    .tlb .industryHeading em.fa {width:32px;height:32px;font-size:16px}
+    .tlb .industryChoices {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:10px 0}
+    .tlb .industryChoices button {justify-content:space-between;min-height:40px;padding:8px;font-size:12px}
+    .tlb .industryChoices button:last-child {grid-column:1/-1}
+    .tlb .industryChoices b {padding:2px 5px}
+    .tlb .board tbody tr {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+    .tlb .steps {min-width:0;gap:4px}
+    .tlb .steps button:not(:first-child),.tlb .steps i:not(:last-of-type) {display:none}
+    .tlb .steps b {overflow:hidden;text-overflow:ellipsis}
+    .tlb .steps button {max-width:110px!important}
+    .tlb .board .rankHeader h2 {flex-basis:100%}
+    .tlb .exploring .rankHeader h2 {font-size:17px}
+}
+.tlb .industryScope {display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.tlb .industryScope button {text-align:left;overflow-wrap:anywhere;color:#075c3c;border-color:#c6e3d2;font-weight:550}
+.tlb td button.industryLink {font-weight:650}
+
+.tlb .repAudit {display:flex;align-items:center;flex-wrap:wrap;gap:8px;color:var(--muted);font-size:13px;margin-bottom:12px}
+.tlb .repAudit button {font-weight:600;color:#744104;background:#fff6e3;border-color:#f6ddaa}
+.tlb .repSources {display:block;margin:8px 0;color:#395749;overflow-wrap:anywhere}

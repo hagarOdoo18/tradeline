@@ -53,7 +53,7 @@ assert.equal(chartReport.trend.get("2026-02"),2000);
 assert.equal(chartReport.sectors.get("Education"),2000);
 const {visuals} = await import("../static/src/insights.js");
 const charts = visuals(run({}),["2025-12-01","2026-02-28"],2,"");
-assert.deepEqual(charts.months.map(m=>m.value),[20,0,52]);
+assert.deepEqual(charts.periods.map(m=>m.value),[20,0,52]);
 assert.equal(charts.slices.reduce((a,r)=>a+r.percent,0).toFixed(1),"100.0");
 assert.equal(charts.industries.reduce((a,r)=>a+r.value,0),72);
 customers.phone.status = "Verified";
@@ -91,3 +91,60 @@ for (const scope of [{}, {source:"Archive"}, {flag:"source"}, {pins:{family:"iPh
     }
 }
 console.log("Independent ranking tables reconcile with standalone reports.");
+
+Object.assign(customers.unclear, {status:"Tentative", industry:"Biotechnology", hints:"Biotechnology", review:true});
+customers.mixed.status = "Proposed";
+const reviewed = prepare(data);
+const selection = flag => rank(data, reviewed, {dimension:"company", pins:{}, query:"", metric:"net", flag});
+assert.equal(selection("").total.tentative.size, 1);
+assert.equal(selection("").total.proposed.size, 1);
+assert.equal(selection("").total.breadth, 3);
+assert.equal(selection("Tentative").total.breadth, 1);
+assert.equal(selection("Tentative").total.net, 10);
+assert.equal(selection("research").rows.length, 0);
+assert.deepEqual(selection("Proposed").rows.map(r=>r.key), ["mixed"]);
+assert.ok(!selection("auto").rows.some(r=>["mixed","unclear"].includes(r.key)));
+assert.equal(selection("").total.net, 72);
+console.log("Tentative sales reconcile and count toward industry reach.");
+
+const chartData = visuals({
+    trend: new Map([["2026-02", -100], ["2026-03", 200]]),
+    sectors: new Map(), total: {mix: new Map()},
+}, ["2026-01-02", "2026-04-15"], 2, "Odoo");
+assert.deepEqual(chartData.periods.map(m => m.complete), [false, true, true, false]);
+assert.equal(chartData.low, -1);
+assert.equal(chartData.high, 2);
+assert.ok(chartData.periods[1].y > chartData.zero && chartData.periods[2].y < chartData.zero);
+
+const variants = structuredClone(data);
+variants.docs[0].items[0].sku = "A1";
+variants.docs[1].items[0].sku = "A1";
+variants.docs[2].items[0].sku = "B2";
+const variantProfiles = prepare(variants);
+const view = (dimension, pins) => rank(variants, variantProfiles, {dimension, pins, query:"", metric:"net"});
+const phones = view("family", {}).rows.find(r=>r.key==="iPhone");
+const models = view("product", {family:"iPhone"}).rows;
+assert.equal(phones.products.size, 3);
+assert.equal(models.reduce((sum,r)=>sum+r.net,0), phones.net);
+const first = models.find(r=>r.sku==="A1");
+assert.equal(first.net,20);
+assert.equal(first.units,2);
+assert.deepEqual(view("company", {product:first.key}).rows.map(r=>r.key), ["phone"]);
+assert.equal(view("invoice", {product:first.key}).rows.length, 2);
+console.log("Family, SKU, customer and credit drill-downs reconcile.");
+
+const current = run({dimension:"day", pins:{month:"2026-02"}});
+const feb = visuals(current, ["2025-01-01","2026-12-15"], 2, "", {month:"2026-02"});
+assert.equal(feb.periodKey, "day");
+assert.equal(feb.periods.length, 28);
+assert.equal(feb.periods[0].value, current.total.net);
+assert.equal(feb.periods[1].value, 0);
+assert.equal(run({dimension:"invoice", pins:{day:"2026-02-01"}}).total.net, feb.periods[0].value);
+const two = visuals(run({}),["2025-12-01","2026-01-31"],2,"",{},"2026-01-31");
+assert.equal(two.periods.length,62);
+assert.equal(two.periods[30].value,20);
+assert.equal(two.periods.at(-1).complete,false);
+assert.equal(visuals(run({}),["2025-12-01","2026-02-01"],2,"").periodKey,"month");
+const one = visuals(run({}),["2026-02-01","2026-02-01"],2,"");
+assert.equal(one.periods[0].x,250);
+console.log("Day drill-down, zero days, month scope, partial day and cross-year periods passed.");

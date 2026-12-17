@@ -17,24 +17,39 @@ export function opportunity(p) {
 }
 
 const colors = ["#007c48", "#54c992", "#506c9b", "#ecad50", "#9673c0", "#b8c2ca"];
-export function visuals(report, dates, digits, source) {
+export function visuals(report, dates, digits, source, pins = {}, today = "") {
     const factor = 10 ** digits;
-    const months = [];
-    const start = new Date(dates[0] + "T00:00:00Z");
-    start.setUTCDate(1);
-    while (start.toISOString().slice(0, 7) <= dates[1].slice(0, 7)) {
-        const key = start.toISOString().slice(0, 7);
-        if (!source || (source === "Archive") === key.startsWith("2025")) {
-            months.push({key, label: start.toLocaleString("en-US", {month:"short", year:"2-digit", timeZone:"UTC"}),
-                value: (report.trend.get(key) || 0) / factor});
-        }
-        start.setUTCMonth(start.getUTCMonth() + 1);
+    const periods = [];
+    let [from, to] = dates;
+    if (pins.month) {
+        const end = new Date(pins.month + "-01T00:00:00Z");
+        end.setUTCMonth(end.getUTCMonth() + 1, 0);
+        from = from > pins.month + "-01" ? from : pins.month + "-01";
+        to = to < end.toISOString().slice(0,10) ? to : end.toISOString().slice(0,10);
     }
-    const low = Math.min(0, ...months.map(m => m.value));
-    const high = Math.max(0, ...months.map(m => m.value));
+    if (pins.day) from = to = pins.day;
+    const daily = Date.parse(to) - Date.parse(from) < 62 * 86400000;
+    const cursor = new Date(from + "T00:00:00Z");
+    if (!daily) cursor.setUTCDate(1);
+    const format = new Intl.DateTimeFormat("en-GB", {month:"short", timeZone:"UTC",
+        ...(daily ? {day:"numeric"} : {year:"2-digit"})});
+    while (cursor.toISOString().slice(0, 10) <= to) {
+        const key = cursor.toISOString().slice(0, daily ? 10 : 7);
+        if (!source || (source === "Archive") === key.startsWith("2025")) {
+            const lastDay = new Date(Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, 0));
+            const complete = daily ? key !== today :
+                from <= key + "-01" && to >= lastDay.toISOString().slice(0, 10) && lastDay.toISOString().slice(0, 10) !== today;
+            periods.push({key, complete, label:format.format(cursor),
+                value: ((daily ? report.daily : report.trend).get(key) || 0) / factor});
+        }
+        if (daily) cursor.setUTCDate(cursor.getUTCDate() + 1);
+        else cursor.setUTCMonth(cursor.getUTCMonth() + 1);
+    }
+    const low = Math.min(0, ...periods.map(m => m.value));
+    const high = Math.max(0, ...periods.map(m => m.value));
     const y = v => 117 - 107 * (v - low) / (high - low || 1);
-    months.forEach((m, i) => {
-        m.x = months.length === 1 ? 250 : 8 + i * 484 / (months.length - 1);
+    periods.forEach((m, i) => {
+        m.x = periods.length === 1 ? 250 : 8 + i * 484 / (periods.length - 1);
         m.y = y(m.value);
     });
     const series = map => [...map].sort((a,b) => b[1] - a[1])
@@ -56,7 +71,7 @@ export function visuals(report, dates, digits, source) {
         end += r.percent;
         return r.color + " " + from + "% " + end + "%";
     });
-    return {months, industries, families, slices, zero:y(0),
+    return {daily, periodKey:daily ? "day" : "month", periods, industries, families, slices, high, low, zero:y(0),
         fill: stops.length ? "conic-gradient(" + stops.join(",") + ")" : "#eef1ef",
-        points:months.map(m => m.x + "," + m.y).join(" ")};
+        points:periods.map(m => m.x + "," + m.y).join(" ")};
 }

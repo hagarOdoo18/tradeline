@@ -863,7 +863,7 @@ class EtaHistoricalRecovery(models.Model):
             'res_model': 'account.move', 'res_id': move.id, 'company_id': move.company_id.id,
             'mimetype': 'application/json', 'raw': json.dumps(data, ensure_ascii=False, default=str).encode(), 'public': False})
 
-    def _review_historical(self, client, verified=None):
+    def _review_historical(self, client, verified=None, *, resolved_dr321=None):
         self.ensure_one(); move = self.move_id
         if (self.duplicate_retry_at or self.duplicate_payload_hash
                 or (self.attempted_at or self.attempts) and not self.safe_to_retry
@@ -1012,6 +1012,12 @@ class EtaHistoricalRecovery(models.Model):
                         or 'CF320' in codes and not (classification_changed or country_changed)):
                     self._historical_hold(json.dumps(receipt.get('validationResults', {}), ensure_ascii=False), authority=True)
                     return
+                if resolved_dr321:
+                    if (len(receipts) != 1 or receipt.get('uuid') != resolved_dr321
+                            or codes != {'DR321'} or not fiscal_equal(fiscal(old), fiscal(proposed))
+                            or old.get('references') != [move.e_invoice_credit_src]):
+                        raise UserError(_('DR321 receipt or fiscal source changed during verification.'))
+                    continue
                 if codes == {'DR315'} and isinstance(old, dict) and move.move_type == 'out_refund':
                     from .credit_precision import restore_prices
                     corrected = deepcopy(old)
