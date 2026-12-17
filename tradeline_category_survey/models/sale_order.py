@@ -91,7 +91,8 @@ class SaleOrder(models.Model):
         }
 
     def action_confirm(self):
-        if not self.env.context.get("survey_submitted"):
+
+        if not self.env.context.get("survey_submitted") and not self.shopify_id :
             wizard_action = self._survey_wizard_action()
             if wizard_action:
                 return wizard_action
