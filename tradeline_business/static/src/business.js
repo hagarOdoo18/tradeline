@@ -6,11 +6,13 @@ import { download } from "@web/core/network/download";
 import { visuals, groups, opportunity } from "./insights";
 import { registry } from "@web/core/registry";
 import { useService } from "@web/core/utils/hooks";
-import { dimensions, prepare, rank, orderRows } from "./rankings";
+import { periodControls, periodState, comparisonDates } from "./periods";
+import { dimensions, prepare, rank, orderRows, attachPrior, priorKey } from "./rankings";
 
 const defaults = () => ({
+    asc: false, secondary: "", secondaryAsc: false, groupBy: "", groupMetric: "net", groupAsc: false,
     dimension: "company", metric: "net", pins: {}, source: "", query: "",
-    origin: "confirmed", flag: "", segment: "", differences: false,
+    excludeSuppliers: false, flag: "", segment: "", differences: false,
 });
 
 // Keep one short-lived snapshot for invoice drill-downs in this tab.
@@ -56,14 +58,16 @@ class Business extends Component {
         this.opportunity = opportunity;
         this.compact = new Intl.NumberFormat("en", {notation:"compact", maximumFractionDigits:1});
         this.tabs = Object.entries(dimensions);
+        this.primaryTabs = ["company", "rep", "industry", "family", "product", "invoice"];
+        this.productGroups = {family:"Family", category:"Category", rep:"Sales rep", industry:"Industry", branch:"Branch"};
         this.panelKeys = ["rep", "industry"];
         this.panelNames = dimensions;
         this.metrics = {net: "Net sales", breadth: "Industries reached", accounts: "Accounts",
-            count: "Invoices", units: "Net quantity", credits: "Credits", last: "Latest purchase"};
-        this.s = useState({start: "2025-01-01", end: this.today, busy: true, failure: false, input: "", f: defaults(),
+            count: "Invoices", units: "Net quantity", credits: "Credits", last: "Last sale", label: "Name", share: "Market share"};
+        this.s = useState({...periodState(this.today), opportunities: false, member: 0, start: "2025-01-01", end: this.today, busy: true, failure: false, input: "", f: defaults(),
             editor: "", choices: [], selection: "", saving: false,
             history: [], stacked: true, sorts: {rep: "breadth", industry: "net"}, limits: {rep: 8, industry: 8},
-            charts: true, checks: false, filters: false, exporting: false, page: 0, expanded: "", help: false, revision: 0});
+            charts: false, checks: false, filters: false, exporting: false, page: 0, pageSize: 25, collapsed: [], advanced: false, expanded: "", help: false, revision: 0});
         // Odoo may set up the next client action before unmounting the old one.
         if (activeDashboard && currentStep()?.id === activeDashboard.trailId) {
             activeDashboard.rememberDrill();
@@ -103,12 +107,12 @@ class Business extends Component {
 
     rememberDrill() {
         if (this.s.saving || this.s.busy || this.s.failure || !this.root.el) return;
-        const {f, page, stacked, sorts, limits, charts, filters, checks, expanded, history} = this.s;
+        const {f, page, pageSize, collapsed, advanced, stacked, sorts, limits, charts, filters, checks, expanded, history, opportunities, calendar, year, quarter, compare, compareFrom, compareTo} = this.s;
         lastDrill = {
             trail: this.trail, step: this.step, trailId: this.trailId,
-            data: this.data, dates: this.dates, loaded: this.loaded,
+            data: this.data, dates: this.dates, prior: this.prior, priorDates: this.priorDates, loaded: this.loaded,
             scope: this.scope, scroll: this.root.el.scrollTop,
-            view: JSON.parse(JSON.stringify({f, page, stacked, sorts, limits, charts, filters, checks, expanded, history})),
+            view: JSON.parse(JSON.stringify({f, page, pageSize, collapsed, advanced, stacked, sorts, limits, charts, filters, checks, expanded, history, opportunities, calendar, year, quarter, compare, compareFrom, compareTo})),
         };
         clearTimeout(expiry);
         expiry = setTimeout(() => { lastDrill = null; }, Math.max(0, this.loaded + (this.data.asOf ? 900000 : 300000) - Date.now()));
@@ -126,7 +130,7 @@ class Business extends Component {
             if (Date.now() - previous.loaded < (previous.data.asOf ? 900000 : 300000)) {
                 try {
                     if (await this.orm.call("tradeline.business.dashboard", "can_resume", [previous.data.scope])) {
-                        this.applyData(previous.data, previous.dates, previous.loaded);
+                        this.applyData(previous.data, previous.dates, previous.loaded, previous.prior, previous.priorDates);
                         if (route?.id === previous.trailId || (!route && previous.trail.length)) {
                             this.trail = previous.trail;
                             this.step = previous.step;
@@ -158,7 +162,19 @@ class Business extends Component {
         await this.refresh(true);
     }
 
-    applyData(data, dates, loaded) {
+    applyData(data, dates, loaded, prior = null, priorDates = null) {
+        this.prior = prior;
+        this.priorDates = priorDates;
+        this.priorProfiles = prior && prepare(prior);
+        if (prior) {
+            // The supplier flag belongs to the whole tax identity in both periods.
+            for (const [key, customer] of Object.entries(data.customers)) {
+                const previous = prior.customers[key];
+                if (previous && (previous.supplier || customer.supplier)) {
+                    previous.supplier = customer.supplier = true;
+                }
+            }
+        }
         this.profiles = prepare(data);
         this.data = data;
         this.dates = dates;
@@ -168,17 +184,15 @@ class Business extends Component {
         this.s.revision++;
     }
 
-    selectedPeriod(months) {
-        const now = luxon.DateTime.fromISO(this.today);
-        const start = months ? now.startOf("month").minus({months: months - 1}).toISODate() : "2025-01-01";
-        return this.dates[0] === start && this.dates[1] === this.today;
+    get comparing() {
+        return Boolean(this.prior && !this.prior.incomplete && !this.data.incomplete);
     }
 
-    period(months) {
-        const now = luxon.DateTime.fromISO(this.today);
-        this.s.start = months ? now.startOf("month").minus({months: months - 1}).toISODate() : "2025-01-01";
-        this.s.end = this.today;
-        return this.refresh(months === 0);
+    comparisonText(current, prior) {
+        const diff = current - prior;
+        const sign = diff > 0 ? "+" : "";
+        const percent = prior > 0 ? sign + (100 * diff / prior).toFixed(1) + "% · " : "";
+        return percent + sign + this.money(diff) + " vs prior";
     }
 
     search(ev) {
@@ -192,11 +206,13 @@ class Business extends Component {
 
     async refresh(opening = false) {
         const s = this.s;
-        if (s.busy) return;
+        const priorDates = comparisonDates(s, this.today);
+        if (s.busy || (s.compare && !priorDates)) return;
         s.busy = true;
         s.failure = false;
         try {
             const dates = [s.start, s.end];
+            if (priorDates) opening = false;
             const method = opening === true ? "open_report" : "report";
             const packed = opening === true && typeof DecompressionStream === "function";
             let data = await this.orm.call("tradeline.business.dashboard", method,
@@ -212,11 +228,16 @@ class Business extends Component {
                 data = raw;
             }
             const loaded = data.asOf ? luxon.DateTime.fromSQL(data.asOf, {zone:"utc"}).toMillis() : Date.now();
+            const prior = priorDates && await this.orm.call("tradeline.business.dashboard", "report", priorDates);
+            if (prior && (JSON.stringify(prior.scope) !== JSON.stringify(data.scope) ||
+                          prior.currency !== data.currency || prior.digits !== data.digits)) {
+                throw new Error("Company access changed between periods");
+            }
             if (this.dates && this.dates.join() !== dates.join()) {
                 delete s.f.pins.month;
                 delete s.f.pins.day;
             }
-            this.applyData(data, dates, loaded);
+            this.applyData(data, dates, loaded, prior, priorDates);
             s.resumed = Boolean(data.asOf);
             this.trailId = crypto.randomUUID();
             this.step = 0;
@@ -230,10 +251,26 @@ class Business extends Component {
         }
     }
 
+    rankSelection(filters, stacked = false) {
+        const current = rank(this.data, this.profiles, filters, stacked);
+        let baseline = null;
+        if (this.comparing) {
+            const pins = {...filters.pins};
+            for (const dim of ["day", "month"]) {
+                if (pins[dim]) pins[dim] = priorKey(dim, pins[dim], this.dates, this.priorDates);
+            }
+            baseline = rank(this.prior, this.priorProfiles, {...filters, pins}, stacked);
+            attachPrior(current, baseline, filters.dimension, this.dates, this.priorDates);
+        }
+        return {current, baseline};
+    }
+
     get report() {
         const signature = JSON.stringify([this.s.revision, this.s.f, this.s.stacked]);
         if (signature !== this.signature) {
-            this.cached = rank(this.data, this.profiles, this.s.f, this.s.stacked);
+            const result = this.rankSelection(this.s.f, this.s.stacked);
+            this.cached = result.current;
+            this.baseline = result.baseline;
             this.panelSorts = {};
             this.s.highlight = null;
             this.chart = visuals(this.cached, this.dates, this.data.digits, this.s.f.source, this.s.f.pins, this.today);
@@ -291,8 +328,8 @@ class Business extends Component {
         this.s.f = defaults();
         this.s.stacked = true;
         this.s.sorts = {rep: "breadth", industry: "net"};
-        this.s.charts = true;
-        this.s.filters = this.s.checks = false;
+        this.s.charts = false;
+        this.s.filters = this.s.checks = this.s.advanced = this.s.opportunities = false;
         this.changed();
     }
 
@@ -300,6 +337,7 @@ class Business extends Component {
         this.s.limits = {rep: 8, industry: 8};
         this.s.editor = "";
         this.s.page = 0;
+        this.s.collapsed = [];
         this.s.expanded = "";
     }
 
@@ -335,14 +373,14 @@ class Business extends Component {
     }
 
     captureView() {
-        const {f, page, stacked, sorts, limits, charts, filters, checks, expanded} = this.s;
+        const {f, page, pageSize, collapsed, advanced, stacked, sorts, limits, charts, filters, checks, expanded} = this.s;
         const root = this.root.el;
         const pins = this.pins;
         const label = pins.length ? pins[pins.length - 1].label : "";
         const title = (label ? label.slice(0, 32) + (label.length > 32 ? "…" : "") + " · " : "") +
             this.viewTitle + (page ? " · " + (page + 1) : "");
         return {title, view: JSON.parse(JSON.stringify({
-            f, page, stacked, sorts, limits, charts, filters, checks, expanded,
+            f, page, pageSize, collapsed, advanced, stacked, sorts, limits, charts, filters, checks, expanded,
         })), scroll: root.scrollTop, tables: [...root.querySelectorAll(".scroll")].map(el => [el.scrollLeft, el.scrollTop])};
     }
 
@@ -365,7 +403,7 @@ class Business extends Component {
         Object.assign(this.s, JSON.parse(JSON.stringify(view)), {
             input: view.f.query, editor: "", history: this.trail.slice(0, this.step).map(({title}) => ({title})),
         });
-        this.s.page = Math.min(view.page, Math.max(0, Math.ceil(this.report.rows.length / 30) - 1));
+        this.s.page = Math.min(view.page, this.tablePage.pages - 1);
         requestAnimationFrame(() => requestAnimationFrame(() => {
             this.root.el?.scrollTo(0, scroll);
             this.root.el?.querySelectorAll(".scroll").forEach((el, i) => el.scrollTo(...(tables[i] || [0, 0])));
@@ -405,6 +443,63 @@ class Business extends Component {
         this.saveView();
         this.s.f.differences = !this.s.f.differences;
         this.tab("invoice");
+    }
+
+    get sortMetrics() {
+        const options = {...this.metrics};
+        const dim = this.s.f.dimension;
+        if (dim === "company") Object.assign(options, {phones:"Net iPhones", orders:"iPhone orders"});
+        if (dim === "company" || dim === "invoice") delete options.accounts;
+        if (dim === "invoice") options.last = "Date";
+        if (dim !== "rep") delete options.breadth;
+        return options;
+    }
+
+    sortBy(field) {
+        const f = this.s.f;
+        f.asc = f.metric === field ? !f.asc : field === "label";
+        f.metric = field;
+        if (f.secondary === field) f.secondary = "";
+        this.changed();
+    }
+
+    get tablePage() {
+        const {page, pageSize, collapsed} = this.s;
+        const report = this.report;
+        let entries = report.rows;
+        // A collapsed group occupies one slot. Repeat subtotals across pages
+        // without including them in product counts or invoice reconciliation.
+        if (collapsed.length) {
+            const hidden = new Set(collapsed);
+            entries = [];
+            for (const row of report.rows) {
+                if (!hidden.has(row.groupKey)) entries.push(row);
+                else if (entries.at(-1) !== row.group) entries.push(row.group);
+            }
+        }
+        const pages = Math.max(1, Math.ceil(entries.length / pageSize));
+        const start = Math.min(page, pages - 1) * pageSize;
+        const rows = [];
+        let last;
+        for (const row of entries.slice(start, start + pageSize)) {
+            if (row.group && row.group !== last) rows.push(row.group);
+            last = row.group;
+            rows.push(row);
+        }
+        return {rows, pages};
+    }
+
+    toggleSubtotal(key) {
+        const hidden = this.s.collapsed;
+        if (hidden.includes(key)) hidden.splice(hidden.indexOf(key), 1);
+        else hidden.push(key);
+        this.s.page = Math.min(this.s.page, this.tablePage.pages - 1);
+    }
+
+    percent(value, signed = false) {
+        if (value == null) return "—";
+        const text = Math.abs(value) > 0 && Math.abs(value) < 0.05 ? "<0.1" : Math.abs(value).toFixed(1);
+        return (value < 0 ? "−" : signed && value > 0 ? "+" : "") + text + "%";
     }
 
     changePage(delta) {
@@ -479,7 +574,7 @@ class Business extends Component {
         const anchor = this.s.f.pins[key];
         clearTimeout(this.searchTimer);
         this.s.input = "";
-        this.s.f = defaults();
+        this.s.f = {...defaults(), excludeSuppliers: this.s.f.excludeSuppliers};
         if (!all) this.s.f.pins[key] = anchor;
         this.tab(all ? key : key === "rep" ? "industry" : "company");
     }
@@ -505,13 +600,13 @@ class Business extends Component {
         } else {
             if (["research", "Identity needed", "More evidence"].includes(this.s.f.flag)) this.s.f.flag = "";
             this.tab(key);
+            if (key === "product" && !this.s.f.pins.family) this.s.f.groupBy = "family";
         }
     }
 
     tab(key) {
         this.s.stacked = key === "overview";
         if (this.s.stacked) key = "company";
-        if (this.s.stacked) this.s.charts = true;
         requestAnimationFrame(() => {
             const el = this.board.el;
             if (el) el.scrollIntoView({block:"start"});
@@ -519,8 +614,11 @@ class Business extends Component {
             const steps = el?.querySelector(".steps");
             if (steps) steps.scrollLeft = steps.scrollWidth;
         });
-        this.s.f.dimension = key;
-        this.s.f.metric = this.s.sorts[key] || (key === "invoice" ? "last" : "net");
+        Object.assign(this.s.f, {
+            dimension:key, metric:this.s.sorts[key] || (key === "invoice" ? "last" : "net"),
+            asc:false, secondary:"", secondaryAsc:false, groupBy:"", groupMetric:"net", groupAsc:false,
+        });
+        this.s.advanced = false;
         this.changed();
     }
 
@@ -528,7 +626,8 @@ class Business extends Component {
         const dim = this.s.f.dimension;
         if (dim === "invoice") return this.open(row.doc);
         this.saveView();
-        this.s.f.pins[dim] = row.key;
+        if (row.group) this.s.f.pins[this.s.f.groupBy] = row.groupKey;
+        this.s.f.pins[row.subtotal ? this.s.f.groupBy : dim] = row.key;
         this.tab(next || (["family", "category", "company"].includes(dim) ? "product" :
             ["product", "day"].includes(dim) ? "invoice" : dim === "month" ? "day" : dim === "rep" ? "industry" : dim === "industry" ? "company" : "family"));
     }
@@ -542,6 +641,7 @@ class Business extends Component {
     expand(row) {
         const s = this.s;
         s.editor = "";
+        s.member = 0;
         s.expanded = s.expanded === row.key ? "" : row.key;
     }
 
@@ -549,14 +649,19 @@ class Business extends Component {
         return c.comparison;
     }
 
+    reviewTarget(row) {
+        return row.customer.members?.[this.s.member] || row.customer.members?.[0] || row.customer;
+    }
+
     async editIndustry(row, quick = false) {
         const s = this.s;
-        const c = row.customer;
+        if (s.expanded !== row.key) s.member = 0;
+        const c = this.reviewTarget(row);
         const revision = s.revision;
         s.expanded = row.key;
         s.editor = "";
         const options = await this.orm.call("tradeline.business.dashboard", "review_choices", [c.partner]);
-        if (s.expanded !== row.key || s.revision !== revision) return;
+        if (s.expanded !== row.key || s.revision !== revision || this.reviewTarget(row) !== c) return;
         s.choices = options;
         const target = c.status === "Tentative" ? c.hints : c.industry;
         const proposed = options.find(o => o.name.toLowerCase() === target.toLowerCase());
@@ -567,7 +672,7 @@ class Business extends Component {
 
     confirmIndustry(row, sync = false) {
         const s = this.s;
-        const c = row.customer;
+        const c = this.reviewTarget(row);
         const selected = s.choices.find(choice => String(choice.id) === String(s.selection));
         if (!selected || s.saving || s.busy || (sync && !c.partner)) return;
         const tags = c.industryTags || [];
@@ -580,7 +685,7 @@ class Business extends Component {
         ].join("");
         this.dialog.add(ConfirmationDialog, {
             title: !sync ? "Save Tradeline classification?" : create ? "Create a contact tag and update Odoo?" : "Confirm Odoo industry tags?",
-            body: "Rank " + c.name + " under " + selected.name + " across all periods. " +
+            body: (sync ? "Update tags for " + c.name + ". Tradeline classification stays independent. " : "Rank " + c.name + " under " + selected.name + " across all periods. ") +
                 (sync ? changes + "Other tags, the legacy Industry field and invoices stay unchanged." : "The Odoo customer record stays unchanged."),
             confirmLabel: create ? "Create and update" : sync ? "Confirm tags" : "Save for Tradeline",
             confirm: async () => {
@@ -591,20 +696,22 @@ class Business extends Component {
                             [c.partner, selected.id, c.tagSnapshot, c.decision, c.name, sync, Boolean(create)])
                         : await this.orm.call("tradeline.business.dashboard", "review_archive",
                             [c.archiveInvoice, selected.id, c.decision, c.name]);
-                    if (!update?.audit || !this.data.customers[row.key]) {
+                    if (sync || this.prior || row.customer.members || !update?.audit || !this.data.customers[row.key]) {
                         await this.refresh();
+                        this.notify.add(s.failure ? "Saved. Refresh to reload the report." :
+                            c.name + (sync ? " · Odoo tags updated" : " · Tradeline classification saved"),
+                            {type: s.failure ? "warning" : "success"});
                         return;
                     }
                     const current = this.data.customers[row.key];
                     const oldIndustry = current.industry;
-                    const candidate = !current.types.includes("Business") && update.candidate;
-                    Object.assign(current, update, {research: "", candidate, company: !update.candidate, review: candidate || current.typeConflict || Boolean(c.partner && update.comparison !== "Match")});
+                    Object.assign(current, update, {research: ""});
                     for (const doc of this.data.docs) {
                         if (doc.customer === row.key) doc.keys.industry = update.industry;
                     }
                     s.revision++;
                     s.editor = s.expanded = "";
-                    s.page = Math.min(s.page, Math.max(0, Math.ceil(this.report.rows.length / 30) - 1));
+                    s.page = Math.min(s.page, this.tablePage.pages - 1);
                     const moved = oldIndustry !== update.industry && s.f.pins.industry === oldIndustry;
                     this.notify.add(c.name + " · " + update.industry + " verified" +
                         (moved ? ". Moved outside the selected industry." : ""), {type:"success"});
@@ -639,12 +746,6 @@ class Business extends Component {
             res_model: "res.partner", res_id: c.partner, views: [[false, "form"]]});
     }
 
-    companySource(c) {
-        if (c.company) return c.archived ? "Odoo + archive" : "Odoo company";
-        if (c.archived) return "Archive company";
-        return c.saved ? "Individual with industry" : "Name only";
-    }
-
     money(n) {
         return this.format.format(n);
     }
@@ -657,21 +758,25 @@ class Business extends Component {
             const f = s.f;
             const report = this.report;
             const rows = dimension => dimension === f.dimension ? report.rows : report.boards[dimension] ||
-                rank(this.data, this.profiles, {...f, dimension, metric: dimension === "rep" ? "breadth" : "net"}).rows;
+                this.rankSelection({...f, dimension, metric: dimension === "rep" ? "breadth" : "net",
+                    asc:false, secondary:"", groupBy:""}).current.rows;
+            const performance = r => [r.share, r.prior ?? null, r.change ?? null];
             const summary = r => [r.rank, r.label, r.net, r.count, r.credits, r.units, r.accounts,
-                r.breadth, r.top, r.last || "", r.leadingRep];
+                r.breadth, r.top, r.last || "", r.leadingRep, ...performance(r)];
             const chart = this.chart;
             const scope = [dimensions[f.dimension], this.metrics[f.metric] || (f.metric === "orders" ? "iPhone orders" : "Net iPhones"),
                 this.segmentLabel || "All purchases",
-                ({confirmed:"Business invoices with company fallback for missing types",possible:"Possible businesses",current:"Odoo companies",archive:"Archive companies",all:"Including possible businesses"})[f.origin],
+                f.excludeSuppliers ? "Suppliers excluded" : "Suppliers included",
+                f.groupBy && "Grouped by " + this.productGroups[f.groupBy],
+                this.comparing && "Prior sales " + this.priorDates.join(" to "),
                 f.source, f.flag, f.query, f.differences ? "Reconciliation differences" : "",
                 ...this.pins.map(p => dimensions[p.key] + " / " + p.label)].filter(Boolean).join(" · ");
             const payload = {
-                company:this.data.company, currency:this.data.currency, digits:this.data.digits,
+                version:2, company:this.data.company, currency:this.data.currency, digits:this.data.digits,
                 period:this.dates.join(" to "), scope, notes:[...this.data.notes, this.data.asOf ? "Snapshot " + this.data.asOf + " UTC" : ""].join(" ").trim(),
                 metrics:[report.total.net, report.total.accounts, report.total.count,
                     report.total.credits, this.data.incomplete ? "Paused" : report.leads, report.reviews],
-                ranking:report.rows.map(r => [...summary(r), r.phones ?? "", r.orders ?? ""]),
+                ranking:report.rows.map(r => [...summary(r), r.phones ?? "", r.orders ?? "", r.groupKey ?? "", r.group?.net ?? ""]),
                 reps:rows("rep").map(summary),
                 months:chart.periods.map(m => [m.key, m.value]),
                 families:chart.families.map(r => [r.key, r.value]),
@@ -681,14 +786,14 @@ class Business extends Component {
                     const c = r.customer, p = this.profiles.get(r.key);
                     return [r.label, c.industry, r.net, r.leadingRep, opportunity(p),
                         p.qty.iPhone || 0, p.phoneOrders.size, p.lastPhone, [...p.bought].join(", "),
-                        this.companySource(c), c.saved, c.hints, c.status, c.evidence, r.key,
-                        c.audit?.by || "", c.audit?.date || "", c.audit?.previous || "", c.audit?.chosen || "", c.origin, c.comparison, c.types.join(", "), c.typeConflict ? "Review" : "", c.reference || "", c.confidence || "", (c.tags || []).join(" | ")];
+                        c.saved, c.hints, c.status, c.evidence, r.key,
+                        c.audit?.by || "", c.audit?.date || "", c.audit?.previous || "", c.audit?.chosen || "", c.origin, c.comparison, c.reference || "", c.confidence || "", (c.tags || []).join(" | "), ...performance(r)];
                 }),
                 lines:rows("invoice").flatMap(r => r.items.map(i => [
                     r.doc.date, r.label, r.doc.source, r.doc.refund ? "Credit" : "Invoice",
                     r.customer.name, r.customer.industry, r.doc.keys.rep, r.doc.branch,
                     i.product, i.sku, i.family, i.raw, i.category, i.basis, i.qty, i.net,
-                    r.doc.id, i.line, r.doc.customer, r.doc.customerType])),
+                    r.doc.id, i.line, r.doc.customer])),
             };
             await download({url:"/tradeline_business/excel",
                 data:{snapshot:new Blob([JSON.stringify(payload)], {type:"application/json"})}});
@@ -701,16 +806,20 @@ class Business extends Component {
         const dim = this.s.f.dimension;
         const records = [["Rank", dimensions[dim], "Net " + this.data.currency, "Invoices",
             "Credits", "Net quantity", "Accounts", "Industries", "Leading family", "Latest purchase",
-            "Company flag", "Odoo industry (tags)", "Suggested industry", "Status", "Customer ID",
-            "Invoice source", "Invoice ID", "Leading rep by net sales", "Start", "End", "Tradeline industry", "Classified by", "Comparison", "Invoice customer type", "Public source", "Confidence", "Evidence", "Odoo tags"]];
+            "Odoo industry (tags)", "Suggested industry", "Status", "Customer ID",
+            "Invoice source", "Invoice ID", "Leading rep by net sales", "Start", "End", "Tradeline industry", "Classified by", "Tag comparison", "Public source", "Confidence", "Evidence", "Odoo tags",
+            "Market share (%)", "Group", "Group net sales", "Suppliers excluded"]];
+        if (this.comparing && dim !== "invoice") records[0].push("Prior sales", "Change (%)", "Prior start", "Prior end");
         if (dim === "invoice") records[0].push("Rep source", "Unverified archive salesperson");
         if (dim === "product") records[0].push("SKU", "Categories", "Net sales per net unit");
         for (const r of this.report.rows) {
             const c = ["company", "invoice"].includes(dim) ? r.customer : null;
             const doc = dim === "invoice" ? r.doc : null;
             records.push([r.rank, r.label, r.net, r.count, r.credits, r.units, r.accounts, r.breadth,
-                r.top, r.last, c && this.companySource(c), c?.saved, c?.hints, c?.status,
-                c && r.doc.customer, doc?.source, doc?.id, doc?.keys.rep || r.leadingRep, ...this.dates, c?.industry, c?.origin, c?.comparison, doc?.customerType || c?.types.join(", "), c?.reference, c?.confidence, c?.evidence, c?.tags?.join(" | ")]);
+                r.top, r.last, c?.saved, c?.hints, c?.status,
+                c && r.doc.customer, doc?.source, doc?.id, doc?.keys.rep || r.leadingRep, ...this.dates, c?.industry, c?.origin, c?.comparison, c?.reference, c?.confidence, c?.evidence, c?.tags?.join(" | "),
+                r.share, r.groupKey, r.group?.net, this.s.f.excludeSuppliers ? "Yes" : "No"]);
+            if (this.comparing && !doc) records.at(-1).push(r.prior, r.change, ...this.priorDates);
             if (doc) records[records.length - 1].push(doc.repSource, doc.repHint);
             if (dim === "product") records[records.length - 1].push(r.sku, [...r.categories].join(" | "),
                 r.units > 0 ? (r.net / r.units).toFixed(this.data.digits) : "");
@@ -728,4 +837,5 @@ class Business extends Component {
         setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     }
 }
+Object.assign(Business.prototype, periodControls);
 registry.category("actions").add("tradeline_business.dashboard", Business);

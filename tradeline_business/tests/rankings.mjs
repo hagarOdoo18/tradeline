@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { prepare, rank } from "../static/src/rankings.js";
+import { prepare, rank, attachPrior, priorKey } from "../static/src/rankings.js";
 
 const customers = {};
 const docs = [];
@@ -68,16 +68,26 @@ customers.phone.comparison = "Different";
 docs[0].business = false;
 docs[1].business = true;
 const mixedTypes = prepare(data);
-const scoped = (origin, flag) => rank(data, mixedTypes, {dimension:"company", metric:"net", pins:{}, query:"", origin, flag});
-assert.equal(scoped("confirmed","Different").total.net,-10.01);
-assert.equal(scoped("possible","type").total.net,30.01);
-assert.equal(scoped("all","type").total.net,20);
-assert.equal(mixedTypes.get("phone").only,false);
-assert.equal(mixedTypes.get("phone").mac,false);
+assert.equal(run({flag:"Different"}).total.net,20);
+assert.equal(mixedTypes.get("phone").only,true);
+assert.equal(mixedTypes.get("phone").mac,true);
+customers.mixed.supplier = true;
+const clean = rank(data, mixedTypes, {dimension:"company", pins:{}, query:"", metric:"net", excludeSuppliers:true}, true);
+assert.equal(clean.total.net, 42);
+assert.equal(clean.total.accounts, 4);
+assert.equal(clean.segments.mac, 2);
+assert.equal(clean.trend.get("2026-02"),4200);
+assert.equal(clean.trend.has("2025-12"),false);
+for (const rows of [clean.rows, clean.boards.rep, clean.boards.industry]) {
+    assert.equal(rows.reduce((sum,r)=>sum+r.share,0).toFixed(4),"100.0000");
+}
+assert.equal(run({query:"returned"}).rows[0].share,null);
+assert.equal(run({dimension:"invoice", query:"INV1"}).rows[0].share,null);
+assert.ok(run({dimension:"invoice"}).rows.some(r => r.share < 0));
 
 const {orderRows} = await import("../static/src/rankings.js");
 customers.phone.reference = "https://example.org";
-for (const scope of [{}, {source:"Archive"}, {flag:"source"}, {pins:{family:"iPhone"}}, {query:"mixed"}, {origin:"confirmed"}]) {
+for (const scope of [{}, {source:"Archive"}, {flag:"source"}, {pins:{family:"iPhone"}}, {query:"mixed"}, {excludeSuppliers:true}]) {
     const f = {dimension:"company", metric:"net", pins:{}, query:"", ...scope};
     const result = rank(data, mixedTypes, f, true);
     for (const dimension of ["rep","industry"]) {
@@ -148,3 +158,34 @@ assert.equal(visuals(run({}),["2025-12-01","2026-02-01"],2,"").periodKey,"month"
 const one = visuals(run({}),["2026-02-01","2026-02-01"],2,"");
 assert.equal(one.periods[0].x,250);
 console.log("Day drill-down, zero days, month scope, partial day and cross-year periods passed.");
+
+
+const grouped = opts => rank(variants, variantProfiles, {dimension:"product", pins:{}, query:"", metric:"net", groupBy:"family", ...opts});
+const familyView = grouped({});
+assert.equal(familyView.subtotals[0].key, "iPhone");
+assert.equal(familyView.subtotals[0].productCount,3);
+assert.equal(familyView.subtotals[0].credits,2);
+assert.equal(familyView.subtotals[0].net,phones.net);
+for (const groupBy of ["family","rep","industry","category","branch"]) {
+    const {subtotals,rows,total} = grouped({groupBy,groupMetric:"label",groupAsc:true});
+    assert.equal(subtotals.reduce((sum,r)=>sum+r.cents,0),total.cents);
+    assert.equal(rows.reduce((sum,r)=>sum+r.cents,0),total.cents);
+    for (const parent of subtotals) {
+        const children = rows.filter(row=>row.group === parent);
+        assert.equal(children.length,parent.productCount);
+        assert.equal(children.reduce((sum,r)=>sum+r.cents,0),parent.cents);
+        assert.ok(children.every(row=>row.groupKey === parent.key));
+    }
+}
+const latest = run({metric:"last",asc:true,secondary:"label",secondaryAsc:true});
+assert.deepEqual(latest.rows.map(r=>r.key),["bundle","mixed","phone","returned","unclear"]);
+assert.equal(run({dimension:"invoice",metric:"last",asc:true}).rows[0].doc.date,"2025-12-31");
+assert.equal(run({dimension:"company",metric:"net",asc:true}).rows.at(-1).width,100);
+const compare = attachPrior(grouped({}),grouped({source:"Odoo"}),"product");
+assert.equal(compare.total.prior,52);
+assert.equal(compare.subtotals.find(r=>r.key==="Mac").change,null);
+assert.equal(compare.rows.find(r=>r.sku==="A1").change,0);
+const currentDates = ["2026-01-01","2026-03-30"], priorDates = ["2025-10-01","2025-12-28"];
+assert.equal(priorKey("month","2026-03",currentDates,priorDates),"2025-12");
+assert.equal(priorKey("day","2026-02-01",currentDates,priorDates),"2025-11-01");
+console.log("Supplier filter, shares, subtotals, comparisons and multi-column sorting passed.");

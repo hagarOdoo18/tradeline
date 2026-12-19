@@ -13,7 +13,8 @@ class BusinessReportTest(TransactionCase):
     def test_sources(self):
         self.env.company.name = "Tradeline QA"
         customer = self.env["res.partner"].create({"name": "River School", "is_company": True})
-        product = self.env["product.product"].create({"name": "iPhone 16", "type": "consu"})
+        vendor = self.env["res.partner"].create({"name": "ABM"})
+        product = self.env["product.product"].create({"name": "iPhone 16", "type": "consu", "vendor_id": vendor.id})
         archive = self.env["legacy.invoice"]
         for i, (kind, state) in enumerate([
             ("out_invoice", "paid"), ("out_refund", "open"), ("out_invoice", "cancel"),
@@ -45,7 +46,7 @@ class BusinessReportTest(TransactionCase):
         docs = [doc for doc in result["docs"] if doc["customer"] == key]
         self.assertEqual(result["customers"][key]["industry"], "Education")
         self.assertEqual(sorted(doc["net"] for doc in docs), [-20, -10, 100, 200])
-        self.assertTrue(all(doc["customerType"] == "Business" and doc["business"] for doc in docs))
+        self.assertTrue(all(doc["items"][0]["vendor"] == "ABM" for doc in docs))
         self.assertFalse(any(doc["mismatch"] for doc in docs))
         self.assertEqual(sum(item["net"] for doc in docs for item in doc["items"]), 270)
 
@@ -63,12 +64,9 @@ class BusinessReportTest(TransactionCase):
         result = self.service.report("2025-12-01", "2025-12-31")
         key = "legacy:qa:555"
         account = result["customers"][key]
-        self.assertTrue(account["candidate"])
         self.assertTrue(account["partial"])
         docs = [d for d in result["docs"] if d["customer"] == key]
         self.assertEqual(len(docs), 1)
-        self.assertEqual(docs[0]["customerType"], "Individual")
-        self.assertFalse(docs[0]["business"])
         self.assertTrue(docs[0]["mismatch"])
         self.assertEqual(docs[0]["items"][0]["net"], 123)
 
@@ -78,7 +76,7 @@ class BusinessReportTest(TransactionCase):
         doc = self.env["legacy.invoice"].create({
             "source_db": "qa", "source_id": 654, "source_partner_id": 765,
             "source_team_name": self.admin.branch_ids[:1].name if "branch_ids" in self.admin._fields else False,
-            "source_partner_name": "Unnamed QA", "source_partner_type": "company",
+            "source_partner_name": "Unnamed QA LLC", "source_partner_type": "company",
             "invoice_date": "2025-12-15", "amount_untaxed": 123,
             "state": "open", "invoice_type": "out_invoice",
         })
@@ -95,7 +93,7 @@ class BusinessReportTest(TransactionCase):
         with self.assertRaises(ValidationError):
             self.service.review_archive(*args)
 
-    def test_billing_contact_and_parent_disagree(self):
+    def test_billing_contact_uses_parent_evidence(self):
         self.env.company.name = "Tradeline QA"
         parent = self.env["res.partner"].create({"name": "Hill Bank", "is_company": True})
         child = self.env["res.partner"].create({"name": "Buyer", "parent_id": parent.id})
@@ -108,9 +106,84 @@ class BusinessReportTest(TransactionCase):
         move.action_post()
         result = self.service.report("2026-01-01", "2026-01-31")
         doc = next(d for d in result["docs"] if d["id"] == move.id)
-        self.assertEqual(doc["customerType"], "Individual")
-        self.assertFalse(doc["business"])
-        self.assertTrue(result["customers"][doc["customer"]]["typeConflict"])
+        self.assertEqual(doc["customer"], f"p{parent.id}")
+        self.assertNotIn("customerType", doc)
+
+    def test_tagged_person_untaxed_abm_lines_and_credits(self):
+        tag = self.env["res.partner.category"].create({"name": "Telecom"})
+        partner = self.env["res.partner"].create({"name": "Nile QA", "category_id": [Command.link(tag.id)]})
+        vendor = self.env["res.partner"].create({"name": "ABM"})
+        abm, other, cable = self.env["product.product"].create([
+            {"name": "MacBook Air", "vendor_id": vendor.id}, {"name": "iPhone 16"}, {"name": "iPhone cable"},
+        ])
+        tax = self.env["account.tax"].create({"name": "Test 14%", "amount": 14, "amount_type": "percent",
+                                               "type_tax_use": "sale", "price_include_override": "tax_excluded"})
+        for kind in ["out_invoice", "out_refund"]:
+            move = self.env["account.move"].create({
+                "move_type": kind, "partner_id": partner.id, "invoice_date": "2026-01-04",
+                "invoice_line_ids": [Command.create({
+                    "product_id": product.id, "price_unit": price, "quantity": 1, "tax_ids": [Command.set(tax.ids)],
+                }) for product, price in [(abm, 100), (other, 80), (cable, 20)]],
+            })
+            self.assertEqual(move.amount_total, 228)
+            move.action_post()
+        result = self.service.report("2026-01-04", "2026-01-04")
+        key = f"p{partner.id}"
+        self.assertEqual(result["customers"][key]["comparison"], "Tag only")
+        docs = [doc for doc in result["docs"] if doc["customer"] == key]
+        self.assertEqual(sorted(sum(i["net"] for i in d["items"]) for d in docs), [-120, 120])
+        self.assertTrue(all(d["excludedLines"] == 1 and not d["mismatch"] for d in docs))
+
+    def test_combined_tags_require_independent_evidence(self):
+        from ..dashboard import consolidate
+        from ..industry import supplier_tag
+        self.assertTrue(all(supplier_tag(s) for s in ("Supplier (B2B)", "Suppliers", "Reseller", "الموردين")))
+        self.assertFalse(supplier_tag("Systems integrator"))
+        customers = {
+            str(i): dict(taxKeys={"same"}, partner=i, name=str(i), tags=["Retail"], aliases=[],
+                         industry="Retail", status="Tagged", supplier=False, partial=False, decision=0, review=True)
+            for i in [1, 2]
+        }
+        group = consolidate(customers, [])["same"]
+        self.assertEqual(group["comparison"], "Tag only")
+
+    def test_scope_tax_tags_and_mixed_devices(self):
+        from ..dashboard import tax_key
+        self.env.company.name = "Tradeline QA"
+        tags = self.env["res.partner.category"]
+        supplier = tags.create({"name": "Suppliers"})
+        child = tags.create({"name": "Channel", "parent_id": supplier.id})
+        tech = tags.create({"name": "Telecom"})
+        contacts = self.env["res.partner"].create([
+            {"name": "Vodafone Egypt", "vat": "123456789", "category_id": [Command.set([tech.id])]},
+            {"name": "Vodafone مصر", "vat": "123456789", "category_id": [Command.set([child.id])]},
+        ])
+        self.assertFalse(tax_key("000000000"))
+        self.assertFalse(tax_key(None))
+        key = tax_key("EG ١٢٣-٤٥٦-٧٨٩")
+        self.assertEqual(key, tax_key("123456789"))
+        for i, partner in enumerate(contacts, 810):
+            doc = self.env["legacy.invoice"].create({
+                "source_db": "qa", "source_id": i, "partner_id": partner.id,
+                "source_team_name": self.admin.branch_ids[:1].name if "branch_ids" in self.admin._fields else False,
+                "source_partner_name": partner.name, "source_partner_type": "person",
+                "invoice_date": "2025-12-10", "amount_untaxed": 160,
+                "state": "open", "invoice_type": "out_invoice",
+            })
+            for j, (vendor, amount) in enumerate([(" abm ", 100), ("Other", 40), (False, 20)]):
+                self.env["legacy.invoice.line"].create({
+                    "invoice_id": doc.id, "source_id": i * 10 + j, "source_family_name": "iPhone",
+                    "source_vendor_name": vendor, "quantity": 1, "price_subtotal": amount,
+                })
+        report = self.service.report("2025-12-10", "2025-12-10")
+        group = report["customers"][key]
+        self.assertEqual({c["partner"] for c in group["members"]}, set(contacts.ids))
+        self.assertTrue(group["supplier"])
+        self.assertEqual(group["saved"], "Technology")
+        docs = [d for d in report["docs"] if d["customer"] == key]
+        self.assertEqual(len(docs), 2)
+        self.assertTrue(all(d["excludedLines"] == 2 and not d["mismatch"] for d in docs))
+        self.assertEqual(sum(item["net"] for d in docs for item in d["items"]), 200)
 
     def test_create_sector_needs_explicit_confirmation(self):
         from odoo.exceptions import ValidationError
@@ -121,7 +194,7 @@ class BusinessReportTest(TransactionCase):
         with self.assertRaises(ValidationError):
             self.service.review_industry(*args)
         result = self.service.review_industry(*args, create_sector=True)
-        self.assertEqual(result["comparison"], "Match")
+        self.assertNotEqual(result["status"], "Verified")
         self.assertEqual(partner.category_id.name, "Business services")
         self.assertFalse(partner.industry_id)
 
@@ -148,7 +221,8 @@ class BusinessReportTest(TransactionCase):
         result = service.review_industry(partner.id, "local:Retail", snapshot, local["decision"],
                                          partner.name, True, True)
         self.assertEqual(result["status"], "Verified")
-        self.assertEqual(result["comparison"], "Match")
+        self.assertEqual(result["industry"], "Education")
+        self.assertEqual(result["comparison"], "Different")
         self.assertEqual(result["saved"], "Retail")
         self.assertEqual(partner.industry_id.name, "Education")
         self.assertIn(other, partner.category_id)
@@ -245,10 +319,10 @@ class BusinessReportTest(TransactionCase):
     def test_digest_totals(self):
         from datetime import date
         from ..digest import summaries
-        def doc(day, amount, business=True):
-            return dict(date="2026-03-" + day, business=business, refund=amount < 0,
+        def doc(day, amount):
+            return dict(date="2026-03-" + day, refund=amount < 0,
                         customer="x", rep="", branch="", items=[dict(net=amount, product="Air", sku="a", family="Mac")])
-        data = dict(docs=[doc("01", 20), doc("02", 15), doc("02", -5), doc("02", 130, False)],
+        data = dict(docs=[doc("01", 20), doc("02", 15), doc("02", -5)],
                     customers={"x": dict(name="Demo", industry="Technology")}, digits=2, currency="EGP", company="Demo")
         day, month = summaries(data, date(2026, 3, 2))
         self.assertEqual((day["total"], month["total"]), ("10.00", "30.00"))

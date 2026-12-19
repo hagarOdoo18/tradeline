@@ -12,10 +12,10 @@ from odoo.tools.misc import file_open
 
 
 def summaries(data, close):
-    """Use the same confirmed documents, signed line amounts and SKU keys as the dashboard."""
+    """Use the same documents, signed line amounts and SKU keys as the dashboard."""
     digits = data["digits"]
     factor = 10 ** digits
-    docs = [d for d in data["docs"] if d["business"]]
+    docs = data["docs"]
     def money(v):
         return f"{v / factor:,.{digits}f}"
     daily = defaultdict(int)
@@ -64,7 +64,8 @@ def summaries(data, close):
                 return data["customers"][k]["name"] if title == "Companies" else k
             top = sorted(groups[title].items(), key=lambda row: (-row[1], label(row[0]), str(row[0])))[:10]
             largest = max([1] + [abs(v) for _, v in top])
-            return title, [(label(k), money(v), round(abs(v) * 100 / largest), v < 0) for k, v in top]
+            return title, [(label(k), money(v), round(abs(v) * 100 / largest), v < 0,
+                            f"{v / total:.1%}" if total > 0 else "—") for k, v in top]
         yield dict(peak=peak_label, scope=scope, period=(start.strftime("%d %b – ") if start != close else "") + close.strftime("%d %b %Y"),
                    company=data["company"], currency=data["currency"], total=money(total), unassigned=money(missing),
                    count=sales, credits=credits, buyers=len(accounts), trend=trend, boards=[board(x) for x in groups])

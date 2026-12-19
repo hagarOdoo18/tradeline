@@ -32,3 +32,17 @@ def family_for(name, family, category):
     if matches:
         return next(iter(matches.items()))
     return family or "Unresolved", "Family" if family else "No device match"
+
+
+# Generic device labels can appear instead of Apple's family name in migrated data.
+DEVICE_LABEL = re.compile(
+    r"\b(?:devices?|laptops?|notebooks?|desktops?|tablets?|smartphones?|mobile phones?|"
+    r"smart ?watches?|apple tv|vision pro|homepod|macbook\w*|iphone\w*|ipad\w*)\b|"
+    r"موبايل|تابلت|لابتوب|لاب توب|ماك بوك", re.I)
+
+
+def requires_abm(bucket, basis, name, family, category):
+    if bucket == "Accessories / services":
+        return False
+    return (bucket in DEVICES or basis == "Conflicting device matches"
+            or any(DEVICE_LABEL.search(text) for text in (name, family, category)))

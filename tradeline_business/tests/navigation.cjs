@@ -9,7 +9,7 @@ w.HTMLElement.prototype.scrollTo=w.HTMLElement.prototype.scrollIntoView=()=>{};
 w.data={company:"Demo",currency:"EGP",digits:2,notes:[],customers:{a:{name:"Demo School",industry:"Education",aliases:[],tags:[],types:[],status:"Proposed",comparison:"Match"}},docs:[{business:true,id:1,date:"2026-02-01",number:"INV1",source:"Odoo",rep:"Test",customer:"a",net:5,items:[{family:"Mac",product:"Air",category:"Laptop",sku:"A1",net:5,qty:1}]}]};
 w.eval("const routerBus=new EventTarget(),router={current:{action:1}};window.addEventListener('popstate',()=>{routerBus.dispatchEvent(new Event('BEFORE_ROUTE_CHANGE'));router.skipLoad=false;});"+
 "const {Component,onMounted,onWillUnmount,onWillDestroy,useState,useRef}=owl;const useService=name=>name==='orm'?{call:async()=>data}:{currentCompany:{id:1},activeCompanyIds:[1]};"+
-["rankings","insights","business"].map(name=>read(path+name+".js").replace(/^import .*$/gm,"").replace(/^export /gm,"").replace(/^registry.category.*$/m,"window.B=Business;")).join("\n"));
+["rankings","insights","periods","business"].map(name=>read(path+name+".js").replace(/^import .*$/gm,"").replace(/^export /gm,"").replace(/^registry.category.*$/m,"window.B=Business;")).join("\n"));
 const settle=()=>new Promise(r=>w.requestAnimationFrame(()=>w.requestAnimationFrame(()=>w.requestAnimationFrame(r))));
 const find=(s)=>{const el=w.document.querySelector(s);assert.ok(el,s);return el};
 const click=async s=>{find(s).dispatchEvent(new w.MouseEvent("click",{bubbles:true}));await settle()};
@@ -28,6 +28,7 @@ w.history.back();await settle();assert.equal(vm.s.f.dimension,"product");
 w.history.forward();await settle();assert.equal(vm.s.f.dimension,"invoice");
 await click(".steps button");assert.ok(vm.s.stacked);
 console.log("Owl clicks, pin removal, Back twice, Forward and breadcrumb passed");
+await click(".reportTop button");
 for(const entry of [".sector",'.league table[aria-label="Industries"] td.title button']) {
     await click(entry);
     assert.equal(vm.s.f.pins.industry,"Education");
@@ -86,5 +87,24 @@ await click(".trailBack");
 assert.equal(vm.s.f.pins.day,undefined);
 assert.equal(w.document.querySelectorAll(".trend g").length,28);
 console.log("Daily chart, click to invoice and return passed");
+await click("nav button:nth-child(6)");
+assert.equal(vm.s.f.groupBy,"family");
+assert.ok(find(".familyTotal").textContent.includes("100.0%"));
+await click(".familyTotal button");
+assert.equal(w.document.querySelectorAll(".resultTable tbody tr").length,1);
+await click(".familyTotal button");
+assert.equal(w.document.querySelectorAll(".resultTable tbody tr").length,2);
+await click(".sortTools>button");
+assert.ok(find(".sortTools").textContent.includes("Then by"));
+await click(".supplierFilter input");
+assert.equal(vm.s.f.excludeSuppliers,true);
+vm.s.compare="custom"; vm.s.compareFrom="2025-02-01"; vm.s.compareTo="2025-02-28";
+await vm.refresh();await settle();
+assert.match(find(".comparisonBar").textContent,/2025-02-01/);
+assert.equal(vm.report.subtotals[0].change,0);
+await click(".resultTable tr:not(.familyTotal) td.title button");
+assert.equal(vm.s.f.pins.family,"Mac");
+assert.equal(vm.s.f.excludeSuppliers,true);
+console.log("Grouped products, advanced sorting, comparison and supplier scope passed");
 w.close()
 })().catch(e=>{console.error(e);w.close();process.exitCode=1});

@@ -346,7 +346,7 @@ def apply_tags(c):
     elif " | " in sector:
         c.update(comparison="Tag conflict", review=True)
     elif c["industry"] == "Unclassified":
-        if c.get("company") and not c.get("typeConflict") and not c.get("hints"):
+        if not c.get("hints"):
             c.update(industry=sector, hints=sector, research="", status="Tagged", origin="Odoo tag",
                      confidence="Low", comparison="Tag only", review=True,
                      evidence="Industry inferred from contact tags only. Confirm the business activity.")
@@ -355,5 +355,18 @@ def apply_tags(c):
     else:
         comparison = compare(c["industry"], sector)
         c.update(comparison=comparison, review=bool(
-            comparison != "Match" or c.get("candidate") or c.get("typeConflict")
+            comparison != "Match"
             or c["status"] == "Tentative" or c["origin"] in ("Broad activity", "Brand estimate")))
+
+
+def supplier_tag(name):
+    return bool(re.search(r"\b(?:suppliers?|resellers?|مورد|موردين|الموردين|الموردون)\b", normalize(name)))
+
+
+def business_tag(name):
+    return bool(supplier_tag(name) or re.search(r"\b(?:b2b|smb|corporate|business|enterprise)\b", normalize(name)))
+
+
+def researched(key, name):
+    digest = sha256((key + "\0" + normalize(name)).encode()).hexdigest()
+    return digest in ACCOUNT_RESEARCH or digest in REVIEW_NOTES or digest in IDENTITY_NEEDED
