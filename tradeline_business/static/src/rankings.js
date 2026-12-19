@@ -1,7 +1,7 @@
 /** @odoo-module **/
 
 export const dimensions = {
-    industry: "Industries", company: "Companies", rep: "Sales reps", family: "Families",
+    company: "Companies", rep: "Sales reps", industry: "Industries", family: "Families",
     product: "Products", category: "Categories", branch: "Branches", month: "Months", day: "Days",
     invoice: "Invoices",
 };
@@ -33,7 +33,7 @@ export function prepare(data) {
             invoice: doc.source + "-" + doc.id, branch: doc.branch || "Unassigned",
             month: doc.date.slice(0, 7), day: doc.date,
         };
-        profile.uncertain ||= Boolean(doc.mismatch || customer.partial || customer.typeConflict);
+        profile.uncertain ||= Boolean(doc.mismatch || customer.partial);
         for (const item of doc.items) {
             const family = item.family;
             if (!doc.refund && (item.qty > 0 || item.net > 0)) profile.bought.add(family);
@@ -61,7 +61,7 @@ export function prepare(data) {
 
 function bucket(key, label, doc, customer) {
     return {key, label, doc, customer, cents: 0, units: 0, count: 0, credits: 0,
-        proposed: new Set(), tentative: new Set(), tagged: new Set(), tagIssues: new Set(), approved: new Set(), sources: new Set(), matches: new Set(), missing: new Set(), typeIssues: new Set(), verified: new Set(), unknown: new Set(), saved: new Set(), suggested: new Set(), conflicts: new Set(),
+        proposed: new Set(), tentative: new Set(), tagged: new Set(), tagIssues: new Set(), approved: new Set(), sources: new Set(), matches: new Set(), missing: new Set(), verified: new Set(), unknown: new Set(), saved: new Set(), suggested: new Set(), conflicts: new Set(),
         industries: new Set(), companies: new Set(), mix: new Map(), reps: new Map(), last: "", items: []};
 }
 
@@ -93,7 +93,6 @@ function add(row, doc, item, factor, customer) {
         if (customer.status === "Tagged") row.tagged.add(doc.customer);
         if (customer.comparison === "Tag conflict") row.tagIssues.add(doc.customer);
         if (customer.comparison === "Missing in Odoo") row.missing.add(doc.customer);
-        if (customer.typeConflict) row.typeIssues.add(doc.customer);
         if (customer.industry === "Unclassified") row.unknown.add(doc.customer);
         if (customer.saved) row.saved.add(doc.customer);
         if (customer.industry !== "Unclassified" && !["Verified", "Approved", "Proposed", "Tentative", "Tagged"].includes(customer.status)) row.suggested.add(doc.customer);
@@ -101,7 +100,8 @@ function add(row, doc, item, factor, customer) {
     }
 }
 
-function finish(row, factor) {
+function finish(row, factor, denominator) {
+    row.share = denominator > 0 ? row.cents * 100 / denominator : null;
     row.net = row.cents / factor;
     row.breadth = row.industries.size;
     row.accounts = row.companies.size;
@@ -112,11 +112,12 @@ function finish(row, factor) {
 }
 
 export function rank(data, profiles, filters, stacked = false) {
-    const {dimension, pins, query, metric, segment, origin, source, flag, differences} = filters;
+    const {dimension, pins, query, metric, segment, excludeSuppliers, source, flag, differences} = filters;
     const factor = 10 ** data.digits;
     // Build all visible rankings during the same pass over filtered lines.
     const panels = stacked ? [["rep", new Map()], ["industry", new Map()]] : [];
-    const groups = new Map();
+    const groupBy = dimension === "product" && filters.groupBy;
+    const groups = new Map(), parents = new Map();
     const total = bucket();
     total.attribution = {archive:0, current:0, linked:0};
     if (pins.rep) total.repSources = new Map();
@@ -129,14 +130,9 @@ export function rank(data, profiles, filters, stacked = false) {
         const c = data.customers[doc.customer];
         const profile = profiles.get(doc.customer);
         if (differences && !doc.mismatch) continue;
-        const business = doc.business ?? !c.candidate;
-        if ((origin === "confirmed" && !business) ||
-            (origin === "possible" && business) ||
-            (origin === "current" && (!business || doc.source !== "Odoo")) ||
-            (origin === "archive" && (!business || doc.source !== "Archive")) ||
-            (source && doc.source !== source)) continue;
+        if ((excludeSuppliers && c.supplier) || (source && doc.source !== source)) continue;
         if (flag === "saved" ? !c.saved : flag === "review" ? !c.review : flag === "research" ? c.industry !== "Unclassified" :
-            flag === "source" ? !c.reference : flag === "type" ? !c.typeConflict : flag === "auto" ? c.industry === "Unclassified" || ["Verified", "Approved", "Proposed", "Tentative", "Tagged"].includes(c.status) :
+            flag === "source" ? !c.reference : flag === "auto" ? c.industry === "Unclassified" || ["Verified", "Approved", "Proposed", "Tentative", "Tagged"].includes(c.status) :
             flag && flag !== c.status && flag !== c.comparison && flag !== c.research) continue;
 
         if (tests.some(([key, value]) => key in doc.keys && doc.keys[key] !== value)) continue;
@@ -153,11 +149,23 @@ export function rank(data, profiles, filters, stacked = false) {
             trend.set(doc.keys.month, (trend.get(doc.keys.month) || 0) + cents);
             sectors.set(c.industry, (sectors.get(c.industry) || 0) + cents);
             const key = doc.keys[dimension] ?? item.keys[dimension];
-            if (!groups.has(key)) {
-                const label = dimension === "company" ? c.name : dimension === "invoice" ? doc.number : key;
-                groups.set(key, bucket(key, label, doc, c));
+            // A SKU can span several groups. Aggregate each group directly from lines
+            // so distinct invoices and customers are counted once in the subtotal.
+            let leaves = groups;
+            if (groupBy) {
+                const id = doc.keys[groupBy] ?? item.keys[groupBy];
+                if (!parents.has(id)) {
+                    parents.set(id, {...bucket(id, id, doc, c), subtotal:true, children:new Map()});
+                }
+                const parent = parents.get(id);
+                add(parent, doc, item, factor, c);
+                leaves = parent.children;
             }
-            const row = groups.get(key);
+            if (!leaves.has(key)) {
+                const label = dimension === "company" ? c.name : dimension === "invoice" ? doc.number : key;
+                leaves.set(key, bucket(key, label, doc, c));
+            }
+            const row = leaves.get(key);
             if (dimension === "family") {
                 (row.products ??= new Set()).add(item.keys.product);
             } else if (dimension === "product") {
@@ -183,39 +191,97 @@ export function rank(data, profiles, filters, stacked = false) {
             if (doc.mismatch) missing.add(doc.keys.invoice);
         }
     }
+    const complete = row => finish(row, factor, total.cents);
+    const subtotals = [...parents.values()].map(complete);
+    orderRows(subtotals, groupBy, filters.groupMetric || "net", {asc: filters.groupAsc});
     const rows = [...groups.values()].map(row => {
         if (dimension === "company") {
             const p = profiles.get(row.key);
             row.phones = p.qty.iPhone || 0;
             row.orders = p.phoneOrders.size;
         }
-        return finish(row, factor);
+        return complete(row);
     });
-    orderRows(rows, dimension, metric);
+    orderRows(rows, dimension, metric, filters);
+    for (const parent of subtotals) {
+        const products = [...parent.children.values()].map(complete);
+        parent.productCount = products.length;
+        delete parent.children;
+        for (const row of orderRows(products, dimension, metric, filters)) {
+            row.groupKey = parent.key;
+            row.group = parent;
+            rows.push(row);
+        }
+    }
     const boards = {};
     for (const [dim, map] of panels) {
-        boards[dim] = [...map.values()].map(row => finish(row, factor));
+        boards[dim] = [...map.values()].map(complete);
     }
     const segments = {};
     for (const key of ["only", "mixed", "tablet", "check", "repeat", "mac"]) {
         segments[key] = [...patterns.values()].filter(p => p[key]).length;
     }
-    return {rows, boards, segments, trend, daily, sectors, total: finish(total, factor), reviews: reviews.size, leads: leads.size,
+    return {rows, subtotals, boards, segments, trend, daily, sectors, total: complete(total), reviews: reviews.size, leads: leads.size,
         missing: missing.size};
 }
 
-export function orderRows(rows, dimension, metric) {
+const names = new Intl.Collator("en", {numeric: true, sensitivity: "base"});
+
+export function orderRows(rows, dimension, metric, {asc, secondary, secondaryAsc} = {}) {
+    const value = (row, field) => field === "last" && dimension === "invoice" ? row.doc.date : row[field];
+    const compare = (a, b, field, ascending) => {
+        const x = value(a, field), y = value(b, field);
+        if (x === y) return 0;
+        // Missing sales and unavailable shares belong at the end in either direction.
+        if (x == null || x === "") return 1;
+        if (y == null || y === "") return -1;
+        const delta = typeof x === "string" ? names.compare(x, y) : x - y;
+        return ascending ? delta : -delta;
+    };
     rows.sort((a, b) => {
         if (dimension === "rep" && (a.key === "Unassigned" || b.key === "Unassigned")) {
             return a.key === "Unassigned" ? 1 : -1;
         }
-        return (metric === "last" ? (dimension === "invoice" ? b.doc.date.localeCompare(a.doc.date) : b.last.localeCompare(a.last)) : b[metric] - a[metric]) ||
-            b.net - a.net || a.label.localeCompare(b.label);
+        return compare(a, b, metric, asc) ||
+            (secondary && compare(a, b, secondary, secondaryAsc)) ||
+            b.net - a.net || names.compare(a.label, b.label) || a.key.localeCompare(b.key);
     });
-    const max = Math.max(1, rows[0]?.[metric] || 0);
+    const numeric = !["last", "label"].includes(metric);
+    const max = numeric ? rows.reduce((n, r) => Math.max(n, r[metric] || 0), 1) : 1;
     rows.forEach((row, index) => {
         row.rank = dimension === "rep" && row.key === "Unassigned" ? "—" : index + 1;
-        row.width = metric === "last" ? 0 : Math.min(100, Math.max(0, row[metric] * 100 / max));
+        row.width = numeric ? Math.max(0, (row[metric] || 0) * 100 / max) : 0;
     });
     return rows;
+}
+
+export function priorKey(dimension, key, dates, priorDates) {
+    if (dimension === "day") {
+        return new Date(Date.parse(priorDates[0]) + (Date.parse(key) - Date.parse(dates[0]))).toISOString().slice(0,10);
+    }
+    if (dimension === "month") {
+        const index = date => Number(date.slice(0,4)) * 12 + Number(date.slice(5,7)) - 1;
+        const month = index(priorDates[0]) + index(key) - index(dates[0]);
+        return Math.floor(month / 12) + "-" + String(month % 12 + 1).padStart(2, "0");
+    }
+    return key;
+}
+
+export function attachPrior(report, prior, dimension, dates, priorDates) {
+    const apply = (row, previous) => {
+        row.prior = previous?.net ?? 0;
+        row.change = row.prior > 0 ? (row.net - row.prior) * 100 / row.prior : null;
+    };
+    const match = (rows, previous, dim) => {
+        const id = (row, key) => row.group ? JSON.stringify([row.groupKey, key]) : key;
+        const byId = new Map(previous.map(r => [id(r, r.key), r]));
+        for (const row of rows) {
+            apply(row, byId.get(id(row, priorKey(dim, row.key, dates, priorDates))));
+        }
+    };
+    apply(report.total, prior.total);
+    if (dimension !== "invoice") match(report.rows, prior.rows, dimension);
+    match(report.subtotals, prior.subtotals);
+    for (const dim of Object.keys(report.boards)) match(report.boards[dim], prior.boards[dim], dim);
+    return report;
 }

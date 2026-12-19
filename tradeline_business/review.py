@@ -3,7 +3,7 @@ from odoo.exceptions import AccessError, ValidationError
 
 
 from .dashboard import archive_key, archive_scope
-from .industry import apply_tags, canonical, compare, SECTORS, tag_sector
+from .industry import apply_tags, canonical, classify, compare, SECTORS, tag_sector
 
 
 class IndustryReview(models.Model):
@@ -19,6 +19,7 @@ class IndustryReview(models.Model):
     previous = fields.Char()
     industry_id = fields.Many2one("res.partner.industry", ondelete="set null")
     chosen = fields.Char(required=True)
+    tags_only = fields.Boolean(default=False)
 
 
 class ReviewService(models.AbstractModel):
@@ -37,7 +38,7 @@ class ReviewService(models.AbstractModel):
         decisions = {}
         if ids:
             history = self.env["tradeline.business.review"].sudo().search([
-                ("company_id", "=", self.env.company.id), ("partner_id", "in", list(ids)),
+                ("company_id", "=", self.env.company.id), ("partner_id", "in", list(ids)), ("tags_only", "=", False),
             ], order="id desc")
             for entry in history:
                 decisions.setdefault(entry.partner_id.id, entry)
@@ -72,8 +73,7 @@ class ReviewService(models.AbstractModel):
             if decision.customer_name == c["name"]:
                 comparison = compare(decision.chosen, c.get("saved", decision.chosen))
                 c.update(status="Verified", confidence="", industry=canonical(decision.chosen), origin="Administrator",
-                         comparison=comparison, review=bool(c["candidate"] or c.get("typeConflict")
-                                                            or (c["partner"] and comparison != "Match")))
+                         comparison=comparison, review=bool(c["partner"] and comparison != "Match"))
             apply_tags(c)
 
     def _tag_snapshot(self, partner):
@@ -124,7 +124,7 @@ class ReviewService(models.AbstractModel):
         self.env["tradeline.business.review"].sudo().create(dict(
             company_id=company.id, archive_key=key, reviewer_id=self.env.uid,
             customer_name=expected_name, previous=latest.chosen if latest else False, chosen=choice[6:]))
-        result = dict(partner=False, name=expected_name, saved="", candidate=True)
+        result = dict(partner=False, name=expected_name, saved="")
         self._annotate_reviews({key: result})
         return result
 
@@ -165,8 +165,8 @@ class ReviewService(models.AbstractModel):
                 partner.write({"category_id": commands})
         self.env["tradeline.business.review"].sudo().create(dict(
             company_id=self.env.company.id, partner_id=partner.id, reviewer_id=self.env.uid,
-            customer_name=partner.name, previous=previous, chosen=sector))
-        updated = dict(partner=partner.id, name=partner.name, industry=sector, candidate=not partner.is_company)
+            customer_name=partner.name, previous=previous, chosen=sector, tags_only=sync))
+        updated = dict(partner=partner.id, name=partner.name, **classify(partner.name, True, ""))
         self._annotate_reviews({partner.id: updated})
         return updated
 

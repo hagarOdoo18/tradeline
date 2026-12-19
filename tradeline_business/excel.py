@@ -9,16 +9,17 @@ from odoo import http
 from odoo.http import content_disposition, request
 
 
+PERFORMANCE = ["Market share", "Prior sales", "Change"]
 RANK = ["Rank", "Name", "Net sales", "Invoices", "Credits", "Net qty", "Accounts",
-        "Industries", "Top family", "Last sale", "Leading rep"]
+        "Industries", "Top family", "Last sale", "Leading rep"] + PERFORMANCE
 TABLES = {
-    "ranking": ("Rankings", RANK + ["Net iPhones", "iPhone orders"]),
+    "ranking": ("Rankings", RANK + ["Net iPhones", "iPhone orders", "Group", "Group net sales"]),
     "customers": ("Companies", ["Company", "Industry", "Net sales", "Leading rep", "Next step",
                                 "Net iPhones", "iPhone orders", "Last iPhone", "Purchases",
-                                "Company flag", "Odoo industry (tags)", "Suggested industry", "Status",
+                                "Odoo industry (tags)", "Suggested industry", "Status",
                                 "Evidence", "Customer ID", "Reviewed by", "Reviewed at (UTC)",
                                 "Previous industry", "Verified industry", "Classified by", "Comparison",
-                                "Invoice customer type", "Type discrepancy", "Public source", "Confidence", "Odoo tags"]),
+                                "Public source", "Confidence", "Odoo tags"] + PERFORMANCE),
     "reps": ("Sales reps", RANK),
     "months": ("Months", ["Month", "Net sales"]),
     "sectors": ("Industries", ["Industry", "Net sales"]),
@@ -27,14 +28,31 @@ TABLES = {
     "lines": ("Invoice lines", ["Date", "Document", "Source", "Type", "Company", "Industry",
                                 "Sales rep", "Branch", "Product", "SKU", "Family", "Raw family",
                                 "Category", "Basis", "Net qty", "Net sales", "Document ID",
-                                "Line ID", "Customer ID", "Invoice customer type"]),
+                                "Line ID", "Customer ID"]),
 }
 GREEN = "#007C48"
 INK = "#122A22"
 COLORS = [GREEN, "#54C992", "#506C9B", "#ECAD50", "#9673C0", "#B8C2CA"]
 
 
+def current_columns(data):
+    """Translate uploads from tabs opened before the dashboard update."""
+    if data.get("version") == 2:
+        return data
+    customers = []
+    for row in data["customers"]:
+        if len(row) not in (15, 19, 23, 24, 25, 26):
+            raise ValueError()
+        row = row + [""] * (26 - len(row))
+        customers.append(row[:9] + row[10:21] + row[23:] + [None] * 3)
+    return dict(data, version=2, customers=customers,
+                ranking=[r[:11] + [None] * 3 + r[11:] + ["", ""] for r in data["ranking"]],
+                reps=[r + [None] * 3 for r in data["reps"]],
+                lines=[r[:19] if len(r) == 20 else r for r in data["lines"]])
+
+
 def workbook(data):
+    data = current_columns(data)
     buffer = io.BytesIO()
     book = xlsxwriter.Workbook(buffer, {"strings_to_formulas": False, "strings_to_urls": False,
                                         "constant_memory": len(data["lines"]) > 30000})
@@ -50,7 +68,8 @@ def workbook(data):
            for fmt in (number, "#,##0")]
     styles = [{kind: book.add_format(dict(bg_color=color, font_color=INK, num_format=fmt,
                                           valign="vcenter"))
-               for kind, fmt in (("money", number), ("plain", "General"), ("qty", "#,##0.###"))}
+               for kind, fmt in (("money", number), ("plain", "General"), ("qty", "#,##0.###"),
+                                ("percent", "0.0%;[Red](0.0%);0.0%"))}
               for color in ("#FFFFFF", "#F1F6F4")]
     context = f"{data['company']}   /   {data['period']}   /   {data['currency']} before tax"
 
@@ -92,6 +111,9 @@ def workbook(data):
         rows = data[key]
         if len(rows) > 1048571:
             raise BadRequest("Too many lines for Excel. Narrow the date range.")
+        add_share = key in ("months", "sectors", "families", "mix", "lines")
+        if add_share:
+            headers = headers + ["Market share"]
         ws = sheet(name, "Tradeline Business   /   " + name, max(len(headers), 3))
         ws.write_string(3, 1, data["scope"], sub)
         if key == "customers":
@@ -101,12 +123,20 @@ def workbook(data):
         ws.set_row(4, 23)
         ws.write_row(4, 1, headers, heading)
         for col, label in enumerate(headers, 1):
-            width = max([len(label) + 6, 16] + [len(str(r[col-1])) + 3 for r in rows[:300]])
+            width = max([len(label) + 6, 16] + [len(str(r[col-1])) + 3 for r in rows[:300] if col <= len(r)])
             ws.set_column(col, col, min(width, 54))
-        kinds = ["money" if h == "Net sales" else "qty" if h == "Net qty" else "plain" for h in headers]
+        kinds = ["money" if h in ("Net sales", "Prior sales", "Group net sales") else
+                 "percent" if h in ("Market share", "Change") else "qty" if h == "Net qty" else "plain"
+                 for h in headers]
+        sales_col = headers.index("Net sales")
+        total = data["metrics"][0]
         for index, row in enumerate(rows, 5):
             ws.set_row(index, 19)
+            if add_share:
+                row = row + [row[sales_col] * 100 / total if total > 0 else None]
             for col, (v, kind) in enumerate(zip(row, kinds), 1):
+                if kind == "percent" and v is not None:
+                    v /= 100
                 ws.write(index, col, v, styles[index % 2][kind])
         if rows:
             ws.autofilter(4, 1, 4 + len(rows), len(headers))
@@ -167,13 +197,7 @@ class BusinessExport(http.Controller):
             data = json.load(snapshot)
             if not data["lines"] or len(data["metrics"]) != 6:
                 raise ValueError()
-            # Support open tabs from before the review and comparison columns.
-            for row in data["customers"]:
-                if len(row) in (15, 19, 23, 24, 25):
-                    row.extend([""] * (len(TABLES["customers"][1]) - len(row)))
-            for row in data["lines"]:
-                if len(row) == 19:
-                    row.append("")
+            data = current_columns(data)
             for key, (_, headers) in TABLES.items():
                 if any(len(row) != len(headers) for row in data[key]):
                     raise ValueError()

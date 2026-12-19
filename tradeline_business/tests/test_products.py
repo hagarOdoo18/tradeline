@@ -1,6 +1,6 @@
 import unittest
 
-from ..products import family_for
+from ..products import family_for, requires_abm
 
 
 class TestProducts(unittest.TestCase):
@@ -20,3 +20,11 @@ class TestProducts(unittest.TestCase):
 
     def test_conflicting_metadata(self):
         self.assertEqual(family_for("MacBook Air", "iPhone", "Devices")[0], "Unresolved")
+
+    def test_vendor_scope(self):
+        for name, family, category, expected in [
+                ("iPhone", "", "", True), ("A123", "", "Devices / Tablets", True),
+                ("Apple TV", "", "", True), ("Case for iPhone", "iPhone", "Devices", False),
+                ("Delivery", "", "Services", False)]:
+            fields = name, family, category
+            self.assertEqual(requires_abm(*family_for(*fields), *fields), expected)
