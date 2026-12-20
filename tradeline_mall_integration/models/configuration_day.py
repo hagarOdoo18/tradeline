@@ -2,6 +2,7 @@ from odoo import fields, models, api ,exceptions
 from datetime import datetime
 from datetime import timedelta
 
+import time
 import json
 import logging
 _logger = logging.getLogger(__name__)
@@ -92,58 +93,55 @@ class ConfigurationDay(models.Model):
 
     @api.model
     def _cron_post_new_invoices(self):
-        if self._cr.dbname == "tradelinestores-production-25284095":
-            get_day = 1
-            while get_day <=1:
-                days_to_send = self.env['config.day'].search([('is_post','=',False),('date','=',fields.Date.today() - timedelta(days=int(get_day))),('branch_id','!=',29)])
-
-                if days_to_send:
-
-
-                    url = "https://api.tradelinestores.net/StoresMallsintegrations/GetTransactions"
-                    headers={"Content-Type": "application/json"}
-                    store_list_id=[]
-                    store_list_name=[]
-                    for day in days_to_send:
-
-
-                        if day.branch_id.id not in store_list_id:
-                            store_list_id.append(day.branch_id.id)
-                            store_list_name.append(day.branch_id.name)
-
-                    for store_id in store_list_id:
-                        # days_of_store = self.env['config.day'].search([('state', '=', 'done'),('date','=',fields.Date.today() -  timedelta(days=1)), ('is_post', '=', False),('branch_id','=',store_id)])
-                        days_of_store = self.env['config.day'].search([('date','=',fields.Date.today() -  timedelta(days=int(get_day))), ('is_post', '=', False),('branch_id','=',store_id)])
-                        if days_of_store:
-                            days_line_of_store = self.env['config.day.line'].search([('config_day_id', '=', days_of_store.id)])
-                            mall_integration = self.env['base.integration'].search([('branch', '=', store_id)])
-                            if mall_integration:
-                                # pass
-                                 invoices= mall_integration._prepare_invoices(days_line_of_store)
-                                 # mall_integration.post_store(invoices)
-                                 days_of_store.is_post = True
-                                 days_of_store.state = 'done'
-                            else:
-                                mallsTransactionsItems = self._prepare_invoices_day_line(days_line_of_store)
-                                new_dict = {'StoreId':store_id,
-                                            'StoreName':store_list_name[store_list_id.index(store_id)],
-                                            'mallsTransactionsItems':mallsTransactionsItems}
-                                pload = json.dumps(new_dict)
-                                try:
-                                    r = requests.post(url=url, data=pload, headers=headers,verify=False)
-                                    days_of_store.is_post = True
-                                    days_of_store.state='done'
-                                    _logger.info(r)
-
-                                except Exception as e:
-                                    _logger.info("error at Post Api")
-                                    _logger.info(e)
-
-
-                    get_day += 1
-                else:
-                    _logger.info("No Data For Post")
-                    get_day += 1
+        if self._cr.dbname != 'tradelinestores-production-25284095':
+            return
+        key = 'tradeline_mall_integration.daily_cursor'
+        params = self.env['ir.config_parameter'].sudo()
+        saved = params.get_param(key)
+        yesterday = fields.Date.today() - timedelta(days=1)
+        day, last = json.loads(saved) if saved else (str(yesterday), 0)
+        deadline = time.monotonic() + 180
+        stores = self.search([('date', '=', day), ('is_post', '=', False),
+                              ('branch_id', '!=', 29), ('id', '>', last)], order='id')
+        for store in stores:
+            if time.monotonic() >= deadline:
+                self.env.ref('tradeline_mall_integration.tradeline_post_mall_integration_cron')._trigger(
+                    at=fields.Datetime.now() + timedelta(seconds=10))
+                return
+            branch = store.branch_id
+            integration = self.env['base.integration'].search([('branch', '=', branch.id)])
+            lines = store.config_day_lines
+            if not integration:
+                payload = json.dumps({'StoreId': branch.id, 'StoreName': branch.name,
+                                      'mallsTransactionsItems': self._prepare_invoices_day_line(lines)})
+            # Never automatically replay an ambiguous POST. Leave the day
+            # unposted for reconciliation unless the endpoint confirms it.
+            params.set_param(key, json.dumps([day, store.id]))
+            self._cr.commit()
+            if integration:
+                confirmed = integration._prepare_invoices(lines)
+            else:
+                try:
+                    response = requests.post(
+                        url='https://api.tradelinestores.net/StoresMallsintegrations/GetTransactions',
+                        data=payload, headers={'Content-Type': 'application/json'},
+                        verify=False, timeout=(5, 300))
+                    confirmed = response.status_code == 200
+                except requests.RequestException as exc:
+                    _logger.warning('Mall day %s request failed (%s)', store.id, type(exc).__name__)
+                    confirmed = False
+            if confirmed:
+                store.write({'is_post': True, 'state': 'done'})
+                self._cr.commit()
+            else:
+                _logger.error('Mall day %s unconfirmed. Reconcile before retrying.', store.id)
+        if day < str(yesterday):
+            following = fields.Date.to_date(day) + timedelta(days=1)
+            params.set_param(key, json.dumps([str(following), 0]))
+            self.env.ref('tradeline_mall_integration.tradeline_post_mall_integration_cron')._trigger(
+                at=fields.Datetime.now() + timedelta(seconds=10))
+        else:
+            params.set_param(key, False)
 
     def _prepare_invoices_day_line(self,days_line_of_store):
         mallsTransactionsItems_list =[]

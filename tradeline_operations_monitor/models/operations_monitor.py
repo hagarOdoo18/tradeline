@@ -236,12 +236,17 @@ class OperationsMonitor(models.Model):
                 # callback runs on job_cr. This coordination cursor is normally
                 # idle. Exempt only that known query, with metadata-only locks,
                 # no blocked peers, and for less than the critical job budget.
-                if (state == 'idle in transaction' and coordinator
-                        and pid not in blocking_pids and state_age < self.critical_minutes * 60):
+                if state == 'idle in transaction' and coordinator and pid not in blocking_pids:
+                    if state_age >= self.critical_minutes * 60:
+                        observations.append(signal('database:idle:%s' % pid, 'Scheduled job exceeded its time budget',
+                            'Scheduler session %s has waited %.0fs for its job on another connection. '
+                            'No blocked peer was observed.' % (pid, state_age) + context,
+                            'Match the start time to Odoo.sh cron logs and check job progress and external requests.',
+                            'critical'))
                     continue
                 observations.append(signal('database:idle:%s' % pid, 'Transaction held open while idle',
                     'Session %s has been idle inside a transaction for %.0fs.' % (pid, state_age) + context,
-                    'Check long Shopify requests and uncommitted inventory work.',
+                    'Check the session for locks, uncommitted changes and slow external requests.',
                     'critical' if state_age >= 180 else 'warning'))
             if state == 'active' and wait != 'Lock' and (query_age or 0) >= 60:
                 observations.append(signal('database:slow:%s' % pid, 'Long-running database query',
@@ -433,11 +438,15 @@ class OperationsMonitor(models.Model):
         local_time = fields.Datetime.context_timestamp(self.with_context(tz='Africa/Cairo'), now)
         rows = []
         for item in incidents[:20]:
+            if item.state == 'resolved':
+                rows.append(Markup('<li><strong>RECOVERED: %s</strong><br/>Last observation before recovery: %s</li>') % (
+                    item.title, item.details))
+                continue
             rows.append(Markup('<li><strong>%s: %s</strong><br/>%s<br/>Next: %s</li>') % (
-                'RECOVERED' if item.state == 'resolved' else item.severity.upper(),
+                item.severity.upper(),
                 item.title, item.details, item.action))
         link = '%s/odoo/action-tradeline_operations_monitor.action_operations_incidents' % base.rstrip('/')
-        return Markup('<p>Operations check: %s (Cairo). Review sales/stock delays promptly.</p><ul>%s</ul>'
+        return Markup('<p>Operations check: %s (Cairo).</p><ul>%s</ul>'
                       '<p><a href="%s">Open Operations Incidents</a></p>'
                       '<p>Monitoring reports symptoms; it does not stop sales, alter inventory, or guarantee prevention of overselling.</p>') % (
                           local_time.strftime('%d %b %Y %H:%M:%S %Z'), Markup('').join(rows), link)

@@ -14,6 +14,8 @@ _logger = logging.getLogger(__name__)
 # Bound network inactivity while the integration holds an Odoo transaction.
 # POSTs are deliberately not retried: a lost response can follow acceptance.
 TVC_HTTP_TIMEOUT = (5, 30)
+TVC_POST_TIMEOUT = (5, 300)
+TVC_CURSOR = 'TLS_integration_crm.invoice_cursor'
 
 
 
@@ -59,6 +61,9 @@ class AccountInvoice(models.Model):
 
     def post_tvc_invoice( self ,tvc_dict,tvc_invoice,tvc_so,InvoiceAmount,item_code):
         url = "https://api.tradelinestores.net/TVCIntegration/ImportOdooTVCInvoices"
+        cursor = self._context.get('tvc_daily_cursor')
+        if cursor:
+            self._cr.commit()
         token = self._get_token()
         tvc_invoice_obj ={}
         if token:
@@ -110,7 +115,9 @@ class AccountInvoice(models.Model):
             else:
                 tvc_so_obj = self.env ['account.invoice.tvc'].search (
                     [('invoice_number', '=', tvc_so.name)])
-                if not tvc_so_obj :
+                if tvc_so_obj:
+                    tvc_invoice_obj = tvc_so_obj
+                else:
                     if InvoiceAmount > 0:
 
                         tvc_invoice_obj = self.env ['account.invoice.tvc'].create ({
@@ -129,9 +136,14 @@ class AccountInvoice(models.Model):
                             'state' : 'draft'
                         })
 
+            # Persist an uncertain attempt before the remote side can accept it.
+            if cursor:
+                tvc_invoice_obj.write({'state': 'error', 'note': 'Delivery unconfirmed. Verify at TVC before retrying.'})
+                self.env['ir.config_parameter'].sudo().set_param(TVC_CURSOR, cursor)
+                self._cr.commit()
             try :
                 r = requests.post (url=url , data=pload , headers=headers , verify=False,
-                                   timeout=TVC_HTTP_TIMEOUT)
+                                   timeout=TVC_POST_TIMEOUT)
 
                 if r.status_code == 200:
                     if tvc_invoice:
@@ -157,9 +169,10 @@ class AccountInvoice(models.Model):
                             self._cr.commit ()
 
                 else:
-                    tvc_invoice_obj.note = r.status_code
+                    tvc_invoice_obj.state = 'error'
+                    tvc_invoice_obj.note = str(r.status_code)
                     self._cr.commit()
-                    time.sleep (10)
+                    time.sleep(10)
                     _logger.info (r)
             except requests.RequestException as error:
                 # No response is available on a timeout. Do not read r.text
@@ -171,7 +184,9 @@ class AccountInvoice(models.Model):
                         'Delivery unconfirmed (%s). Verify the invoice at TVC '
                         'before retrying.' % type(error).__name__)
                 _logger.warning('TVC invoice delivery unconfirmed (%s)', type(error).__name__)
-            except :
+            except Exception:
+                if cursor:
+                    raise
                 if tvc_invoice_obj :
 
                     if 'state' in tvc_invoice_obj:
@@ -181,6 +196,8 @@ class AccountInvoice(models.Model):
 
                 _logger.info ("error at Post Api")
         else:
+            if cursor:
+                raise RuntimeError('TVC authentication failed before invoice delivery')
             _logger.info ("error at Token")
 
     def _dict_invocie( self ,tvc_invoice,InvoiceAmount):
@@ -1294,23 +1311,47 @@ class AccountInvoice(models.Model):
                         # tvc_sro_order.partner_id.tvc_points += int ((InvoiceAmount) * 100)
 
     @api.model
-    def sent_TVC_invoice ( self ) :
-        if self._cr.dbname == "tradelinestores-production-25284095" :
-
-            invoice_date = datetime.today().date() - timedelta(days=30)
-            invoice_date_today = datetime.today().date()
-            if str (invoice_date) >= '2026-01-01' :
-                tvc_invoices = self.sudo ().search (
-                    [('invoice_date', '=', invoice_date), ('move_type', '=', 'out_invoice'), ('payment_state', 'in', ['not_paid','paid','in_payment','partial','reversed']),
-                     ('is_tvc', '=', False),('branch_id','not in','(64,90,91,93)')
-                    ], order='invoice_date')
-                self.post_invoiced (tvc_invoices)
-                tvc_sro_orders = self.sudo ().env ['sale.order'].search (
-                    ['|', ('date_order', '=', invoice_date),('date_order', '=', invoice_date), ('inv_type', '=', 'sro'), ('state', '=', 'sale'),
-                     ('is_tvc', '=', False),('branch_id','not in','(64,90,91,93)')
-                    ], order='date_order')
-                self.post_so (tvc_sro_orders)
-
+    def sent_TVC_invoice(self):
+        if self._cr.dbname != 'tradelinestores-production-25284095':
+            return
+        params = self.env['ir.config_parameter'].sudo()
+        target = str(datetime.today().date() - timedelta(days=30))
+        saved = params.get_param(TVC_CURSOR)
+        day, phase, last = json.loads(saved) if saved else (target, 0, 0)
+        if day < '2026-01-01':
+            return
+        deadline = time.monotonic() + 180
+        # Advance over ineligible rows too. They intentionally stay is_tvc=False.
+        sources = [
+            (self.sudo(), [('invoice_date', '=', day), ('move_type', '=', 'out_invoice'),
+                           ('payment_state', 'in', ['not_paid', 'paid', 'in_payment', 'partial', 'reversed'])],
+             'post_invoiced'),
+            (self.env['sale.order'].sudo(), [('date_order', '=', day), ('inv_type', '=', 'sro'),
+                                            ('state', '=', 'sale')], 'post_so'),
+        ]
+        while phase < len(sources):
+            model, domain, method = sources[phase]
+            records = model.search(domain + [('is_tvc', '=', False), ('branch_id', 'not in', [64, 90, 91, 93]),
+                                             ('id', '>', last)], order='id', limit=100)
+            if not records:
+                phase, last = phase + 1, 0
+                continue
+            for record in records:
+                if time.monotonic() >= deadline:
+                    params.set_param(TVC_CURSOR, json.dumps([day, phase, last]))
+                    self.env.ref('TLS_integration_crm.tradeline_sent_tvc_invoice_cron')._trigger(
+                        at=fields.Datetime.now() + timedelta(seconds=10))
+                    return
+                cursor = json.dumps([day, phase, record.id])
+                getattr(self.with_context(tvc_daily_cursor=cursor), method)(record)
+                last = record.id
+        if day < target:
+            following = str(date.fromisoformat(day) + timedelta(days=1))
+            params.set_param(TVC_CURSOR, json.dumps([following, 0, 0]))
+            self.env.ref('TLS_integration_crm.tradeline_sent_tvc_invoice_cron')._trigger(
+                at=fields.Datetime.now() + timedelta(seconds=10))
+        else:
+            params.set_param(TVC_CURSOR, False)
 
     @api.model
     def sent_TVC_credit( self ):
