@@ -52,7 +52,7 @@ class PosOrder(models.Model):
             Response.create(
                 {
                     "pos_order_id": order.id,
-                    "order_name": order.name or order.pos_reference,
+                    "order_name": order.pos_reference or order.name,
                     "partner_id": order.partner_id.id,
                     "company_id": order.company_id.id,
                     "used_mac_before": order.survey_used_mac_before,
