@@ -285,6 +285,17 @@ class TestOperationsMonitor(TransactionCase):
             'database:idle:105', 'database:idle:106'})
         self.assertTrue(all(item['severity'] == 'critical' for item in observations))
         self.assertIn('stock_quant', observations[-1]['details'])
+        titles = {item['code']: item['title'] for item in observations}
+        self.assertEqual(titles['database:idle:104'], 'Scheduled job exceeded its time budget')
+        for pid in (102, 105, 106):
+            self.assertEqual(titles['database:idle:%s' % pid], 'Transaction held open while idle')
+
+    def test_recovery_describes_past_observation(self):
+        incident = self.env['tradeline.operations.incident'].new({
+            'state': 'resolved', 'title': 'Idle', 'details': 'Session 123', 'action': 'Investigate now'})
+        body = self.monitor._email_body(incident, self.now)
+        self.assertIn('Last observation before recovery: Session 123', body)
+        self.assertNotIn('Investigate now', body)
 
     def test_app_menus_only_visible_to_builtin_administrator(self):
         administrator = self.env.ref('base.user_admin')

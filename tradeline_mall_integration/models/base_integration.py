@@ -52,7 +52,7 @@ class BaseIntegration(models.Model):
         data = json.dumps(data)
 
         try:
-            response = requests.post(url=url, headers=headers, data=data,verify=False)
+            response = requests.post(url=url, headers=headers, data=data,verify=False, timeout=(5, 30))
             if response.status_code == 200:
                 self.token = response.json()['result']['token']
             else:
@@ -78,7 +78,7 @@ class BaseIntegration(models.Model):
         }
         data = json.dumps(data)
         try:
-            response = requests.post(url=url, headers=headers, data=data,verify=False)
+            response = requests.post(url=url, headers=headers, data=data,verify=False, timeout=(5, 30))
             if response.status_code == 200:
                 token = response.json()['result']['token']
                 self.token =token
@@ -90,6 +90,7 @@ class BaseIntegration(models.Model):
             pass
 
     def _prepare_invoices(self, days_line_of_store):
+        confirmed = True
         for line in days_line_of_store:
             mallsTransactionsItems_dict = {}
             mallsTransactionsItems_dict.setdefault(str(self.store_key),self.store_id)
@@ -100,13 +101,17 @@ class BaseIntegration(models.Model):
             mallsTransactionsItems_dict.setdefault('service', "00.00")
             mallsTransactionsItems_dict.setdefault('total', str(round(line.new_total_amount, 2)))
             mallsTransactionsItems_dict.setdefault('discount', "0")
-            self.post_store(mallsTransactionsItems_dict)
+            if not self.post_store(mallsTransactionsItems_dict):
+                confirmed = False
+        return confirmed
 
     def post_store(self,invoices):
 
         # endpoint = "//Transactions/Record"
         url = self.base_url +self.end_point
         token = self.get_token_auto()
+        if not token:
+            return False
         headers = {
             "Accept": "application/json",
             "Content-Type": "application/json",
@@ -120,15 +125,8 @@ class BaseIntegration(models.Model):
         data = json.dumps(invoices)
 
         try:
-            response = requests.post(url=url, headers=headers, data=data,verify=False )
-            _logger.info("Odoo response %s", response)
-
-            if response.status_code == 200:
-              pass
-            else:
-                message = response
-                raise UserError(message.text)
-
-
-        except Exception as e:
-           pass
+            response = requests.post(url=url, headers=headers, data=data, verify=False, timeout=(5, 300))
+            return response.status_code == 200
+        except requests.RequestException as exc:
+            _logger.warning('Mall submission failed (%s)', type(exc).__name__)
+            return False
