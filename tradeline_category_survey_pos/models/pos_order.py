@@ -23,6 +23,19 @@ class PosOrder(models.Model):
         string="Survey Company Name",
     )
 
+    @api.model
+    def _order_fields(self, ui_order):
+
+        order_fields = super()._order_fields(ui_order)
+        for fname in (
+            "survey_used_mac_before",
+            "survey_use_for_business",
+            "survey_customer_company_name",
+        ):
+            if fname in ui_order:
+                order_fields[fname] = ui_order[fname]
+        return order_fields
+
     @api.model_create_multi
     def create(self, vals_list):
         orders = super().create(vals_list)

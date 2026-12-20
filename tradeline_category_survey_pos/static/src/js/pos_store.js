@@ -14,6 +14,17 @@ patch(PosStore.prototype, {
      */
     async pay() {
         const order = this.get_order();
+        if (order && this._categorySurveyRequired(order) && !order.get_partner()) {
+            this.env.services.dialog.add(AlertDialog, {
+                title: _t("Customer required"),
+                body: _t(
+                    "This order contains products that require the Mac device " +
+                        "survey. Please select a customer before proceeding to " +
+                        "payment."
+                ),
+            });
+            return;
+        }
         if (
             order &&
             this._categorySurveyRequired(order) &&
