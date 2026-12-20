@@ -44,10 +44,19 @@ patch(PosStore.prototype, {
     },
 
     _categorySurveyRequired(order) {
-        const lines = order.lines || [];
+        const lines = order.get_orderlines ? order.get_orderlines() : (order.lines || []);
         return lines.some((line) => {
-            const product = line.get_product ? line.get_product() : false;
-            return Boolean(product && product.survey_triggers);
+            const product = line.get_product ? line.get_product() : line.product_id;
+            if (!product || !product.survey_triggers) {
+                return false;
+            }
+            // Skip refund orders/lines: negative qty or a line that refunds
+            // another order line must not trigger the survey.
+            const qty = line.get_quantity ? line.get_quantity() : line.qty;
+            if (Number(qty) <= 0 || line.refunded_orderline_id) {
+                return false;
+            }
+            return true;
         });
     },
 });
