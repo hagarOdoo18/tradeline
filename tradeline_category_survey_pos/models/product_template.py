@@ -5,9 +5,7 @@ from odoo import api, fields, models
 class ProductTemplate(models.Model):
     _inherit = "product.template"
 
-    # Non-stored flag telling the POS frontend whether selling this product
-    # requires the category survey. Evaluated against the current company's
-    # survey configuration (enable flag + trigger categories).
+
     survey_triggers = fields.Boolean(
         string="Triggers Category Survey",
         compute="_compute_survey_triggers",
