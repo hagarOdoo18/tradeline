@@ -1,0 +1,24 @@
+.tlb .columnHeading {
+    display:inline-flex; align-items:center; gap:2px; max-width:100%;
+}
+.tlb th .columnHeading .columnHelp {
+    flex:none; display:inline-grid; place-items:center; width:24px; height:24px;
+    margin-right:-5px; border-radius:50%; font-size:14px; color:var(--muted);
+}
+.tlb th .columnHeading .columnHelp::after {content:none}
+.tlb th .columnHeading .columnHelp:is(:hover,:focus-visible) {
+    color:var(--green); background:#e6f6ed; text-decoration:none;
+}
+.tlb .columnTip {
+    position:fixed; z-index:1080; inset:auto; margin:0; border:none;
+    width:min(325px,calc(100vw - 16px)); border-radius:8px; padding:12px 14px;
+    background:#163526; color:white; font-size:13px; line-height:1.5;
+    box-shadow:0 4px 16px #10251725; pointer-events:none; overflow-wrap:anywhere;
+}
+.tlb .cardGuide {display:none}
+@media(max-width:940px) {
+    .tlb .cardGuide {display:block; margin:6px 0; font-size:13px}
+    .tlb .cardGuide summary {color:var(--green); font-weight:600; padding:6px 0; cursor:pointer}
+    .tlb .cardGuide dl {margin:0; padding:8px 14px; border-radius:8px; background:#f5f7f6}
+    .tlb .cardGuide dd {margin:2px 0 10px; color:var(--muted)}
+}

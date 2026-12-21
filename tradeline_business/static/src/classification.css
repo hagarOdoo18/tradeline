@@ -1,0 +1,37 @@
+.tlb .tagWindow {
+    margin:auto;width:min(820px,96vw);max-height:90dvh;padding:20px;border:none;border-radius:14px;
+    background:white;color:var(--ink);box-shadow:0 20px 100px #0a271d30
+}
+.tlb .tagWindow[open] {display:flex;flex-direction:column}
+.tlb .tagWindow::backdrop {background:#0b231f80}
+.tlb .tagWindow header {margin:0;flex-wrap:nowrap}
+.tlb .tagWindow header button {flex:none}
+.tlb .tagWindow p {margin:8px 0 12px;font-size:14px}
+.tlb .tagWindow input {width:100%;flex:none;padding:10px}
+.tlb .tagExample {
+    display:grid;grid-template-columns:minmax(0,2fr) auto minmax(0,1fr);align-items:center;
+    background:#eff8f3;border:1px solid #cee6d7;gap:16px;border-radius:8px;margin-bottom:14px;padding:12px
+}
+.tlb .tagExample small {margin:0 0 6px}
+.tlb .tagExample strong,.tlb .tagExample i {font-size:17px;color:var(--green)}
+.tlb .tagWindow h3 {margin:16px 0 6px;font-size:16px;font-weight:600}
+.tlb .tagBody {overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;margin-top:6px}
+.tlb .tagGroup {
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);align-items:start;
+    gap:12px;padding:12px 0;border-bottom:1px solid var(--rule)
+}
+.tlb .tagGroup h3 {margin:4px 0;font-size:14px}
+.tlb .tagGroup i {width:20px;color:var(--green)}
+.tlb .tagLabels {display:flex;flex-wrap:wrap;gap:5px}
+.tlb .tagLabels bdi {border:1px solid var(--rule);border-radius:5px;background:white;padding:4px 7px;overflow-wrap:anywhere;font-size:13px}
+@media(max-width:650px) {
+    .tlb .tagWindow {padding:12px;max-height:94dvh}
+    .tlb .tagWindow h2 {font-size:17px}
+    .tlb .tagGroup,.tlb .tagExample {grid-template-columns:1fr;gap:5px}
+    .tlb .tagExample i {display:none}
+    .tlb .tagExample strong {font-size:15px}
+}
+@media(max-height:550px) {
+    .tlb .tagWindow {max-height:96dvh;overflow:auto}
+    .tlb .tagWindow .tagBody {overflow:visible}
+}

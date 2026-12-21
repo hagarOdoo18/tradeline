@@ -9,7 +9,7 @@ from odoo import api, fields, models, _
 from odoo.exceptions import ValidationError
 from odoo.osv import expression
 
-from .industry import apply_tags, business_tag, classify, has_signal, researched, supplier_tag, tag_industry
+from .industry import apply_tags, business_tag, classify, has_signal, researched, supplier_tag, tag_industry, tag_sector
 from .products import family_for, requires_abm
 
 
@@ -84,6 +84,16 @@ def consolidate(customers, docs):
     return result
 
 
+def classification_guide(customers):
+    """Use only labels already visible on the reported accounts, including merged members."""
+    groups = defaultdict(list)
+    for name in sorted({" ".join(name.split()) for c in customers.values() for name in c["tags"]}, key=str.casefold):
+        groups[tag_sector(name) or ""].append(name)
+    # Lead with a real many-to-one example and keep unmapped labels separate.
+    return [dict(sector=sector, tags=groups[sector])
+            for sector in sorted(groups, key=lambda s: (not s, -len(groups[s]), s))]
+
+
 def batches(model, domain, names):
     last = 0
     while True:
@@ -145,7 +155,10 @@ class BusinessDashboard(models.AbstractModel):
                 incomplete = True
                 notes.append("2025 unavailable. No operating company mapping.")
             else:
-                excluded = self._collect(model, domain, True, customers, docs, excluded_keys)
+                excluded, numeric_vendors = self._collect(model, domain, True, customers, docs, excluded_keys)
+                if numeric_vendors:
+                    notes.append(f"2025 device totals may be understated. {numeric_vendors:,} archived device lines "
+                                 "have numeric vendor codes that could not be verified as ABM.")
                 if excluded:
                     notes.append(f"Excluded {excluded} archive documents outside {currency.name}. "
                                  "Affected accounts require review before outreach.")
@@ -173,10 +186,13 @@ class BusinessDashboard(models.AbstractModel):
         self._annotate_reviews(customers)
         customers = consolidate(customers, docs)
         return dict(scope=self._report_scope(), incomplete=incomplete, customers=customers, docs=docs, notes=notes, company=company.name,
-                    currency=currency.name, digits=currency.decimal_places)
+                    currency=currency.name, digits=currency.decimal_places, tagGuide=classification_guide(customers))
 
     def _collect(self, model, domain, old, customers, docs, excluded_keys=None):
-        excluded = 0
+        excluded = numeric_vendors = 0
+        # Qualify accounts separately in each source. A legacy name or tax number
+        # must not turn a retail invoice into a business sale in a combined range.
+        qualified = set()
         currency = self.env.company.currency_id
         partners = self.env["res.partner"].with_context(active_test=False)
         keys = ["partner_id", "source_partner_name", "source_partner_tax_id",
@@ -245,10 +261,11 @@ class BusinessDashboard(models.AbstractModel):
                 key = f"p{pid}" if partner else archive_key(
                     row["source_db"], row["source_partner_id"], row["id"])
                 tax = identity((partner or {}).get("vat")) or identity(row.get("source_partner_tax_id"))
-                if key not in customers and not (
+                if key not in qualified and not (
                         saved or tax or key in reviewed or any(t in signals for t, _ in tags)
                         or eligible(name, alias) or (local_research and known(key, name))):
                     continue
+                qualified.add(key)
                 if key not in customers:
                     customers[key] = dict(
                         name=name, partner=pid, saved=saved,
@@ -264,12 +281,12 @@ class BusinessDashboard(models.AbstractModel):
                     customer["aliases"].add(alias)
                 selected[row["id"]] = key
             if selected:
-                self._documents(model.browse(list(selected)), selected, old, docs)
+                numeric_vendors += self._documents(model.browse(list(selected)), selected, old, docs)
             # Release prefetched fields between batches on large retail ledgers.
             model.browse([r["id"] for r in rows]).invalidate_recordset()
             partners.browse(list(roots_by_id)).invalidate_recordset()
 
-        return excluded
+        return excluded, numeric_vendors
 
     def _linked_reps(self, records, old, lines):
         """Only resolve missing headers. Never substitute salesperson login or cashier."""
@@ -346,6 +363,7 @@ class BusinessDashboard(models.AbstractModel):
         ] if old else ["move_id", "family_id", "categ_id", "balance"]))
         for item in items:
             lines[(item.invoice_id if old else item.move_id).id].append(item)
+        numeric_vendors = 0
         evidence = self._linked_reps(records, old, lines)
         for record in records:
             refund = (record.invoice_type if old else record.move_type) == "out_refund"
@@ -386,6 +404,8 @@ class BusinessDashboard(models.AbstractModel):
                 if device:
                     vendor = ((line.source_vendor_name or "").strip() if old else "") or product.vendor_id.name or ""
                     if vendor.strip().casefold() != "abm":
+                        if old and vendor.strip().isdecimal():
+                            numeric_vendors += 1
                         excluded_net += currency.round(net)
                         excluded_lines += 1
                         continue
@@ -407,3 +427,4 @@ class BusinessDashboard(models.AbstractModel):
                              rep=rep or "", repSource=rep_source, repHint=hint, code=str(code or ""), repId=rep_id or 0,
                              branch=(record.source_team_name if old else (record.branch_id.name if "branch_id" in record._fields else "")) or "",
                              net=currency.round(total), mismatch=mismatch, items=products))
+        return numeric_vendors

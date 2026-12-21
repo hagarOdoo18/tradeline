@@ -1,6 +1,7 @@
 <templates xml:space="preserve">
 <t t-name="tradeline_business.Business">
-<main class="tlb" t-ref="root">
+<main class="tlb" t-ref="root" t-att-class="{chartMode: !!canvas.key}">
+  <aside class="columnTip" t-ref="columnTip" role="tooltip" popover="manual" hidden="hidden"/>
   <section t-if="!s.revision" class="loadingPanel">
     <h1><img src="/tradeline_business/static/description/tradeline_logo.png" alt="Tradeline"/> Business</h1>
     <div t-if="s.failure" role="alert">The invoice report could not load. <button class="primary" t-on-click="refresh">Try again</button></div>
@@ -15,23 +16,23 @@
   <p t-if="s.failure" class="warn" role="alert">Refresh failed. Showing the last successful report. <button t-on-click="refresh">Retry</button></p>
   <div t-if="s.busy" class="reloading" role="status">Refreshing invoices…</div>
   <t t-set="f" t-value="s.f"/>
-  <t t-set="d" t-value="report"/>
+  <t t-set="d" t-value="renderReport()"/>
   <t t-set="t" t-value="d.total"/>
   <t t-set="inv" t-value="f.dimension === 'invoice'"/>
   <t t-set="co" t-value="f.dimension === 'company'"/>
   <header class="reportTop">
     <h1><img src="/tradeline_business/static/description/tradeline_logo.png" alt="Tradeline"/> Business</h1>
-    <button t-on-click="() => s.charts = !s.charts" t-att-aria-expanded="s.charts ? 'true' : 'false'">
+    <button t-if="d.rows.length" t-on-click="() => s.charts = !s.charts" t-att-aria-expanded="s.charts ? 'true' : 'false'" aria-controls="tlbCharts">
       <i class="fa fa-bar-chart" aria-hidden="true"/> <t t-esc="s.charts ? 'Hide charts' : 'Show charts'"/>
     </button>
     <button t-on-click="toggleDigest"><i class="fa fa-file-pdf-o" aria-hidden="true"/> PDF reports</button>
-    <button t-on-click="() => s.help = !s.help" t-att-aria-expanded="s.help ? 'true' : 'false'"><i class="fa fa-question-circle-o" aria-hidden="true"/> Help</button>
+    <button class="helpToggle" t-on-click="() => this.toggleHelp()" t-att-aria-expanded="s.help ? 'true' : 'false'"><i class="fa fa-question-circle-o" aria-hidden="true"/> Help</button>
     <button class="excel" t-on-click="excel" t-att-disabled="s.exporting or !d.rows.length or s.busy"><i class="fa fa-file-excel-o" aria-hidden="true"/> <t t-esc="s.exporting ? 'Preparing…' : 'Export Excel'"/></button>
   </header>
   <header class="sub">
     <span><t t-esc="data.company"/> · Data as of <t t-esc="asOf"/> · <t t-esc="data.currency"/> before tax · ABM devices · <t t-esc="dates.join(' – ')"/><b t-if="s.resumed"> · Saved view · Refresh for live data</b></span>
     <button class="jump" t-on-click="() => s.opportunities = !s.opportunities" t-att-aria-expanded="s.opportunities ? 'true' : 'false'"><i class="fa fa-laptop" aria-hidden="true"/> Mac opportunities</button>
-    <button class="jump" t-on-click="() => this.navigate('queue')"><i class="fa fa-inbox" aria-hidden="true"/> Unclassified · <t t-esc="t.unknown.size"/></button>
+    <button class="jump" t-on-click="() => this.navigate('queue')"><i class="fa fa-inbox" aria-hidden="true"/> Unclassified · <t t-esc="inQueue ? reviewStats()[0].count : t.unknown.size"/></button>
     <button class="jump" t-on-click="() => this.board.el.scrollIntoView({block:'start'})"><i class="fa fa-list-ol" aria-hidden="true"/> Rankings</button>
   </header>
   <t t-set="period" t-value="periodOptions()"/>
@@ -57,30 +58,34 @@
       <option value="all" t-att-selected="s.quarter === 'all'">Since 2025</option>
       <option value="custom" t-att-selected="s.quarter === 'custom'">Custom dates</option>
     </select>
-    <label class="compareLabel">Compare
-      <select aria-label="Compare with" t-att-disabled="locked" t-on-change="ev => this.chooseComparison(ev.target.value)">
-        <option value="" t-att-selected="!s.compare">Off</option>
-        <option value="year" t-att-selected="s.compare === 'year'">Last year</option>
-        <option value="previous" t-att-selected="s.compare === 'previous'">Previous period</option>
-        <option value="custom" t-att-selected="s.compare === 'custom'">Custom dates</option>
-      </select>
-    </label>
-    <label class="supplierFilter" title="Exclude supplier and reseller tags, including Supplier (B2B) and child tags"><input type="checkbox" t-model="f.excludeSuppliers" t-on-change="changed"/><span>Exclude suppliers</span></label>
-    <button class="primary" t-att-disabled="locked or !period.valid"><i class="fa fa-refresh" aria-hidden="true"/> <t t-esc="s.busy ? 'Loading…' : 'Refresh'"/></button>
-    <div class="customDates" t-if="s.quarter === 'custom' or s.compare === 'custom'">
-      <t t-if="s.quarter === 'custom'">
-        <label>From <input required="required" type="date" min="2025-01-01" t-model="s.start" t-att-max="s.end || today" t-att-disabled="locked"/></label>
-        <label>To <input required="required" type="date" t-model="s.end" t-att-max="today" t-att-min="s.start || '2025-01-01'" t-att-disabled="locked"/></label>
-      </t>
-      <t t-if="s.compare === 'custom'">
-        <label>Compare from <input required="required" type="date" min="2025-01-01" t-model="s.compareFrom" t-att-max="s.compareTo || today" t-att-disabled="locked"/></label>
-        <label>Compare to <input required="required" type="date" t-model="s.compareTo" t-att-max="today" t-att-min="s.compareFrom || '2025-01-01'" t-att-disabled="locked"/></label>
-      </t>
+    <div class="dateFields" role="group" aria-label="Report dates">
+      <label>From <input required="required" type="date" min="2025-01-01" t-model="s.start" t-on-input="() => s.quarter = 'custom'" t-att-max="today" t-att-disabled="locked"/></label>
+      <label>To <input required="required" type="date" min="2025-01-01" t-model="s.end" t-on-input="() => s.quarter = 'custom'" t-att-max="today" t-att-disabled="locked"/></label>
     </div>
+    <div class="comparisonOptions">
+      <label class="compareLabel">Compare
+        <select aria-label="Compare with" t-att-disabled="locked" t-on-change="ev => this.chooseComparison(ev.target.value)">
+          <option value="" t-att-selected="!s.compare">Off</option>
+          <option value="year" t-att-selected="s.compare === 'year'">Last year</option>
+          <option value="previous" t-att-selected="s.compare === 'previous'">Previous period</option>
+          <option value="custom" t-att-selected="s.compare === 'custom'">Custom dates</option>
+        </select>
+      </label>
+      <div class="dateFields" role="group" aria-label="Comparison dates" t-if="s.compare === 'custom'">
+        <label>Compare from <input required="required" type="date" min="2025-01-01" t-model="s.compareFrom" t-att-max="today" t-att-disabled="locked"/></label>
+        <label>Compare to <input required="required" type="date" min="2025-01-01" t-model="s.compareTo" t-att-max="today" t-att-disabled="locked"/></label>
+      </div>
+    </div>
+    <label class="supplierFilter" title="Exclude supplier and reseller tags, including Supplier (B2B) and child tags"><input type="checkbox" t-model="f.excludeSuppliers" t-on-change="changed"/><span>Exclude suppliers</span></label>
+    <button class="primary" type="submit" t-att-disabled="locked or !period.valid">
+      <i t-att-class="period.pending ? 'fa fa-check' : 'fa fa-refresh'" aria-hidden="true"/>
+      <t t-esc="s.busy ? 'Loading…' : period.pending ? 'Apply' : 'Refresh'"/>
+    </button>
     <div class="periodNote" t-if="!locked and (!period.valid or period.pending)" role="status">
-      <t t-if="!period.valid and s.compare and s.compare !== 'custom'">Comparison unavailable for <t t-esc="s.start"/> – <t t-esc="s.end"/>. Choose a later period or switch comparison off.</t>
-      <t t-elif="!period.valid">Choose valid dates between January 2025 and today.</t>
-      <t t-else="">Refresh to apply dates.</t>
+      <t t-if="!period.rangeValid">Choose dates between January 2025 and today. From must be on or before To.</t>
+      <t t-elif="!period.valid and s.compare === 'custom'">Choose a valid comparison range between January 2025 and today.</t>
+      <t t-elif="!period.valid">Comparison unavailable for <t t-esc="s.start"/> – <t t-esc="s.end"/>. Choose a later period or switch comparison off.</t>
+      <t t-else="">Select Apply to update the report.</t>
     </div>
     <div class="periodNote" t-elif="period.fiscal and s.calendar === 'apple' and s.year === 2025">
       Only Q3 and Q4 of Apple FY2025 are fully covered. Earlier quarters include dates before January 2025.
@@ -97,7 +102,23 @@
     <p t-if="!s.digest.available">Delivery unavailable on test databases or without an Executive schedule.</p>
     <p t-if="s.digest.last">Last report queued for <t t-esc="s.digest.last"/></p>
   </section>
+  <aside t-if="guide.index >= 0" class="businessGuide" role="dialog" aria-label="Dashboard walkthrough" t-on-keydown="ev => ev.key === 'Escape' and this.guideStep(-1)">
+    <div aria-live="polite">
+      <small>Guide · <t t-esc="guide.index + 1"/> of <t t-esc="guide.steps.length"/></small>
+      <h2 t-esc="guide.steps[guide.index][1]"/>
+      <p t-esc="guide.steps[guide.index][2]"/>
+    </div>
+    <footer><button t-on-click="() => this.guideStep(-1)">Close guide</button>
+      <button t-if="guide.index" t-on-click="() => this.guideStep(guide.index - 1)">Back</button>
+      <button class="primary" t-on-click="() => this.guideStep(guide.index + 1)" t-esc="guide.index + 1 === guide.steps.length ? 'Finish' : 'Next'"/>
+    </footer>
+  </aside>
   <section t-if="s.help" class="help">
+    <header><h2>Using TradeLine Business</h2>
+      <button class="openTagGuide" t-on-click="openGuide" aria-haspopup="dialog"><i class="fa fa-tags" aria-hidden="true"/> How the dashboard works</button>
+      <button class="primary startGuide" t-on-click="startGuide">Start walkthrough</button>
+    </header>
+    <details><summary>Field definitions and reporting rules</summary>
     <p><b>Coverage</b> · 2025 uses open and paid migrated invoices. From 2026 we use posted invoices. Customer credits reduce sales. The archive uses journal, team and reference markers to separate XPRS. Totals follow your company and branch access.</p>
     <p><b>Companies</b> · Business tags, tax IDs, reviews and company name evidence identify accounts. Matching tax IDs combine sales across billing names. Select a billing record before editing its tags. Exclude suppliers removes an entire account when any matching record has an active supplier or reseller tag.</p>
     <p><b>Market share</b> · Each row’s net sales divided by the filtered total. Credits can make shares negative. Shares are unavailable when total sales are zero or negative. Comparisons include every matching prior sale in the summary. Rows show the current selection. A percentage change needs a positive prior amount.</p>
@@ -106,14 +127,100 @@
     <p><b>Sales reps</b> · Invoice Sales Rep first. Missing names use consistent evidence from linked orders, original invoices or migrated lines. Open Invoices to see the source. The invoice creator is never used. A shared code and name link periods when the code is unique within each source. Unassigned sales stay at the bottom. Reach counts distinct classified industries on invoices, including suggestions. Choose Administrator reviewed to exclude estimates.</p>
     <p><b>Products</b> · Only devices with vendor ABM count. Devices with an unknown vendor are excluded. Invoice family, category and product name identify devices. Accessory and service keywords take priority. Quantity is signed in invoice units. Product filters show matching lines only. Open the invoice for its full total.</p>
     <p><b>Mac prospects</b> · Positive net iPhone quantity with no Mac purchase across all loaded dates and reps. iPhone only also excludes other purchases. Unresolved lines or mismatches require review. Narrowing dates changes eligibility.</p>
+    </details>
   </section>
+  <dialog class="tagWindow" t-ref="tagWindow" aria-labelledby="tlbTagTitle" t-on-close="() => tagGuide.active = false">
+    <header>
+      <h2 id="tlbTagTitle">How the dashboard works</h2>
+      <button aria-label="Close dashboard guide" t-on-click="() => this.tagWindow.el.close()"><i class="fa fa-times" aria-hidden="true"/></button>
+    </header>
+    <p>Several Odoo tags can describe one industry. The dashboard groups them before comparing them with the company’s TradeLine classification.</p>
+    <div class="tagExample" t-if="data.tagGuide and data.tagGuide.length and data.tagGuide[0].sector and data.tagGuide[0].tags.length > 1">
+      <div><small>Odoo tags</small>
+        <div class="tagLabels"><bdi t-foreach="data.tagGuide[0].tags.slice(0, 3)" t-as="example" t-key="example" t-esc="example"/></div>
+      </div>
+      <i class="fa fa-long-arrow-right" aria-hidden="true"/>
+      <div><small>One TradeLine industry</small><strong t-esc="data.tagGuide[0].sector"/></div>
+    </div>
+    <input type="search" placeholder="Find an Odoo tag or TradeLine industry" aria-label="Search Odoo tags and industries" t-model="tagGuide.search"/>
+    <div class="tagBody" t-if="tagGuide.active" tabindex="0" role="region" aria-label="Classification rules and tag groups" t-key="tagGuide.search">
+      <p>These are the active tags on accounts in the loaded report, before dashboard filters. Search shows the entire group for each match.</p>
+      <t t-set="groupsFound" t-value="tagGroups"/>
+      <p t-if="!groupsFound.length" role="status" t-esc="tagGuide.search ? 'No matching tags or industries in this report.' : 'No contact tags in this report.'"/>
+      <div class="tagGroup" t-foreach="groupsFound" t-as="group" t-key="group.sector">
+        <h3><i t-att-class="industryIcon(group.sector || 'Unclassified')" aria-hidden="true"/> <t t-esc="group.sector || 'No industry mapping'"/></h3>
+        <div class="tagLabels"><bdi t-foreach="group.tags" t-as="tag" t-key="tag" t-esc="tag"/></div>
+      </div>
+      <h3>How TradeLine decides</h3>
+      <p><b>Classification.</b> Administrator decisions take priority, followed by approved names, account research, activity words, brand estimates and broad descriptions.</p>
+      <p><b>Tag check.</b> The dashboard matches whole tag labels after normalizing case, accents and punctuation. Tags from different industries flag a conflict. A single group can fill a blank classification as “Tag only” when there are no other clues. Conflicting evidence needs review.</p>
+      <p><b>Unclassified.</b> A tag without an industry mapping gives no industry evidence. Accounts without a clear result stay unclassified. Supplier and reseller tags can still exclude an entire tax ID when Exclude suppliers is on.</p>
+      <p>Saving a TradeLine classification keeps the original Odoo tags. Updating those tags is a separate action.</p>
+    </div>
+  </dialog>
   <p class="alert" t-foreach="data.notes" t-as="note" t-key="note" t-esc="note"/>
   <div class="comparisonBar" t-if="priorDates" role="status">
     <span>Compared with <b t-esc="priorDates.join(' – ')"/></span>
     <span t-if="comparing">Prior net sales · <b t-esc="money(t.prior)"/> <t t-esc="data.currency"/></span>
     <span class="warn" t-else="">Comparison unavailable due to incomplete coverage.</span>
     <span t-foreach="prior.notes" t-as="note" t-key="note" t-esc="note"/>
+    <button class="primary splitOpen" t-if="comparing" t-on-click="openSplit" t-att-disabled="s.busy">
+      <i class="fa fa-columns" aria-hidden="true"/> Side by side
+    </button>
   </div>
+  <dialog t-ref="splitWindow" class="splitWindow" t-on-keydown="splitKey" t-on-close="() => split.active = false" aria-labelledby="tlbSplitTitle">
+    <t t-if="comparing and split.active">
+      <t t-set="view" t-value="renderSplit()"/>
+      <header><h2 id="tlbSplitTitle">Side by side</h2>
+        <button t-on-click="() => this.splitWindow.el.close()" aria-label="Close comparison">Close</button>
+      </header>
+      <p><t t-esc="data.company"/> · Net sales before tax in <t t-esc="data.currency"/> · ABM devices · <t t-esc="f.excludeSuppliers ? 'Suppliers excluded' : 'Suppliers included'"/></p>
+      <div class="splitTools">
+        <label>Group by
+          <select t-on-change="ev => this.updateSplit('by', ev.target.value)">
+            <option t-foreach="splitKeys" t-as="dim" t-key="dim" t-att-value="dim" t-att-selected="dim === split.by" t-esc="panelNames[dim]"/>
+          </select>
+        </label>
+        <label>Sort by
+          <select t-on-change="ev => this.updateSplit('sort', ev.target.value)">
+            <option value="net">Current sales</option><option value="prior">Prior sales</option>
+            <option value="delta">Biggest sales change</option><option value="units">Biggest unit change</option>
+          </select>
+        </label>
+        <input type="search" placeholder="Find a row in either period" aria-label="Find a comparison row" t-att-value="split.search" t-on-input="ev => this.updateSplit('search', ev.target.value)"/>
+      </div>
+      <div class="splitScroll" tabindex="0" role="region" aria-label="Comparison results">
+        <div class="splitRow splitDates">
+          <strong t-esc="panelNames[split.by]"/>
+          <b>Current<small t-esc="dates.join(' – ')"/></b>
+          <b>Prior<small t-esc="priorDates.join(' – ')"/></b>
+          <b>Change<small>Current minus prior</small></b>
+        </div>
+        <div class="splitRow" t-foreach="[view.total, ...view.rows]" t-as="r" t-key="r_index === 0 ? 'total' : 'row-' + r.key" t-att-class="{splitTotal: r_index === 0}">
+          <strong><bdi t-esc="r.label"/>
+            <small t-if="!r.now">Prior only</small><small t-elif="!r.then">Current only</small>
+            <small t-elif="r.then.label and r.then.label !== r.label" t-esc="r.then.label"/>
+          </strong>
+          <div t-foreach="[r.now, r.then]" t-as="v" t-key="v_index">
+            <t t-if="v">
+              <b t-esc="money(v.net)"/>
+              <small><t t-esc="money(v.units)"/> units · <t t-esc="v.share == null ? '—' : v.share.toFixed(1) + '%'"/> share</small>
+            </t>
+            <small t-else="">No sales</small>
+          </div>
+          <div>
+            <b t-att-class="{gain:r.delta > 0, loss:r.delta &lt; 0}"><t t-esc="r.delta > 0 ? '+' : ''"/><t t-esc="money(r.delta)"/></b>
+            <small><t t-esc="r.units > 0 ? '+' : ''"/><t t-esc="money(r.units)"/> units · <t t-esc="r.percent"/></small>
+          </div>
+        </div>
+        <p t-if="!view.count">No matching rows in either period.</p>
+      </div>
+      <footer><span aria-live="polite"><t t-esc="view.count"/> rows · Page <t t-esc="split.page + 1"/> of <t t-esc="view.pages"/></span>
+        <button t-att-disabled="split.page === 0" t-on-click="() => this.updateSplit('page', split.page - 1)">Previous</button>
+        <button t-att-disabled="split.page + 1 >= view.pages" t-on-click="() => this.updateSplit('page', split.page + 1)">Next</button>
+      </footer>
+    </t>
+  </dialog>
   <div class="metrics">
     <button t-on-click="() => this.switchView('invoice')"><i class="statIcon fa fa-line-chart" aria-hidden="true"/>Net sales · <t t-esc="data.currency"/><strong t-att-title="money(t.net)" t-esc="money(t.net)"/><small t-if="comparing" t-esc="comparisonText(t.net, t.prior)"/><small t-else=""><t t-esc="t.count"/> invoices · <t t-esc="t.credits"/> credits ↗</small></button>
     <button t-on-click="() => this.switchView('company')"><i class="statIcon fa fa-building-o" aria-hidden="true"/>Companies<strong t-esc="t.accounts"/><small t-if="comparing" t-esc="comparisonText(t.accounts, baseline.total.accounts)"/><small t-else=""><t t-esc="t.breadth"/> industries reached ↗</small></button>
@@ -126,66 +233,136 @@
       <strong t-esc="data.incomplete and g[0] !== 'check' ? '—' : d.segments[g[0]]"/><t t-esc="g[1]"/><small t-esc="g[2]"/>
     </button>
   </div>
-  <div t-if="s.charts and d.rows.length" class="graphs">
-    <section>
-      <header><h2 t-esc="chart.daily ? 'Daily sales' : 'Monthly sales'"/><button t-on-click="() => this.switchView(chart.periodKey)" t-esc="chart.daily ? 'Days ↗' : 'Months ↗'"/></header>
-      <small t-if="data.incomplete">Coverage gaps may appear as zero.</small>
-      <small t-elif="peak">Select a <t t-esc="chart.periodKey"/> for invoices<t t-if="chart.periods.some(m => !m.complete)"> · Amber = partial <t t-esc="chart.periodKey"/></t></small>
-      <div class="trendRead" t-if="peak">
-        <b t-esc="(s.highlight ? '' : 'Peak · ') + (s.highlight || peak).label"/> <span t-esc="money((s.highlight || peak).value)"/> <small t-esc="data.currency"/>
+  <div t-if="f.legend.family or f.legend.industry" class="chips legendChips" aria-label="Active chart filters">
+    <span>Chart filters</span>
+    <t t-call="tradeline_business.LegendChips"/>
+    <button t-if="f.legend.family and f.legend.industry" t-on-click="() => this.resetLegend()">Reset both</button>
+  </div>
+  <div t-if="s.charts and (d.rows.length or canvas.key or f.legend.family or f.legend.industry)" class="graphs" id="tlbCharts" role="region" aria-label="Filtered net sales charts" t-ref="canvas" t-att-class="{expanded: !!canvas.key}" t-att-data-panel="canvas.key" t-on-keydown="chartKeys" t-att-style="'--chart-scale:' + canvas.scale / 100">
+    <div class="canvasTools" t-if="canvas.key">
+      <t t-set="bounds" t-value="chartBounds(originalChart.dates)"/>
+      <t t-set="windowDates" t-value="chartBounds(dates)"/>
+      <header>
+        <select aria-label="Expanded chart" t-model="canvas.key"><option value="trend">Sales trend</option><option value="mix">Product mix</option><option value="industry">Industries</option></select>
+        <div class="magnify"><button aria-label="Reduce chart size" t-att-disabled="canvas.scale &lt;= 75" t-on-click="() => canvas.scale -= 25">−</button><span t-esc="canvas.scale + '%'"/><button aria-label="Increase chart size" t-att-disabled="canvas.scale >= 200" t-on-click="() => canvas.scale += 25">+</button></div>
+        <button t-on-click="fullChart" t-esc="canvas.full ? 'Exit full screen' : 'Full screen'"/>
+        <button t-on-click="resetChart">Reset view</button>
+        <button class="canvasClose" t-on-click="() => this.closeChart()">Close</button>
+        <button class="primary" t-on-click="() => this.closeChart(true)">Apply to dashboard</button>
+      </header>
+      <div class="canvasDates" t-if="bounds[0] !== bounds[1]">
+        <label>From <input type="date" t-key="windowDates.join() + '-from'" t-att-value="windowDates[0]" t-att-min="bounds[0]" t-att-max="windowDates[1]" t-on-change="ev => this.previewRange(ev.target.value, windowDates[1])"/></label>
+        <label>To <input type="date" t-key="windowDates.join() + '-to'" t-att-value="windowDates[1]" t-att-min="windowDates[0]" t-att-max="bounds[1]" t-on-change="ev => this.previewRange(windowDates[0], ev.target.value)"/></label>
+        <button t-foreach="[7,30,90]" t-as="days" t-key="days" t-on-click="() => this.chartDays(days)" t-esc="'Last ' + days + ' days'"/>
+        <button t-on-click="() => this.previewRange(bounds[0], bounds[1])">Full range</button>
       </div>
-      <small t-if="dayAverage">Average per full day · <b t-esc="dayAverage"/> <t t-esc="data.currency"/></small>
-      <div class="monthPicker">
+      <p><b t-esc="money(t.net) + ' ' + data.currency"/> · <t t-esc="money(t.units)"/> units · <t t-esc="f.excludeSuppliers ? 'Suppliers excluded' : 'Suppliers included'"/>
+        <t t-if="comparing"> · Compared with <t t-esc="priorDates.join(' – ')"/></t>
+        <t t-if="f.legend.family"> · <t t-esc="legendLabel('family')"/></t>
+        <t t-if="f.legend.industry"> · <t t-esc="legendLabel('industry')"/></t>
+        <t t-if="f.legend.family or f.legend.industry"> · <button t-on-click="() => this.resetLegend()">Clear legend filters</button></t>
+      </p>
+      <p t-if="canvas.error" role="alert" t-esc="canvas.error"/>
+      <p t-if="!d.rows.length" role="status">No matching sales. Adjust dates or legend filters.</p>
+    </div>
+    <section class="salesTrend">
+      <t t-set="plot" t-value="trendPlot"/>
+      <t t-set="point" t-value="s.highlight || plot.peak"/>
+      <header><h2 t-esc="chart.daily ? 'Daily sales' : 'Monthly sales'"/><button t-on-click="() => this.switchView(chart.periodKey)" t-esc="chart.daily ? 'Days ↗' : 'Months ↗'"/><button class="chartExpand" aria-label="Expand trend chart" t-on-click="ev => this.expandChart('trend', ev)">Expand ↗</button></header>
+      <small t-if="data.incomplete">Coverage gaps may appear as zero.</small>
+      <small t-elif="point">Net <t t-esc="data.currency"/><t t-if="plot.current"> · Select a point for invoices</t><t t-if="plot.count > 2"> · Drag to zoom</t><t t-if="plot.current and plot.periods.some(m => !m.complete)"> · <i class="partialKey"/> Partial <t t-esc="chart.periodKey"/></t></small>
+      <small t-else="">No matching prior dates in this range.</small>
+      <div class="trendLegend" t-if="chart.previous.length" role="group" aria-label="Visible sales lines">
+        <button type="button" class="currentLine" t-att-aria-pressed="plot.current ? 'true' : 'false'" t-att-disabled="plot.current and !plot.previous.length" t-on-click="() => this.toggleTrend('current')">Current</button>
+        <button type="button" class="previousLine" t-att-aria-pressed="s.trendSeries !== 'current' ? 'true' : 'false'" t-att-disabled="s.trendSeries === 'prior'" t-on-click="() => this.toggleTrend('prior')">Prior</button>
+      </div>
+      <div class="trendRead" t-if="point">
+        <b t-esc="(s.highlight ? '' : 'Peak · ') + (plot.current ? point.label : point.priorLabel)"/> <span t-esc="money(plot.current ? point.value : point.prior)"/>
+        <small t-if="plot.current and plot.previous.length" class="priorKey">
+          <t t-esc="point.prior != null ? point.priorLabel + ' · ' + money(point.prior) : 'No matching ' + chart.periodKey"/>
+        </small>
+      </div>
+      <div class="monthPicker" t-if="plot.current">
         <label>Open invoices by <t t-esc="chart.periodKey"/>
           <select t-on-change="chooseMonth">
             <option value="">Choose <t t-esc="chart.periodKey"/></option>
-            <option t-foreach="chart.periods" t-as="m" t-key="m.key" t-att-value="m.key"><t t-esc="m.label"/> · <t t-esc="money(m.value)"/></option>
+            <option t-foreach="plot.periods" t-as="m" t-key="m.key" t-att-value="m.key"><t t-esc="m.label"/> · <t t-esc="money(m.value)"/></option>
           </select>
         </label>
       </div>
       <div class="trendWrap">
-      <div class="scale"><span t-esc="compact.format(chart.high)"/><span t-if="chart.high !== chart.low" t-esc="compact.format(chart.low)"/></div>
+      <div class="scale"><span t-esc="compact.format(plot.high)"/><span t-if="plot.high !== plot.low" t-esc="compact.format(plot.low)"/></div>
       <div>
-      <svg class="trend" viewBox="0 0 500 130" t-att-aria-label="chart.daily ? 'Daily net sales' : 'Monthly net sales'">
+      <svg class="trend" viewBox="0 0 500 130" preserveAspectRatio="none" role="group" t-att-aria-label="(chart.daily ? 'Daily' : 'Monthly') + ' net sales. Use the arrow keys to explore.' + (plot.current ? ' Press Enter to open invoices.' : '')"
+        t-on-pointerdown="startTrendDrag" t-on-pointermove="moveTrendDrag" t-on-pointerup="endTrendDrag" t-on-pointercancel="endTrendDrag" t-on-lostpointercapture="endTrendDrag">
         <path d="M8 10H492 M8 63H492 M8 117H492" stroke="#e5ebe7"/>
-        <line x1="8" x2="492" t-att-y1="chart.zero" t-att-y2="chart.zero" stroke="#bfcac3"/>
+        <line x1="8" x2="492" t-att-y1="plot.zero" t-att-y2="plot.zero" stroke="#bfcac3"/>
         <defs><linearGradient id="tlbSales" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stop-color="#00aa68" stop-opacity=".32"/>
           <stop offset="100%" stop-color="#00aa68" stop-opacity=".02"/>
         </linearGradient></defs>
-        <polygon t-if="chart.periods.length > 1" t-att-points="'8,' + chart.zero + ' ' + chart.points + ' 492,' + chart.zero" fill="url(#tlbSales)"/>
-        <polyline t-att-points="chart.points" fill="none" stroke="#00804a" stroke-width="3" stroke-linejoin="round"/>
-        <g t-foreach="chart.periods" t-as="m" t-key="m.key" t-on-mouseenter="() => s.highlight = m" t-on-mouseleave="() => s.highlight = null" t-on-focus="() => s.highlight = m" t-on-blur="() => s.highlight = null" t-att-aria-label="m.label + ' · ' + money(m.value)" role="button" tabindex="0" t-on-click="() => this.focus(chart.periodKey, m.key)" t-on-keydown="ev => ev.key === 'Enter' and this.focus(chart.periodKey, m.key)">
-          <title><t t-esc="m.label"/> · <t t-esc="money(m.value)"/></title>
-          <circle t-att-cx="m.x" t-att-cy="m.y" t-att-r="chart.periods.length > 36 ? 3 : 4.5" t-att-fill="m.complete ? '#00804a' : '#be7a19'" stroke="white" stroke-width="1.5"/>
-          <circle t-att-cx="m.x" t-att-cy="m.y" t-att-r="Math.min(10, 242 / Math.max(1, chart.periods.length - 1))" fill="transparent"/>
+        <polygon t-if="plot.current and plot.count > 1" t-att-points="'8,' + plot.zero + ' ' + plot.points + ' 492,' + plot.zero" fill="url(#tlbSales)"/>
+        <polyline t-if="plot.previous.length > 1" t-att-points="plot.priorPoints" fill="none" stroke="#506c9b" stroke-width="2" stroke-dasharray="6 4" stroke-linejoin="round"/>
+        <circle t-if="plot.current and plot.previous.length === 1" t-att-cx="plot.previous[0].x" t-att-cy="plot.previous[0].priorY" r="4" fill="#506c9b"/>
+        <polyline t-if="plot.current" t-att-points="plot.points" fill="none" stroke="#00804a" stroke-width="3" stroke-linejoin="round"/>
+        <t t-set="hitWidth" t-value="484 / Math.max(1, plot.count - 1)"/>
+        <g t-foreach="plot.current ? plot.periods : plot.previous" t-as="m" t-key="m.key" t-on-mouseenter="() => s.highlight = m" t-on-mouseleave="() => s.highlight = null" t-on-focus="() => s.highlight = m" t-on-blur="() => s.highlight = null"
+          t-att-aria-label="plot.current ? m.label + ' · ' + money(m.value) + (m.complete ? '' : ' · Partial') + (plot.previous.length and m.prior != null ? ' · Compared with ' + m.priorLabel + ' · ' + money(m.prior) : '') : m.priorLabel + ' · ' + money(m.prior)"
+          t-att-role="plot.current ? 'button' : 'img'" t-att-tabindex="m_index === 0 ? '0' : '-1'" t-on-click="() => plot.current and this.focus(chart.periodKey, m.key)" t-on-keydown="ev => this.trendKey(ev, m)">
+          <title><t t-esc="plot.current ? m.label : m.priorLabel"/> · <t t-esc="money(plot.current ? m.value : m.prior)"/></title>
+          <circle t-att-cx="m.x" t-att-cy="plot.current ? m.y : m.priorY" t-att-r="plot.count > 36 ? 3 : 4.5" t-att-style="'--point-color:' + (!plot.current ? '#506c9b' : m.complete ? '#00804a' : '#be7a19')" fill="var(--point-color)" stroke="white" stroke-width="1.5"/>
+          <rect t-att-x="m.x - hitWidth / 2" y="0" t-att-width="hitWidth" height="130" fill="transparent"/>
         </g>
+        <rect t-if="s.trendDrag" t-att-x="s.trendDrag.x" y="0" t-att-width="s.trendDrag.width" height="130" fill="#00783b" fill-opacity=".15" stroke="#00783b" pointer-events="none"/>
       </svg>
-      <div class="axis"><span t-foreach="chart.periods.filter((m,i) => i === 0 || i === chart.periods.length - 1 || (i % Math.ceil(chart.periods.length / 4) === 0 and i &lt; chart.periods.length - 2))" t-as="m" t-key="m.key" t-esc="m.label"/></div>
+      <div class="axis"><span t-foreach="plot.ticks" t-as="m" t-key="m.key" t-att-style="'left:' + m.x / 5 + '%'" t-esc="plot.current ? m.label : m.priorLabel || '—'"/></div>
       </div></div>
+      <div t-if="chart.periods.length > 2" class="trendTools" role="group" aria-label="Zoom sales trend">
+        <button type="button" aria-label="Zoom in" title="Zoom in" t-att-disabled="plot.count &lt;= 2" t-on-click="() => this.adjustTrend('in')"><i class="fa fa-plus" aria-hidden="true"/></button>
+        <button type="button" aria-label="Zoom out" title="Zoom out" t-att-disabled="plot.count === chart.periods.length" t-on-click="() => this.adjustTrend('out')"><i class="fa fa-minus" aria-hidden="true"/></button>
+        <button type="button" aria-label="Earlier dates" title="Earlier dates" t-att-disabled="!plot.start" t-on-click="() => this.adjustTrend('earlier')"><i class="fa fa-angle-left" aria-hidden="true"/></button>
+        <span aria-live="polite" t-if="plot.current"><t t-esc="plot.periods[0].label"/> – <t t-esc="plot.periods[plot.count - 1].label"/></span>
+        <span aria-live="polite" t-elif="plot.previous.length"><t t-esc="plot.previous[0].priorLabel"/> – <t t-esc="plot.previous[plot.previous.length - 1].priorLabel"/></span>
+        <span aria-live="polite" t-else="">No prior data</span>
+        <button type="button" aria-label="Later dates" title="Later dates" t-att-disabled="plot.start + plot.count === chart.periods.length" t-on-click="() => this.adjustTrend('later')"><i class="fa fa-angle-right" aria-hidden="true"/></button>
+        <button type="button" aria-label="Reset zoom" t-att-disabled="plot.count === chart.periods.length" t-on-click="() => this.adjustTrend('reset')">Reset</button>
+      </div>
+      <div class="trendSummary" t-if="plot.current">
       <button t-if="movement" class="movement" t-on-click="() => this.focus(chart.periodKey, movement.key)">
-        <b t-att-class="{down:movement.down}" t-esc="movement.amount"/> <t t-esc="movement.label"/> · <t t-esc="chart.daily ? 'Full days' : 'Full months'"/> ↗
+        <b t-att-class="{down:movement.down}" t-esc="movement.amount"/> <t t-esc="movement.label"/> ↗
       </button>
+      <small t-if="dayAverage">Full day average · <b t-esc="dayAverage"/></small>
+      </div>
     </section>
-    <section>
-      <header><h2>Product mix</h2><button t-on-click="() => this.switchView('family')">Families ↗</button><button t-on-click="() => this.switchView('product')">Products ↗</button></header>
-      <small>Share of positive family sales</small>
+    <section class="mixPanel">
+      <header><h2>Product mix</h2><button t-on-click="() => this.switchView('family')">Families ↗</button><button t-on-click="() => this.switchView('product')">Products ↗</button><button class="chartExpand" aria-label="Expand mix chart" t-on-click="ev => this.expandChart('mix', ev)">Expand ↗</button></header>
+      <small>Share of positive net sales by family</small>
       <div class="mix" t-if="chart.slices.length">
-        <div class="ring"><div class="pie" title="Select a family to see its products" t-on-click="pickSlice" t-att-style="'background:' + chart.fill"/>
-          <div class="ringLabel"><b t-esc="Math.round(chart.slices[0].percent) + '%'"/><small t-esc="chart.slices[0].key"/></div>
+        <t t-set="activeSlice" t-value="chart.slices[s.slice] || chart.slices[0]"/>
+        <div class="ring"><div class="pie" title="Select a family to see its products" t-on-click="pickSlice" t-on-pointermove="ev => s.slice = this.sliceAt(ev)" t-on-pointerleave="() => s.slice = 0" t-att-style="'background:' + chart.fill"/>
+          <div class="ringLabel"><b t-esc="percent(activeSlice.percent)"/><small t-esc="activeSlice.key"/><small t-if="canvas.key" t-esc="money(activeSlice.value) + ' ' + data.currency"/></div>
         </div>
-        <div><button t-foreach="chart.slices" t-as="slice" t-key="slice_index" t-att-title="money(slice.value)" t-on-click="() => slice.other ? this.switchView('family') : this.focus('family', slice.key)">
-          <i t-att-style="'background:' + slice.color"/><span t-esc="slice.key"/><b t-esc="slice.percent &lt; 0.05 ? '&lt;0.1%' : slice.percent.toFixed(1) + '%'"/>
-        </button></div>
+        <div><div class="legendRow" t-foreach="chart.slices" t-as="slice" t-key="slice.other ? 'other' : 'family-' + slice.key">
+          <label><input type="checkbox" checked="checked" t-att-aria-label="'Include ' + slice.key"
+            t-on-change="() => this.toggleLegend('family', slice.keys || [slice.key])"/></label>
+          <button t-att-title="slice.key + ' · ' + money(slice.value) + ' ' + data.currency" t-on-mouseenter="() => s.slice = slice_index" t-on-mouseleave="() => s.slice = 0" t-on-focus="() => s.slice = slice_index" t-on-blur="() => s.slice = 0" t-on-click="() => slice.other ? this.switchView('family') : this.focus('family', slice.key)">
+          <i t-att-style="'background:' + slice.color"/><span t-esc="slice.key"/><b t-esc="percent(slice.percent)"/>
+        </button></div></div>
       </div>
       <p t-else="">No positive family sales.</p>
+      <t t-call="tradeline_business.LegendOptions"><t t-set="dim" t-value="'family'"/></t>
     </section>
-    <section>
-      <header><h2>Top industries</h2><button t-on-click="() => this.switchView('industry')">View all ↗</button></header>
-      <small>Net <t t-esc="data.currency"/> · Select an industry to explore its companies and products</small>
-      <button class="sector" t-foreach="chart.industries.slice(0,5)" t-as="sector" t-key="sector.key" t-on-click="() => this.focus('industry', sector.key)" t-att-title="money(sector.value)">
+    <section class="industryPanel chartIndustries">
+      <header><h2>Top industries</h2><button t-on-click="() => this.switchView('industry')">View all ↗</button><button class="chartExpand" aria-label="Expand industry chart" t-on-click="ev => this.expandChart('industry', ev)">Expand ↗</button></header>
+      <small>Net <t t-esc="data.currency"/> · Select an industry for companies</small>
+      <div class="legendRow" t-foreach="chart.industries.slice(0,canvas.key ? chart.industries.length : 5)" t-as="sector" t-key="sector.key">
+        <label><input type="checkbox" checked="checked" t-att-aria-label="'Include ' + sector.key"
+          t-on-change="() => this.toggleLegend('industry', [sector.key])"/></label>
+        <button class="sector" t-on-click="() => this.focus('industry', sector.key)" t-att-title="sector.key + ' · ' + money(sector.value) + ' ' + data.currency">
         <em aria-hidden="true" t-att-class="industryIcon(sector.key)"/><span t-esc="sector.key"/><b t-esc="compact.format(sector.value)"/><i t-att-style="'--ratio:' + sector.width / 100" t-att-class="{loss: sector.value &lt; 0}"/>
-      </button>
+        </button>
+      </div>
+      <t t-call="tradeline_business.LegendOptions"><t t-set="dim" t-value="'industry'"/></t>
     </section>
   </div>
   <t t-set="seller" t-value="f.pins.rep"/>
@@ -228,7 +405,7 @@
         <small t-elif="inv">Select a document to open the original. Counts include credits.</small>
         <small t-elif="f.dimension === 'product'">Choose a product for its invoices, or Companies to see who bought it.</small>
         <small t-else="" t-esc="panelNames[f.dimension] + ' · ' + d.rows.length + ' results'"/>
-        <button t-if="pins.length > 1 or f.segment or f.flag or f.query or f.source or f.differences"
+        <button t-if="pins.length > 1 or f.segment or f.flag or f.query or f.source or f.differences or f.legend.family or f.legend.industry"
           t-on-click="() => this.resetExplorer()" t-esc="seller ? 'Reset to this rep' : 'Reset to this industry'"/>
         <select t-att-aria-label="seller ? 'More sales rep views' : 'More industry views'" t-on-change="ev => this.exploreBy(ev.target.value)">
           <option value="">More views</option>
@@ -242,7 +419,7 @@
       <div><button t-foreach="['company','product','invoice','rep']" t-as="dest" t-key="dest"
         t-att-class="{selected: !s.stacked and f.dimension === dest}" t-on-click="() => this.switchView(dest)" t-esc="panelNames[dest]"/></div>
     </div>
-    <div class="backBar" t-if="!exploring and (pins.length or f.segment or f.flag or f.query or f.source or f.differences)">
+    <div class="backBar" t-if="!exploring and (pins.length or f.segment or f.flag or f.query or f.source or f.differences or f.legend.family or f.legend.industry)">
       <button t-on-click="() => this.root.el.scrollTo(0, 0)"><i class="fa fa-arrow-up"/> Overview</button>
       <span t-esc="panelNames[f.dimension] + ' · ' + d.rows.length + ' results'"/>
       <button t-on-click="reset">Clear all filters</button>
@@ -250,7 +427,7 @@
     <label t-if="!exploring" class="mobileDimension">Rankings
       <select t-att-value="inQueue ? 'queue' : s.stacked ? 'overview' : f.dimension" t-on-change="ev => this.navigate(ev.target.value)">
         <option value="overview" t-att-selected="s.stacked">All rankings</option>
-        <option value="queue" t-att-selected="inQueue">Unclassified</option>
+        <option value="queue" t-att-selected="inQueue" t-esc="inQueue ? reviewFilter[1] : 'Unclassified'"/>
         <option t-foreach="tabs" t-as="pair" t-key="pair[0]" t-att-value="pair[0]" t-att-selected="!inQueue and !s.stacked and pair[0] === f.dimension" t-esc="pair[1]"/>
       </select>
     </label>
@@ -259,7 +436,7 @@
       <button t-foreach="primaryTabs" t-as="key" t-key="key" t-att-class="{active: !inQueue and !s.stacked and key === f.dimension}" t-on-click="() => this.navigate(key)" t-esc="panelNames[key]"/>
       <select class="moreViews" aria-label="More rankings" t-on-change="ev => this.navigate(ev.target.value)">
         <option value="" disabled="disabled" t-att-selected="!inQueue and primaryTabs.includes(f.dimension)">More</option>
-        <option value="queue" t-att-selected="inQueue">Unclassified</option>
+        <option value="queue" t-att-selected="inQueue" t-esc="inQueue ? reviewFilter[1] : 'Unclassified'"/>
         <option t-foreach="['category','branch','month','day']" t-as="key" t-key="key" t-att-value="key" t-att-selected="f.dimension === key" t-esc="panelNames[key]"/>
       </select>
     </nav>
@@ -282,7 +459,7 @@
     </div>
     <div class="audit" t-if="co or s.filters" t-att-class="{compact: co and f.segment and !s.filters}">
       <button class="checksToggle" t-on-click="() => s.checks = !s.checks" t-att-aria-expanded="s.checks ? 'true' : 'false'">
-        <i class="fa fa-tags"/> Tags and classification <t t-esc="s.checks ? '−' : '+'"/>
+        <i class="fa fa-tags"/> Classification filters <t t-esc="s.checks ? '−' : '+'"/>
       </button>
       <t t-if="s.checks">
       <small style="flex-basis:100%">Rankings include rule-based, recommended and tentative industries. Tentative matches need review. Odoo tags change only when you update them.</small>
@@ -300,7 +477,8 @@
       <button t-on-click="() => this.audit('Verified')" t-att-class="{active: f.flag === 'Verified'}">Reviewed <b t-esc="t.verified.size"/></button>
       </t>
     </div>
-    <div t-if="(!exploring and pins.length) or f.segment or f.flag or f.source" class="chips">
+    <div t-if="(!exploring and pins.length) or f.segment or f.flag or f.source or f.legend.family or f.legend.industry" class="chips">
+      <t t-call="tradeline_business.LegendChips"/>
       <button t-if="f.segment" t-on-click="() => this.selectGroup(f.segment)"><t t-esc="segmentLabel"/> ×</button>
       <button t-if="f.flag" t-on-click="() => this.audit(f.flag)"><t t-esc="f.flag === 'Proposed' ? 'Recommended' : f.flag === 'auto' ? 'Rule-based' : f.flag === 'research' ? 'Unclassified' : f.flag"/> ×</button>
       <button t-if="f.source" t-on-click="() => {f.source = ''; this.changed()}"><t t-esc="f.source"/> ×</button>
@@ -333,10 +511,11 @@
             Unassigned documents · <t t-esc="t.attribution.archive"/> archive · <t t-esc="t.attribution.current"/> Odoo ↗
           </button>
         </div>
+        <t t-set="columns" t-value="tableColumns(dim, true)"/>
+        <t t-call="tradeline_business.CardGuide"/>
         <div class="scroll" tabindex="0">
           <table t-att-aria-label="panelNames[dim]">
-            <thead><tr><th>#</th><th t-esc="rep ? 'Sales rep' : 'Industry'"/><th class="numeric">Net sales</th><t t-call="tradeline_business.ShareHeaders"/><th class="numeric">Companies</th>
-              <th t-esc="rep ? 'Industries' : 'Leading rep'"/><th>Top family</th><th class="numeric">Net qty</th><th class="numeric">Invoices / credits</th><th class="numeric">Last sale</th></tr></thead>
+            <t t-call="tradeline_business.TableHead"/>
             <tbody>
               <tr t-foreach="rows.slice(0,s.limits[dim])" t-as="entry" t-key="entry.key">
                 <td t-esc="entry.rank"/>
@@ -369,16 +548,33 @@
       <p>Rankings include these suggestions. Check the evidence before confirming or correcting them.</p>
       <button t-on-click="() => this.audit('Tentative')">Back to companies</button>
     </div>
-    <div t-if="inQueue" class="queueIntro">
-      <b t-esc="d.rows.length ? 'Review one company at a time' : 'No unclassified accounts in this selection'"/>
-      <button t-on-click="() => this.audit('Identity needed')" t-att-class="{active: f.flag === 'Identity needed'}">Identity needed</button>
-      <button t-on-click="() => this.audit('More evidence')" t-att-class="{active: f.flag === 'More evidence'}">More evidence</button>
-      <button t-if="f.flag !== 'research'" t-on-click="() => this.navigate('queue')">All unclassified</button>
-      <p>Identity needed means the billing name alone cannot identify the business. More evidence means the activity is unclear. Check the invoices, then choose Classify. Saving for Tradeline removes the company from this list. Only linked contacts can be updated in Odoo.</p>
-      <button t-on-click="() => this.navigate('company')">Back to companies</button>
-    </div>
+    <section t-if="inQueue" class="tagReview" aria-label="Company classification review">
+      <div class="tagReviewTitle">
+        <h2>Company classification review</h2>
+        <button t-on-click="openGuide"><i class="fa fa-question-circle-o" aria-hidden="true"/> How the dashboard works</button>
+        <button t-on-click="() => this.navigate('company')">All companies ↗</button>
+      </div>
+      <div class="reviewFilters" role="group" aria-label="Review by classification or tag">
+        <button t-foreach="reviewStats()" t-as="item" t-key="item.key" t-att-data-filter="item.key"
+          t-att-aria-pressed="reviewFilter[0] === item.key ? 'true' : 'false'" t-on-click="() => this.reviewBy(item.key)">
+          <span t-esc="item.label"/><b t-esc="item.count"/>
+        </button>
+      </div>
+      <small>Only companies without a TradeLine classification count as unclassified. A company can appear in several checks.</small>
+      <div class="reviewPrompt">
+        <span t-esc="reviewFilter[3]"/>
+        <label t-if="reviewFilter[0] === 'research'">Reason
+          <select t-on-change="ev => this.reviewBy(ev.target.value)">
+            <option value="research" t-att-selected="f.flag === 'research'">All reasons</option>
+            <option value="Identity needed" t-att-selected="f.flag === 'Identity needed'">Identity needed</option>
+            <option value="More evidence" t-att-selected="f.flag === 'More evidence'">More evidence</option>
+          </select>
+        </label>
+      </div>
+      <p t-if="!d.rows.length" role="status">No companies match this check. Choose another check or adjust the filters.</p>
+    </section>
     <header class="rankHeader" data-board="company">
-      <h2><t t-esc="inQueue ? 'Unclassified' : f.dimension === 'product' ? 'Product totals' : f.dimension === 'family' ? 'Family totals' : panelNames[f.dimension]"/> <span t-esc="d.rows.length"/></h2>
+      <h2><t t-esc="inQueue ? reviewFilter[1] : f.dimension === 'product' ? 'Product totals' : f.dimension === 'family' ? 'Family totals' : panelNames[f.dimension]"/> <span t-esc="d.rows.length"/></h2>
       <t t-if="inv">
         <button t-if="d.rows.some(r => r.doc.source === 'Odoo')" t-on-click="() => this.originals('Odoo')">Open Odoo invoices ↗</button>
         <button t-if="d.rows.some(r => r.doc.source === 'Archive')" t-on-click="() => this.originals('Archive')">Open archive ↗</button>
@@ -390,21 +586,12 @@
     </header>
     <small class="scope" t-if="f.dimension === 'product' and !grouped">Grouped by invoice product name and SKU. Select a product for its invoices. Net sales per unit includes credits and appears only for positive net quantities.</small>
     <small class="scope" t-if="co and f.segment">iPhone quantities and orders use the full loaded period across reps. Sales reflect the filters above.</small>
+    <t t-set="columns" t-value="tableColumns(f.dimension, false, exploring)"/>
+    <t t-call="tradeline_business.CardGuide"/>
     <div class="scroll" tabindex="0">
     <t t-set="page" t-value="tablePage"/>
-    <table class="resultTable" t-att-class="{grouped}" t-att-aria-label="panelNames[f.dimension]">
-      <thead><tr><th>#</th><th t-esc="inv ? 'Document' : co ? 'Company' : f.dimension === 'product' ? 'Product' : f.dimension === 'family' ? 'Family' : 'Ranking'"/>
-        <th class="numeric" t-att-aria-sort="f.metric === 'net' ? (f.asc ? 'ascending' : 'descending') : false"><button t-on-click="() => this.sortBy('net')">Net sales · <t t-esc="data.currency"/></button></th>
-        <t t-call="tradeline_business.ShareHeaders"/>
-        <th class="numeric"><button t-on-click="() => this.sortBy('units')">Net qty</button></th>
-        <th class="numeric" t-att-aria-sort="f.metric === 'last' ? (f.asc ? 'ascending' : 'descending') : false"><button t-on-click="() => this.sortBy('last')" t-esc="inv ? 'Date' : 'Last sale'"/></th>
-        <t t-if="co and f.segment"><th>Next step</th><th>Net iPhones / orders</th></t><th t-if="(co or inv) and (!f.pins.industry or s.checks)">Tradeline industry</th><th t-if="co and (!exploring or s.checks)">Odoo industry (tags)</th><th t-if="co">Comparison</th><th t-if="co and !seller">Leading rep</th>
-        <th t-if="inv">Company / rep</th>
-        <t t-if="!grouped">
-          <th class="numeric" t-if="f.dimension === 'product'">Net / unit</th>
-          <t t-if="!inv"><th class="numeric">Invoices / credits</th><th class="numeric" t-if="!co">Accounts</th><th t-if="f.dimension === 'rep' and !exploring">Industries</th></t>
-          <th t-if="f.dimension !== 'family'">Top family</th><th>Details</th>
-        </t></tr></thead>
+    <table class="resultTable" t-att-class="{grouped, reviewing:inQueue}" t-att-aria-label="panelNames[f.dimension]">
+      <t t-call="tradeline_business.TableHead"/>
       <tbody>
       <t t-foreach="page.rows" t-as="r" t-key="r.subtotal ? 'group-' + r.key : r.group ? r.group.rank + '-' + r.key : r.key">
         <t t-set="c" t-value="r.customer"/>
@@ -436,7 +623,10 @@
               </div>
             </t>
             <small t-if="inv"><t t-esc="r.doc.source"/> · <t t-esc="r.doc.refund ? 'Credit' : 'Invoice'"/> · <t t-esc="r.doc.branch"/></small>
-            <button t-if="co and c.review and !exploring" class="mobileWarning" t-on-click="() => this.expand(r)">⚠ Review</button>
+            <button t-if="inQueue" class="reviewCompany" t-on-click="() => this.expand(r)" t-att-aria-expanded="s.expanded === r.key ? 'true' : 'false'">
+              <i t-att-class="s.expanded === r.key ? 'fa fa-chevron-up' : 'fa fa-chevron-down'" aria-hidden="true"/> <t t-esc="s.expanded === r.key ? 'Close review' : 'Review'"/>
+            </button>
+            <button t-elif="co and c.review and !exploring" class="mobileWarning" t-on-click="() => this.expand(r)">⚠ Review</button>
             <small class="mobileRep" t-if="co and f.segment" t-esc="r.leadingRep"/>
             <div t-if="co" class="shortcuts">
               <button t-on-click="() => this.drill(r, 'product')">Products ↗</button>
@@ -444,24 +634,26 @@
               <button t-if="c.members" t-on-click="() => this.expand(r)"><t t-esc="c.members.length"/> records · Same tax ID</button>
               <button t-elif="c.partner" t-on-click="() => this.contact(c)">Contact ↗</button>
             </div>
-            <small class="warn" t-if="exploring and co and !s.checks and c.status === 'Tentative'">⚠ Tentative classification</small>
             <small t-if="co and !c.partner">Unlinked archive account</small>
           </td>
           <td data-label="Net sales"><button t-on-click="() => this.drill(r, 'invoice')" t-esc="money(r.net)"/></td>
           <t t-call="tradeline_business.ShareCells"><t t-set="entry" t-value="r"/></t>
+          <t t-if="co">
+            <t t-call="tradeline_business.Classification"/>
+            <td class="companyTags" data-label="Odoo tags">
+              <span t-esc="(c.tags || []).join(' · ') || (c.partner ? 'No tags' : 'No linked contact')"/>
+              <button class="supplierReason" t-if="c.supplier" t-on-click="() => this.expand(r)" t-att-aria-expanded="s.expanded === r.key ? 'true' : 'false'">
+                <i class="fa fa-tag" aria-hidden="true"/> <t t-esc="c.supplierFromPrior ? 'Supplier in prior period' : 'Supplier'"/> <t t-esc="s.expanded === r.key ? '−' : '+'"/>
+              </button>
+              <small t-elif="f.excludeSuppliers and (c.partner or c.members)">No supplier tag</small>
+            </td>
+          </t>
           <td data-label="Net qty" t-esc="r.units"/>
           <td t-att-data-label="inv ? 'Date' : 'Last sale'" t-esc="inv ? r.doc.date : r.last || '—'"/>
           <t t-if="co and f.segment"><td data-label="Next step" class="next" t-esc="opportunity(profiles.get(r.key)) || 'Review product mix'"/><td data-label="iPhones / orders"><t t-esc="r.phones"/> / <t t-esc="r.orders"/></td></t>
-          <td data-label="Industry" t-if="(co or inv) and (!f.pins.industry or s.checks)">
-            <button class="tentative" t-if="co and c.status === 'Tentative'" t-on-click="() => this.expand(r)" t-att-aria-expanded="s.expanded === r.key ? 'true' : 'false'">⚠ Tentative · <t t-esc="c.hints"/></button>
-            <span class="tentative" t-elif="c.status === 'Tentative'">⚠ Tentative · <t t-esc="c.hints"/></span>
-            <button t-elif="!f.pins.industry" class="industryLink" t-on-click="() => this.focus('industry', c.industry)" t-att-title="'Explore ' + c.industry"><t t-esc="c.industry"/> ↗</button>
-            <b t-else="" t-esc="c.industry"/>
-            <small class="reviewNote" t-if="inQueue and c.evidence" t-esc="c.evidence"/>
-            <small t-if="c.status === 'Proposed'">Recommended · <t t-esc="c.confidence"/> confidence</small><small t-esc="c.origin === 'Needs research' ? c.research || c.hints || 'No clear signal' : c.origin"/></td>
-          <td data-label="Odoo tags" t-if="co and (!exploring or s.checks)"><t t-esc="c.saved || '—'"/><small t-if="c.tags and c.tags.length">Tags · <t t-esc="c.tags.join(' · ')"/></small></td>
+          <t t-if="inv and (!f.pins.industry or s.checks)" t-call="tradeline_business.Classification"/>
           <td data-label="Comparison" t-if="co"><button class="flag" t-att-class="{warning: c.comparison !== 'Match', conflict: c.comparison === 'Different'}" t-on-click="() => this.expand(r)" t-att-aria-expanded="s.expanded === r.key ? 'true' : 'false'"><i t-if="c.comparison !== 'Match'" class="fa fa-exclamation-triangle" aria-hidden="true"/> <t t-esc="warning(c)"/> <t t-esc="s.expanded === r.key ? '−' : '+'"/></button>
-            <div class="shortcuts" t-if="c.partner or c.archiveInvoice">
+            <div class="shortcuts" t-if="!inQueue and (c.partner or c.archiveInvoice)">
               <button t-if="!c.members and c.partner and c.status !== 'Tentative' and c.status !== 'Tagged' and c.comparison !== 'Tag conflict' and c.comparison !== 'Match' and c.industry !== 'Unclassified'" t-att-disabled="s.busy or s.saving" t-on-click="() => this.editIndustry(r, true)">Update Odoo tags</button>
               <button t-att-disabled="s.busy or s.saving" t-on-click="() => this.editIndustry(r)" t-esc="(c.status === 'Tentative' or c.status === 'Tagged') ? 'Review suggestion' : c.industry === 'Unclassified' ? 'Classify' : 'Correct Tradeline'"/>
             </div>
@@ -481,13 +673,26 @@
         </tr>
         <tr t-if="s.expanded === r.key" class="detail"><td colspan="20">
           <t t-if="co">
-            <label t-if="r.customer.members">Combined by tax ID · Choose the record to review
+            <div class="supplierScope" t-if="r.customer.supplier">
+              <b t-esc="r.customer.supplierFromPrior ? 'Supplier tag found in the prior period' : 'Supplier or reseller tag found'"/>
+              <span>Exclude suppliers removes this account and all billing records with the same tax ID.</span>
+              <div t-foreach="supplierRecords(r)" t-as="source" t-key="source_index">
+                <b t-esc="source.name"/> <span t-if="source.partner"> · Odoo #<t t-esc="source.partner"/></span> · <t t-esc="(source.tags || []).join(' · ')"/>
+              </div>
+            </div>
+            <p class="supplierScope" t-else="">Exclude suppliers keeps this account. No active supplier or reseller tag was found on the billing records in this report.</p>
+            <label class="billingChoice" t-if="r.customer.members">Combined by tax ID · Choose the record to review
               <select t-on-change="ev => {s.member = +ev.target.value; s.editor = ''}" t-att-disabled="s.saving">
                 <option t-foreach="r.customer.members" t-as="member" t-key="member_index" t-att-selected="s.member === member_index"
                   t-att-value="member_index" t-esc="member.name + (member.partner ? ' · Odoo #' + member.partner : ' · Archive #' + member.archiveInvoice)"/>
               </select>
             </label>
             <t t-set="c" t-value="reviewTarget(r)"/>
+            <b t-esc="c.name"/>
+            <div class="classificationPair">
+              <div><small>TradeLine classification</small><b t-esc="c.industry"/><small t-esc="c.origin"/></div>
+              <div><small>Odoo tags</small><b t-esc="(c.tags || []).join(' · ') || (c.partner ? 'No tags' : 'No linked contact')"/><small t-if="c.partner">Industry from tags · <t t-esc="c.saved || 'None'"/></small></div>
+            </div>
             <div class="evidenceActions">
               <button t-if="c.partner" t-on-click="() => this.contact(c)">Customer record ↗</button>
               <button t-on-click="() => this.drill(r, 'invoice')">View invoices and credits</button>
@@ -497,16 +702,15 @@
             <p class="warn" t-if="c.comparison === 'Tag conflict'">Several tags indicate different industries. Check the contact before correcting it.</p>
             <p class="warn" t-if="c.status === 'Tagged'">Only an Odoo tag supports this industry. Verify the invoice and company before confirming.</p>
             <p class="warn" t-if="c.comparison === 'Different'">Odoo and Tradeline disagree. Rankings use the Tradeline industry.</p>
-            <p><b>Tradeline · <t t-esc="c.industry"/></b> · <t t-esc="c.origin"/></p>
             <p class="warn" t-if="c.status === 'Tentative'"><b>⚠ Tentative · <t t-esc="c.hints"/></b> · <t t-esc="c.confidence"/> confidence. Check the invoice identity and business activity before saving.</p>
-            <b t-esc="c.name"/> · Industry from tags <b t-esc="c.saved || 'Missing'"/> · Odoo tags <b t-esc="(c.tags || []).join(' · ') || 'None'"/> · Suggested industry <b t-esc="c.hints || 'No match'"/> · Evidence <b t-esc="c.evidence || 'None'"/>
+            Suggested industry <b t-esc="c.hints || 'No match'"/> · Evidence <b t-esc="c.evidence || 'None'"/>
             <p class="warn" t-if="c.partial">Unlinked archive account or excluded foreign-currency history. Verify purchases before outreach.</p>
             <p t-if="c.reference"><a t-att-href="c.reference" target="_blank" rel="noopener noreferrer">Check public source ↗</a> · Confirm the business identity against the invoice before updating Odoo.</p>
             <p t-if="c.aliases.length">Other names · <t t-esc="c.aliases.join(', ')"/></p>
             <p>Size · <t t-esc="c.size || 'Unknown'"/>　 Recorded devices · <t t-esc="c.devices || 'Unknown'"/>　 Purchased families · <t t-esc="[...profiles.get(r.key).bought].join(', ')"/></p>
             <p t-if="c.audit">Last review · <b t-esc="c.audit.by"/> · <t t-esc="c.audit.date"/> UTC · <t t-esc="c.audit.previous || 'Missing'"/> → <t t-esc="c.audit.chosen"/></p>
             <p t-if="!c.partner">Archive only. Your decision applies to this archive account and leaves the original invoices unchanged.</p>
-            <button t-if="s.editor !== r.key" class="editIndustry" t-on-click="() => this.editIndustry(r)">Review industry</button>
+            <button t-if="s.editor !== r.key" class="editIndustry" t-att-disabled="s.saving or s.busy" t-on-click="() => this.editIndustry(r)" t-esc="c.partner ? 'Review classification or Odoo tags' : 'Review TradeLine classification'"/>
             <div t-elif="s.choices.length" class="editForm">
               <label>Industry
                 <select t-model="s.selection">
@@ -551,9 +755,61 @@
   </t>
 </main>
 </t>
-<t t-name="tradeline_business.ShareHeaders">
-  <th class="numeric" title="Percentage of filtered net sales after credits, before tax">Market share</th>
-  <t t-if="comparing and !inv"><th class="numeric">Prior sales · <t t-esc="data.currency"/></th><th class="numeric">Change</th></t>
+<t t-name="tradeline_business.TableHead">
+  <thead><tr>
+    <th scope="col" t-foreach="columns" t-as="col" t-key="col.label" t-att-class="col.css"
+        t-att-aria-sort="col.sort and f.metric === col.sort ? (f.asc ? 'ascending' : 'descending') : false">
+      <span class="columnHeading">
+        <button t-if="col.sort" type="button" t-on-click="() => this.sortBy(col.sort)" t-esc="col.label"/>
+        <span t-else="" t-esc="col.label"/>
+        <button t-if="col.text" type="button" class="columnHelp" t-att-aria-label="'About ' + col.label" t-att-aria-description="col.text"
+          t-on-mouseenter="ev => this.showColumnTip(ev, col)" t-on-focus="ev => this.showColumnTip(ev, col)"
+          t-on-click.stop="ev => this.showColumnTip(ev, col)" t-on-mouseleave="closeColumnTip" t-on-blur="closeColumnTip"><i class="fa fa-question-circle-o" aria-hidden="true"/></button>
+      </span>
+    </th>
+  </tr></thead>
+</t>
+<t t-name="tradeline_business.CardGuide">
+  <details class="cardGuide">
+    <summary><i class="fa fa-question-circle-o" aria-hidden="true"/> Column guide</summary>
+    <dl><t t-foreach="columns" t-as="col" t-key="col.label">
+      <t t-if="col.text"><dt t-esc="col.label"/><dd t-esc="col.text"/></t>
+    </t></dl>
+  </details>
+</t>
+<t t-name="tradeline_business.LegendChips">
+  <t t-foreach="['family','industry']" t-as="dim" t-key="dim">
+    <button t-if="f.legend[dim]" t-att-title="'Reset ' + dim + ' filter'" t-on-click="() => this.resetLegend(dim)">
+      <t t-esc="dim === 'family' ? 'Family' : 'Industry'"/> · <t t-esc="legendLabel(dim)"/> ×
+    </button>
+  </t>
+</t>
+<t t-name="tradeline_business.LegendOptions">
+  <t t-set="choices" t-value="legendChoices(dim)"/>
+  <details class="legendOptions" t-att-data-dimension="dim">
+    <summary><i class="fa fa-sliders" aria-hidden="true"/> <t t-esc="dim === 'family' ? 'Filter families' : 'Filter industries'"/> · <t t-esc="choices.length"/></summary>
+    <div class="legendHelp">
+      <small>Applies to the whole dashboard<t t-if="comparing"> and both periods</t>.</small>
+      <button t-on-click="() => this.resetLegend(dim)" t-att-disabled="!f.legend[dim]">Show all</button>
+    </div>
+    <div class="legendList">
+      <div t-foreach="choices" t-as="key" t-key="key">
+        <label><input type="checkbox" t-att-checked="legendChecked(dim, key)" t-on-change="() => this.toggleLegend(dim, [key])"/> <t t-esc="key"/></label>
+        <button t-on-click="() => this.onlyLegend(dim, key)" t-att-aria-label="'Show only ' + key">Only</button>
+      </div>
+    </div>
+  </details>
+</t>
+<t t-name="tradeline_business.Classification">
+  <td class="companyClass" data-label="TradeLine classification">
+    <button t-if="!f.pins.industry" class="industryLink" t-on-click="() => this.focus('industry', c.industry)" t-att-title="'Explore ' + c.industry"><t t-esc="c.industry"/> ↗</button>
+    <b t-else="" t-esc="c.industry"/>
+    <button class="tentative" t-if="co and c.status === 'Tentative'" t-on-click="() => this.expand(r)" t-att-aria-expanded="s.expanded === r.key ? 'true' : 'false'">⚠ Tentative</button>
+    <span class="tentative" t-elif="c.status === 'Tentative'">⚠ Tentative · <t t-esc="c.hints"/></span>
+    <small t-elif="c.status === 'Proposed'">Recommended<t t-if="c.confidence"> · <t t-esc="c.confidence"/> confidence</t></small>
+    <small t-else="" t-esc="c.origin === 'Needs research' ? c.research || c.hints || 'No clear signal' : c.origin"/>
+    <small class="reviewNote" t-if="inQueue and c.evidence" t-esc="c.evidence"/>
+  </td>
 </t>
 <t t-name="tradeline_business.ShareCells">
   <td data-label="Market share" title="Share of filtered net sales"><span class="shareMeter" t-att-style="'--share:' + Math.max(0, Math.min(100,entry.share || 0)) + '%'" t-esc="percent(entry.share)"/></td>

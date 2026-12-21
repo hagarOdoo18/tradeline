@@ -30,6 +30,20 @@ assert.equal(run({}).total.count, 6);
 assert.equal(run({}).total.credits, 2);
 assert.equal(run({}).total.breadth, 2);
 assert.equal(run({pins:{industry:"Health",family:"iPhone"}}).total.net,20);
+const legend={industry:{include:true,keys:["Health"]},family:{include:false,keys:["iPhone"]}};
+const filtered=run({legend});
+assert.equal(filtered.total.net,22);
+assert.equal(filtered.total.units,2);
+assert.equal(filtered.sectors.get("Health"),2200);
+assert.equal(filtered.total.mix.has("iPhone"),false);
+assert.equal(filtered.trend.get("2026-02"),200);
+assert.equal(filtered.choices.industry.has("Education"),true);
+assert.equal(filtered.choices.family.has("iPhone"),true);
+const hidden=run({legend:{family:{include:true,keys:[]}}});
+assert.equal(hidden.total.units,0);
+assert.equal(hidden.choices.family.size,3);
+assert.equal(run({legend,source:"Odoo"}).total.net,2);
+assert.equal(run({legend,source:"Archive"}).total.net,20);
 const reps = run({dimension:"rep",metric:"breadth"});
 assert.equal(reps.rows[0].breadth,2);
 assert.equal(reps.rows.at(-1).rank,"—");
@@ -157,6 +171,28 @@ assert.equal(two.periods.at(-1).complete,false);
 assert.equal(visuals(run({}),["2025-12-01","2026-02-01"],2,"").periodKey,"month");
 const one = visuals(run({}),["2026-02-01","2026-02-01"],2,"");
 assert.equal(one.periods[0].x,250);
+assert.equal(one.ticks.length,1);
+const bounds = ["2026-02-01", "2026-02-03"], priorBounds = ["2025-01-05", "2025-01-06"];
+const paired = visuals(run({}),bounds,2,"",{},"",{
+    dates:priorBounds, report:{daily:new Map([["2025-01-05",9100],["2025-01-06",-950]])},
+    match:(dim,key)=>priorKey(dim,key,bounds,priorBounds),
+});
+assert.deepEqual(paired.periods.map(m=>m.prior),[91,-9.5,undefined]);
+assert.deepEqual(paired.ticks.map(m=>m.key),["2026-02-01","2026-02-02","2026-02-03"]);
+assert.equal(paired.high,91);
+assert.equal(paired.low,-9.5);
+assert.equal(paired.priorPoints,"8,10 250,117");
+assert.equal(paired.previous[1].priorLabel,"2025-01-06");
+const {trendWindow} = await import("../static/src/insights.js");
+const original = structuredClone(paired.periods);
+const zoomed = trendWindow(paired.periods, {start:1,count:2});
+assert.deepEqual(zoomed.periods.map(m=>m.x),[8,492]);
+assert.equal(zoomed.previous.length,1);
+assert.equal(zoomed.high,0);
+assert.equal(trendWindow(paired.periods, null, "current").high,52);
+assert.equal(trendWindow(paired.periods, null, "current").previous.length,0);
+assert.equal(trendWindow(paired.periods, null, "prior").peak.prior,91);
+assert.deepEqual(paired.periods,original);
 console.log("Day drill-down, zero days, month scope, partial day and cross-year periods passed.");
 
 

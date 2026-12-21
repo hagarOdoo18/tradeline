@@ -124,6 +124,14 @@ export function rank(data, profiles, filters, stacked = false) {
     if (pins.industry || pins.rep) total.products = new Set();
     const reviews = new Set(), leads = new Set(), missing = new Set();
     const trend = new Map(), daily = new Map(), sectors = new Map(), patterns = new Map();
+    const choices = {industry:new Set(), family:new Set()};
+    const legendTest = rule => {
+        if (!rule) return () => true;
+        const selected = new Set(rule.keys);
+        return key => selected.has(key) === rule.include;
+    };
+    const activeIndustry = legendTest(filters.legend?.industry);
+    const activeFamily = legendTest(filters.legend?.family);
     const needle = query.toLowerCase().trim();
     const tests = Object.entries(pins);
     for (const doc of data.docs) {
@@ -142,8 +150,13 @@ export function rank(data, profiles, filters, stacked = false) {
             if (tests.some(([key, value]) => key in item.keys && item.keys[key] !== value)) continue;
             if (!match && ![item.product, item.sku, item.family, item.category]
                 .join(" ").toLowerCase().includes(needle)) continue;
-            if (!patterns.has(doc.customer)) patterns.set(doc.customer, profile);
+            // Offer all matching categories, even when a legend hides the last result.
+            const included = activeIndustry(c.industry) && activeFamily(item.family);
+            if (included && !patterns.has(doc.customer)) patterns.set(doc.customer, profile);
             if (segment && !profile[segment]) continue;
+            choices.industry.add(c.industry);
+            choices.family.add(item.family);
+            if (!included) continue;
             const cents = Math.round(item.net * factor);
             daily.set(doc.date, (daily.get(doc.date) || 0) + cents);
             trend.set(doc.keys.month, (trend.get(doc.keys.month) || 0) + cents);
@@ -221,7 +234,7 @@ export function rank(data, profiles, filters, stacked = false) {
     for (const key of ["only", "mixed", "tablet", "check", "repeat", "mac"]) {
         segments[key] = [...patterns.values()].filter(p => p[key]).length;
     }
-    return {rows, subtotals, boards, segments, trend, daily, sectors, total: complete(total), reviews: reviews.size, leads: leads.size,
+    return {rows, subtotals, boards, segments, trend, daily, sectors, choices, total: complete(total), reviews: reviews.size, leads: leads.size,
         missing: missing.size};
 }
 

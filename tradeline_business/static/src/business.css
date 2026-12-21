@@ -42,38 +42,46 @@
 .tlb .sub span {margin-right:auto}
 .tlb .sub button {font-size:13px;padding:4px 9px;background:transparent;border-color:transparent}
 .tlb .sub button:hover {background:white;border-color:var(--rule)}
-.tlb .periodBar {padding:12px var(--gutter);margin-bottom:12px;gap:10px}
+.tlb .periodBar {
+    display:grid;grid-template-columns:auto auto minmax(0,1fr) auto auto auto;
+    padding:12px var(--gutter);margin-bottom:12px;gap:10px
+}
 .tlb .periodBar select,.tlb .periodBar button,.tlb .periodBar input[type=date] {height:38px}
 .tlb .periodBar label,.tlb .sortTools label {
     display:inline-flex;align-items:center;gap:8px;min-width:0;color:var(--ink);font-size:14px;margin:0
 }
 .tlb .periods {display:flex}
-.tlb .periods button {margin-left:-1px;border-radius:0;font-weight:500;padding-inline:clamp(10px,1vw,18px)}
+.tlb .periods button {flex:auto;margin-left:-1px;border-radius:0;font-weight:500;padding-inline:8px;white-space:nowrap}
 .tlb .periods button:first-child {border-radius:6px 0 0 6px;margin:0}
 .tlb .periods button:last-child {border-radius:0 6px 6px 0}
 .tlb .periods button:hover,.tlb .periods button:focus-visible {position:relative;background:#edf8f2}
 .tlb .periods button[aria-pressed="true"] {background:var(--green);border-color:var(--green);color:white;font-weight:650}
 .tlb .supplierFilter {cursor:pointer}
 .tlb .supplierFilter input {width:17px;height:17px;accent-color:var(--green);margin:0;cursor:pointer}
-.tlb .periodBar .primary {margin-left:auto;padding-inline:16px}
-.tlb .periodBar .customDates {display:flex;align-items:center;flex-wrap:wrap;gap:12px;flex-basis:100%}
-.tlb .periodNote {flex-basis:100%;font-size:13px;color:#814800}
+.tlb .periodBar .primary {min-width:108px;padding-inline:12px}
+.tlb .periodBar .dateFields,.tlb .comparisonOptions {display:flex;align-items:center;gap:12px}
+.tlb .periodBar>.dateFields {grid-column:span 2;justify-self:end}
+.tlb .periodBar input[type=date] {padding-inline:8px;min-width:146px}
+.tlb .periodBar :is(input,select):focus-visible {outline:2px solid var(--green);outline-offset:1px}
+.tlb .comparisonOptions {grid-column:span 4;flex-wrap:wrap}
+.tlb .periodNote {grid-column:1/-1;font-size:13px;color:#814800}
 .tlb .comparisonBar {padding:0 var(--gutter);margin-bottom:12px;color:var(--muted)}
 .tlb .comparisonBar b {color:var(--ink)}
 @media(min-width:761px) and (max-width:1179px) {
     .tlb .periodBar {display:grid;grid-template-columns:auto auto 1fr auto}
-    .tlb .periods {justify-content:center}
-    .tlb .periods button {flex:1}
-    .tlb .compareLabel {grid-column:span 2}
-    .tlb .supplierFilter {justify-self:center}
-    .tlb .periodBar .customDates,.tlb .periodNote {grid-column:1/-1}
+    .tlb .periodBar>.dateFields {grid-column:1/4;justify-self:start}
+    .tlb .comparisonOptions {grid-column:1/4;grid-row:3}
+    .tlb .supplierFilter {grid-column:4;grid-row:2}
 }
 @media(min-width:1350px) {
-    .tlb .periodBar {gap:clamp(10px,1vw,20px);justify-content:space-between}
-    .tlb .periodBar .primary {margin:0}
+    .tlb .periodBar {gap:10px clamp(10px,1vw,20px)}
     .tlb .periodBar,.tlb .periodBar label,.tlb .reportTop,.tlb .sortTools label {font-size:clamp(14px,1.04vw,16px)}
     .tlb .reportTop button {padding-inline:16px}
-    .tlb .periodBar .compareLabel,.tlb .periodBar .supplierFilter {border-left:1px solid var(--rule);padding-left:16px}
+    .tlb .periodBar>.dateFields {border-left:1px solid var(--rule);padding-left:16px}
+}
+@media(min-width:1780px) {
+    .tlb .periodBar:not(:has(.comparisonOptions .dateFields)) {grid-template-columns:auto auto minmax(0,1fr) repeat(5,auto)}
+    .tlb .periodBar:not(:has(.comparisonOptions .dateFields)) :is(.dateFields,.comparisonOptions) {grid-column:auto}
 }
 
 /* One summary strip. Reserve more space for currency totals. */
@@ -118,14 +126,15 @@
     .tlb .sub span {width:100%;font-size:12px}
     .tlb .periodBar {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:10px}
     .tlb .periodBar label,.tlb .periodBar select,.tlb .periodBar button {font-size:13px}
-    .tlb .periodBar select,.tlb .periodBar input[type=date] {width:100%;padding:6px}
-    .tlb .periods,.tlb .customDates,.tlb .periodNote {grid-column:1/-1}
+    .tlb .periodBar select,.tlb .periodBar input[type=date] {min-width:0;width:100%;padding:6px}
+    .tlb .periods,.tlb .periodBar .dateFields {grid-column:1/-1}
     .tlb .periods button {padding-inline:4px;flex:auto}
-    .tlb .periodBar .compareLabel {display:block}
-    .tlb .periodBar .rangePreset {align-self:end}
+    .tlb .periodBar .comparisonOptions {display:contents}
+    .tlb .periodBar .compareLabel {display:block;grid-column:2;grid-row:3}
+    .tlb .periodBar .rangePreset {align-self:end;grid-column:1;grid-row:3}
+    .tlb .periodBar .dateFields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%}
+    .tlb .dateFields label {display:block}
     .tlb .periodBar .supplierFilter {gap:6px}
-    .tlb .periodBar .primary {margin:0}
-    .tlb .customDates label {flex:1 1 130px;display:block}
     .tlb .metrics button {padding:10px;font-size:13px}
     .tlb .metrics strong,.tlb .metrics small {margin-bottom:0}
     .tlb .metrics strong {font-size:clamp(16px,4.8vw,21px)}
@@ -262,31 +271,37 @@
 .tlb .quick button {text-align:left;font-size:13px;border-color:var(--rule);padding:12px;min-height:74px;border-radius:14px}
 .tlb .quick strong {float:right;color:var(--green);font-size:20px;margin-left:5px}
 .tlb .quick button:hover,.tlb button.selected {background:#e8f9ef;border-color:#2ba56b;color:#00582e}
-.tlb .graphs {grid-template-columns:1.3fr 1fr 1fr}
-.tlb .graphs header {margin-bottom:3px;gap:4px}
+.tlb .graphs {grid-template-columns:1.4fr 1.05fr 1fr;margin-bottom:12px}
+.tlb .graphs header {margin-bottom:3px;gap:9px}
 .tlb .graphs button {border:none;background:transparent;padding:0;color:var(--green);font-size:12px}
 .tlb .graphs button:hover {text-decoration:underline}
-.tlb .trend {width:100%;height:auto;margin:12px 0 4px;display:block}
+.tlb .trend {width:100%;height:clamp(92px,8vw,128px);margin:4px 0;display:block;overflow:hidden}
+.tlb .trend polyline {vector-effect:non-scaling-stroke}
 .tlb .trend g {cursor:pointer}
-.tlb .trend g:hover circle:first-of-type {fill:#152b23;r:7}
-.tlb .axis,.tlb .sector {display:flex;justify-content:space-between;color:var(--muted);font-size:11px}
-.tlb .mix {display:grid;grid-template-columns:35% 1fr;gap:14px;align-items:center;margin-top:12px;min-height:128px}
-.tlb .pie {border-radius:50%;aspect-ratio:1}
-.tlb .mix button {display:grid;grid-template-columns:9px 1fr auto;gap:6px;align-items:center;width:100%;text-align:left;padding:3px 0;color:var(--ink)}
+.tlb .trend g:is(:hover,:focus-visible) circle {fill:#152b23;r:6px}
+.tlb .trend g:is(:hover,:focus-visible) rect {fill:#00783b0c}
+.tlb .axis {position:relative;height:16px;color:var(--muted);font-size:11px}
+.tlb .axis span {position:absolute;transform:translateX(-50%);white-space:nowrap}
+.tlb .axis span:first-child:not(:only-child) {transform:translateX(-10%)}
+.tlb .axis span:last-child:not(:only-child) {transform:translateX(-90%)}
+.tlb .mix {display:grid;grid-template-columns:min(39%,170px) minmax(0,1fr);gap:12px;align-items:center;margin-top:8px;min-height:164px}
+.tlb .pie {border-radius:50%;aspect-ratio:1;cursor:pointer}
+.tlb .mix button {display:grid;grid-template-columns:9px minmax(0,1fr) auto;gap:6px;align-items:center;width:100%;text-align:left;padding:3px 0;color:var(--ink)}
 .tlb .mix i {width:9px;height:9px;border-radius:50%}
 .tlb .mix span,.tlb .sector span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tlb button.sector {flex-wrap:wrap;width:100%;color:var(--ink);margin-top:6px;position:relative;padding-bottom:6px}
+.tlb button.sector {width:100%;color:var(--ink);margin-top:5px;position:relative}
 .tlb .sector span {max-width:78%}
 .tlb .sector i {position:absolute;left:0;bottom:0;height:4px;border-radius:3px;background:#15a264}
 .tlb .sector i.loss {background:#bd5430}
 .tlb td.next {white-space:normal;min-width:145px;max-width:210px;color:#076644}
-.tlb .graphs section {padding:16px}
-@media(max-width:1120px){
+.tlb .graphs section {padding:14px 16px}
+.tlb .graphs em.fa {width:26px;height:26px;margin:0;font-size:13px}
+@media(max-width:1080px){
     .tlb .quick {grid-template-columns:repeat(4,1fr)}
     .tlb .quick>div {grid-column:1/-1}
     .tlb .graphs {grid-template-columns:1fr 1fr}
     .tlb .graphs section:first-child {grid-column:1/-1}
-    .tlb .trend {max-height:155px}
+    .tlb .trend {height:clamp(100px,15vw,145px)}
 }
 @media(max-width:670px){
     .tlb .quick {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
@@ -375,14 +390,17 @@
 .tlb .backBar {justify-content:space-between;margin-bottom:14px;color:var(--muted)}
 .tlb em.fa {display:inline-grid;place-items:center;border-radius:9px;color:#08774a;background:#e1f5eb;width:30px;height:30px;font-size:15px;margin-right:8px}
 .tlb .ring {position:relative}
-.tlb .ringLabel {position:absolute;inset:16%;border-radius:50%;background:white;display:flex;flex-direction:column;justify-content:center;align-items:center;pointer-events:none;font-size:clamp(14px,1.45vw,24px)}
+.tlb .ringLabel {position:absolute;inset:16%;border-radius:50%;background:white;display:flex;flex-direction:column;justify-content:center;align-items:center;pointer-events:none;font-size:clamp(13px,1.3vw,21px)}
 .tlb .ringLabel small {max-width:87%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
-.tlb .graphs .mix button {min-height:30px}
-.tlb .trendRead {font-size:18px;margin-top:12px;font-variant-numeric:tabular-nums}
-.tlb .trendRead b {color:var(--green);margin-right:6px;font-size:14px}
-.tlb button.sector {display:grid;grid-template-columns:34px minmax(0,1fr) auto;align-items:center;text-align:left;padding:0 0 4px;gap:6px}
+.tlb .graphs .mix button {min-height:28px}
+.tlb .trendRead {display:flex;align-items:baseline;gap:4px 8px;flex-wrap:wrap;font-size:16px;margin-top:6px;font-variant-numeric:tabular-nums}
+.tlb .trendRead b {color:var(--green);font-size:13px}
+.tlb .graphs .priorKey {margin:0;color:#435f8d;white-space:nowrap}
+.tlb .priorKey::before {content:"";display:inline-block;width:20px;border-bottom:2px dashed #506c9b;margin-right:5px;vertical-align:middle}
+.tlb .partialKey {display:inline-block;width:7px;height:7px;border-radius:50%;background:#be7a19;vertical-align:1px}
+.tlb button.sector {display:grid;grid-template-columns:26px minmax(0,1fr) auto;align-items:center;text-align:left;padding:0 0 4px;gap:6px}
 .tlb button.sector span {max-width:100%}
-.tlb button.sector i {left:40px;width:calc((100% - 40px) * var(--ratio))}
+.tlb button.sector i {left:32px;width:calc((100% - 32px) * var(--ratio))}
 .tlb button.sector:hover,.tlb .mix button:hover {background:#eff8f4;border-radius:8px;text-decoration:none}
 .tlb :is(button,select,input):focus-visible,.tlb .trend g:focus-visible {outline:2px solid var(--green);outline-offset:2px}
 @media(max-width:760px){
@@ -396,8 +414,10 @@
 .tlb .reviewNote {white-space:normal;min-width:155px;max-width:260px;font-size:12px}
 
 .tlb .trendWrap {display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px}
-.tlb .scale {display:flex;flex-direction:column;justify-content:space-between;text-align:right;font-size:11px;color:var(--muted);padding:12px 0 23px}
-.tlb .graphs button.movement {display:flex;align-items:center;gap:5px;margin-top:12px;color:var(--muted);flex-wrap:wrap}
+.tlb .scale {display:flex;flex-direction:column;justify-content:space-between;text-align:right;font-size:11px;color:var(--muted);padding:5px 0 23px}
+.tlb .trendSummary {display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;justify-content:space-between;margin-top:6px}
+.tlb .trendSummary small {margin:0}
+.tlb .graphs button.movement {display:flex;align-items:center;gap:5px;color:var(--muted);flex-wrap:wrap}
 .tlb .movement b {padding:3px 7px;border-radius:6px;background:#e1f5eb;color:#126444}
 .tlb .movement b.down {background:#fff0e7;color:#a43a13}
 .tlb .trend g:focus circle:first-of-type {stroke:#152b23}

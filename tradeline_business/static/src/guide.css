@@ -1,0 +1,10 @@
+.tlb .help {padding:16px;border:1px solid var(--rule);border-radius:10px;background:white}
+.tlb .help summary {cursor:pointer;font-weight:600;color:var(--green);padding:4px}
+.tlb .help details p {margin:12px 0 4px}
+.tlb .tourFocus {outline:3px solid var(--green);outline-offset:3px;scroll-margin:16px}
+.tlb .businessGuide {position:fixed;z-index:1100;bottom:18px;right:18px;background:white;width:min(400px,calc(100vw - 36px));max-height:52dvh;overflow:auto;border:1px solid var(--rule);border-top:4px solid var(--green);border-radius:12px;padding:16px;box-shadow:0 8px 42px #0e312332}
+.tlb .businessGuide.above {bottom:auto;top:64px}
+.tlb .businessGuide small {margin:0 0 6px;color:var(--green);font-weight:600}
+.tlb .businessGuide p {font-size:14px;margin:8px 0 12px}
+.tlb .businessGuide footer {margin:0;gap:6px}
+.tlb .businessGuide footer button:first-child {margin-right:auto}

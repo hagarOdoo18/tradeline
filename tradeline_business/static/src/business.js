@@ -3,13 +3,14 @@ import { Component, onMounted, onWillUnmount, onWillDestroy, useState, useRef } 
 import { router, routerBus } from "@web/core/browser/router";
 import { ConfirmationDialog } from "@web/core/confirmation_dialog/confirmation_dialog";
 import { download } from "@web/core/network/download";
-import { visuals, groups, opportunity } from "./insights";
+import { visuals, groups, opportunity, trendWindow } from "./insights";
 import { registry } from "@web/core/registry";
 import { useService } from "@web/core/utils/hooks";
 import { periodControls, periodState, comparisonDates } from "./periods";
 import { dimensions, prepare, rank, orderRows, attachPrior, priorKey } from "./rankings";
 
 const defaults = () => ({
+    legend: {family:null, industry:null},
     asc: false, secondary: "", secondaryAsc: false, groupBy: "", groupMetric: "net", groupAsc: false,
     dimension: "company", metric: "net", pins: {}, source: "", query: "",
     excludeSuppliers: false, flag: "", segment: "", differences: false,
@@ -41,12 +42,37 @@ const industries = {
     "Travel & tourism":"plane", "Utilities & environment":"tint", Unclassified:"question-circle",
 };
 
+// The tag checks can overlap. Only unclassified accounts belong to the headline count.
+const reviewFilters = [
+    ["research", "Unclassified", "unknown", "Check the billing identity and invoice evidence before assigning a TradeLine industry."],
+    ["Missing in Odoo", "Missing industry tag", "missing", "Odoo has no recognized industry tag. Confirm the classification before updating a linked contact."],
+    ["Tag conflict", "Conflicting tags", "tagIssues", "Multiple industries appear in the Odoo tags. Check each billing record before changing a tag."],
+    ["Different", "Different", "conflicts", "The Odoo industry and TradeLine classification disagree. Review the evidence and correct the appropriate side."],
+    ["Tagged", "Tag only", "tagged", "These accounts already have a classification from Odoo tags. Confirm the business activity independently."],
+    ["Verified", "Reviewed", "verified", "These companies have a saved TradeLine decision. Open Review to see who made it and when."],
+];
+const unclassifiedFilters = ["research", "Identity needed", "More evidence"];
+
 class Business extends Component {
     static template = "tradeline_business.Business";
     static props = ["*"];
 
     setup() {
         this.root = useRef("root");
+        // Owl evaluates t-set in a child context. Populate the shared report
+        // cache on the component so handlers operate on the rendered series.
+        this.renderReport = () => this.report;
+        this.renderSplit = () => this.sideBySide;
+        this.reviewStats = () => this.reviewScope;
+        this.canvasRef = useRef("canvas");
+        this.canvas = useState({key:"", full:false, scale:100, error:""});
+        this.columnTip = useRef("columnTip");
+        this.guide = useState({index:-1, steps:[]});
+        this.tagWindow = useRef("tagWindow");
+        this.tagGuide = useState({active:false, search:""});
+        this.splitWindow = useRef("splitWindow");
+        this.splitKeys = ["family", "company", "product", "industry", "rep", "branch", "category"];
+        this.split = useState({active:false, by:"family", sort:"net", search:"", page:0});
         this.company = useService("company");
         this.board = useRef("board");
         this.orm = useService("orm");
@@ -65,9 +91,10 @@ class Business extends Component {
         this.metrics = {net: "Net sales", breadth: "Industries reached", accounts: "Accounts",
             count: "Invoices", units: "Net quantity", credits: "Credits", last: "Last sale", label: "Name", share: "Market share"};
         this.s = useState({...periodState(this.today), opportunities: false, member: 0, start: "2025-01-01", end: this.today, busy: true, failure: false, input: "", f: defaults(),
+            trendZoom: null, trendSeries: "both", trendDrag: null,
             editor: "", choices: [], selection: "", saving: false,
             history: [], stacked: true, sorts: {rep: "breadth", industry: "net"}, limits: {rep: 8, industry: 8},
-            charts: false, checks: false, filters: false, exporting: false, page: 0, pageSize: 25, collapsed: [], advanced: false, expanded: "", help: false, revision: 0});
+            charts: true, slice: 0, checks: false, filters: false, exporting: false, page: 0, pageSize: 25, collapsed: [], advanced: false, expanded: "", help: false, revision: 0});
         // Odoo may set up the next client action before unmounting the old one.
         if (activeDashboard && currentStep()?.id === activeDashboard.trailId) {
             activeDashboard.rememberDrill();
@@ -96,6 +123,8 @@ class Business extends Component {
             this.startReport(previous, route);
         });
         onWillUnmount(() => {
+            if (this.canvas.key) this.closeChart();
+            this.closeColumnTip();
             routerBus.removeEventListener("BEFORE_ROUTE_CHANGE", navigateHistory);
             if (activeDashboard === this) {
                 activeDashboard = null;
@@ -120,6 +149,122 @@ class Business extends Component {
 
     industryIcon(key) {
         return "fa fa-" + (industries[key] || "building-o");
+    }
+
+    // Keep the compact card guide and desktop headers in the same order as the cells.
+    tableColumns(dim, summary, exploring) {
+        const {f} = this.s;
+        const grouped = dim === "product" && f.groupBy;
+        const inv = dim === "invoice", co = dim === "company";
+        const unit = this.data.currency;
+        const labels = {invoice: "Document", company: "Company", product: "Product", family: "Family",
+            industry: "Industry", rep: "Sales rep", month: "Month", day: "Day", branch: "Branch", category: "Category"};
+        const subject = labels[dim];
+        const amount = this.cached.total.net;
+        const share = grouped
+            ? "Each product and each " + this.productGroups[f.groupBy].toLowerCase() + " subtotal uses the same denominator. Products contribute to their subtotal, so count only one level."
+            : "Each " + subject.toLowerCase() + " contributes its own net sales.";
+        const columns = [];
+        const add = (label, text, css = "", sort = "") => columns.push({label, text, css, sort});
+        add("#", "");
+        add(subject, ({
+            company: "Matching usable tax IDs combine billing records for reporting. Open the company for its purchases.",
+            invoice: "A sales invoice or customer credit. A product filter can limit the lines included in its totals.",
+            product: "Products are identified by invoice product name and SKU. Select a product to see its invoices.",
+            rep: "The invoice sales rep takes priority. Linked orders can fill gaps. Conflicting or missing evidence stays unassigned.",
+            industry: "Companies are grouped by TradeLine classification, including tentative suggestions.",
+            family: "Product family, category and name identify the device group. Accessories and services are separate.",
+            month: "Calendar month of the invoice or credit, limited to the selected dates.",
+            day: "Invoice or credit date within the selected period.",
+            category: "Product category recorded on the matching lines.",
+            branch: "Branch on the document, or the source team for an archived invoice.",
+        })[dim]);
+        add(summary ? "Net sales" : "Net sales · " + unit,
+            "Sales before tax, less credits, for matching invoice lines. Device lines must have ABM as their vendor.", "numeric", summary ? "" : "net");
+        add("Market share", share + " Divide row net sales by " + this.money(amount) + " " + unit +
+            ", the total across all pages after dates, filters and search. Credits can make shares negative. A dash means the total is zero or negative.", "numeric");
+        if (this.comparing && !inv) {
+            add("Prior sales · " + unit, "Net sales for the same row and filters from " + this.priorDates.join(" to ") +
+                ". Days and months align by position in each period. Rows with no match show zero.", "numeric");
+            add("Change", "Current net sales minus prior net sales, divided by prior net sales. A dash means prior sales were zero or negative.", "numeric");
+        }
+        const accounts = () => add(summary ? "Companies" : "Accounts", "Distinct companies contributing invoices or credits. Records grouped under a shared tax ID count once.", "numeric");
+        const reach = () => add("Industries", "Distinct classified industries reached on invoices, including suggestions. Credits and unclassified companies do not add reach.");
+        const leader = () => add("Leading rep", "The rep with the most net sales for this row after filters. Unassigned sales can lead.");
+        const family = () => add("Top family", "The product family with the highest net sales for this row after credits.");
+        const docs = () => add("Invoices / credits", "Number of distinct invoices and credit notes. Each document counts once per row, even when several lines match.", "numeric");
+        const industry = () => add("TradeLine classification", "Industry used for dashboard rankings. A classification can come from a review, a suggestion or a recognized Odoo tag. Correct TradeLine updates this classification only.", "companyClass");
+        if (summary) {
+            accounts();
+            if (dim === "rep") reach();
+            else leader();
+            family();
+        } else if (co) {
+            industry();
+            add("Odoo tags", "Active contact tags across linked billing records. Exclude suppliers removes the whole account if any member carries a supplier or reseller tag, including a child tag.", "companyTags");
+        }
+        add("Net qty", "Units sold less units credited on matching lines. Quantities use invoice units and can include accessories and services.", "numeric", summary ? "" : "units");
+        if (summary) docs();
+        add(inv ? "Date" : "Last sale", inv ? "Date of this invoice or credit." : "Latest matching invoice date. Credits do not move this date. A dash means only credits matched.", "numeric", summary ? "" : "last");
+        if (summary) return columns;
+        if (co && f.segment) {
+            add("Next step", "Suggested follow-up based on the company’s purchases in the loaded period.");
+            add("Net iPhones / orders", "Net iPhone units and distinct invoices with iPhone purchases across all reps for the full loaded period.");
+        }
+        if (inv && (!f.pins.industry || this.s.checks)) industry();
+        if (co) {
+            add("Tag comparison", "Checks the TradeLine classification against recognized Odoo industry tags. Open a difference to review the evidence and choose which side to correct.");
+            if (!f.pins.rep) leader();
+        }
+        if (inv) add("Company / rep", "Billing account and the sales rep attributed to this document, with the source of that attribution.");
+        if (!grouped) {
+            if (dim === "product") add("Net / unit", "Net sales divided by net quantity. Shown only when quantity is positive.", "numeric");
+            if (!inv) docs();
+            if (!inv && !co) accounts();
+            if (dim === "rep" && !exploring) reach();
+            if (dim !== "family") family();
+            add("Details", inv ? "Inspect the matching lines or open the original invoice or credit." : "Explore the matching records behind this row.");
+        }
+        return columns;
+    }
+
+    showColumnTip(event, column) {
+        const button = event.currentTarget;
+        const clicked = event.type === "click";
+        if (this.tipButton === button && this.tipPinned) {
+            if (clicked) this.closeColumnTip();
+            return;
+        }
+        this.closeColumnTip();
+        const tip = this.columnTip.el;
+        this.tipButton = button;
+        this.tipPinned = clicked;
+        tip.textContent = column.text;
+        tip.hidden = false;
+        // The top layer escapes both sticky columns and horizontal scrolling.
+        tip.showPopover?.();
+        const box = button.getBoundingClientRect();
+        const left = box.left + box.width / 2 - tip.offsetWidth / 2;
+        const below = box.bottom + 8;
+        const top = below + tip.offsetHeight < window.innerHeight ? below : box.top - tip.offsetHeight - 8;
+        tip.style.left = Math.max(8, Math.min(left, window.innerWidth - tip.offsetWidth - 8)) + "px";
+        tip.style.top = Math.max(8, top) + "px";
+        this.tipEvents = new AbortController();
+        const options = {capture: true, signal: this.tipEvents.signal};
+        const close = () => this.closeColumnTip();
+        window.addEventListener("scroll", close, options);
+        window.addEventListener("resize", close, options);
+        window.addEventListener("pointerdown", ev => { if (!button.contains(ev.target)) close(); }, options);
+        window.addEventListener("keydown", ev => { if (ev.key === "Escape") close(); }, options);
+    }
+
+    closeColumnTip(event) {
+        if (!this.tipButton || (event && event.currentTarget !== this.tipButton)) return;
+        if (event?.type === "mouseleave" && this.tipPinned) return;
+        this.tipEvents.abort();
+        this.tipButton = null;
+        this.columnTip.el.hidePopover?.();
+        this.columnTip.el.hidden = true;
     }
 
     async startReport(previous, route) {
@@ -171,6 +316,8 @@ class Business extends Component {
             for (const [key, customer] of Object.entries(data.customers)) {
                 const previous = prior.customers[key];
                 if (previous && (previous.supplier || customer.supplier)) {
+                    // Preserve provenance when the other period supplies the only matching tag.
+                    if (!customer.supplier) customer.supplierFromPrior = true;
                     previous.supplier = customer.supplier = true;
                 }
             }
@@ -273,7 +420,14 @@ class Business extends Component {
             this.baseline = result.baseline;
             this.panelSorts = {};
             this.s.highlight = null;
-            this.chart = visuals(this.cached, this.dates, this.data.digits, this.s.f.source, this.s.f.pins, this.today);
+            this.s.trendZoom = this.s.trendDrag = null;
+            this.s.trendSeries = "both";
+            this.s.slice = 0;
+            const comparison = this.baseline && {
+                report: this.baseline, dates: this.priorDates,
+                match: (dim, key) => priorKey(dim, key, this.dates, this.priorDates),
+            };
+            this.chart = visuals(this.cached, this.dates, this.data.digits, this.s.f.source, this.s.f.pins, this.today, comparison);
             this.signature = signature;
         }
         for (const dim of Object.keys(this.cached.boards)) {
@@ -286,20 +440,307 @@ class Business extends Component {
         return this.cached;
     }
 
-    get peak() {
-        return this.chart.periods.reduce((a,b) => !a || b.value > a.value ? b : a, null);
+    toggleHelp() {
+        if (this.guide.index >= 0) this.guideStep(-1);
+        this.s.help = !this.s.help;
+    }
+
+    openGuide() {
+        if (this.guide.index >= 0) this.guideStep(-1);
+        this.tagGuide.search = "";
+        this.tagGuide.active = true;
+        this.tagWindow.el.showModal();
+        this.tagWindow.el.querySelector("input").focus();
+    }
+
+    get tagGroups() {
+        const groups = this.data.tagGuide || [];
+        const needle = this.tagGuide.search.trim().toLowerCase();
+        if (!needle) return groups;
+        return groups.filter(g => [g.sector || "No industry mapping", ...g.tags]
+            .some(label => label.toLowerCase().includes(needle)));
+    }
+
+    splitKey(ev) {
+        if (ev.key === "Escape") {
+            ev.preventDefault();
+            this.splitWindow.el.close();
+        }
+    }
+
+    startGuide() {
+        const steps = [
+            [".periodBar > .dateFields", "Choose your dates", "Edit From and To and select Apply. For a quick range, choose a calendar or Apple fiscal year and a quarter."],
+            [".supplierFilter", "Check who counts", "Exclude suppliers removes accounts tagged as suppliers or resellers, including billing records with a shared tax ID. A retail or technology tag alone keeps the account visible."],
+            [".comparisonOptions", "Compare two periods", "Choose Last year, Previous period or Custom dates. Once loaded, open Side by side to compare sales and units, including rows found in only one period."],
+            [".metrics", "Read the totals", "Net sales exclude tax and include credits. Device sales require ABM. Each market share uses the net sales total after your filters."],
+            [".graphs", "Explore a change", "Select a date on the line to inspect invoices, a slice to explore a product family or an industry to see its companies."],
+            [".board", "Check a company", "Open Companies to compare TradeLine classification with Odoo tags. Expand the company to see which billing record supplied a tag."],
+            [".filters", "Find the right rows", "Use search and filters to narrow the report. In Products, group by family for subtotals. Use the question marks for definitions."],
+        ];
+        this.guide.steps = steps.filter(([selector]) => this.root.el.querySelector(selector));
+        this.s.help = false;
+        this.guideStep(0);
+    }
+
+    guideStep(index) {
+        const root = this.root.el;
+        root.querySelector(".tourFocus")?.classList.remove("tourFocus");
+        const step = this.guide.steps[index];
+        if (!step) {
+            this.guide.index = -1;
+            root.querySelector(".helpToggle")?.focus();
+            return;
+        }
+        this.guide.index = index;
+        // Wait for Owl to mount the guide before moving focus.
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (!this.root.el || this.guide.index !== index) return;
+            const target = root.querySelector(step[0]);
+            const card = root.querySelector(".businessGuide");
+            if (!target || !card) return;
+            target.classList.add("tourFocus");
+            target.scrollIntoView({block:"start", inline:"nearest"});
+            const box = target.getBoundingClientRect();
+            card.classList.toggle("above", box.top > window.innerHeight / 2);
+            card.querySelector(".primary").focus({preventScroll:true});
+        }));
+    }
+
+    expandChart(key, ev) {
+        this.chartReturn = ev.currentTarget;
+        this.originalChart = {
+            data: this.data, dates: this.dates, prior: this.prior, priorDates: this.priorDates,
+            legend: JSON.parse(JSON.stringify(this.s.f.legend)), scroll: this.root.el.scrollTop,
+        };
+        Object.assign(this.canvas, {key, scale:100, full:false, error:""});
+        this.canvasChanged = () => {
+            this.canvas.full = document.fullscreenElement === this.canvasRef.el;
+        };
+        document.addEventListener("fullscreenchange", this.canvasChanged);
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            this.canvasRef.el?.querySelector(".canvasClose")?.focus();
+        }));
+    }
+
+    async fullChart() {
+        const panel = this.canvasRef.el;
+        try {
+            if (document.fullscreenElement === panel) await document.exitFullscreen();
+            else await panel.requestFullscreen();
+        } catch {
+            this.canvas.error = "Browser full screen is unavailable. The expanded chart is still active.";
+        }
+    }
+
+    chartBounds(dates) {
+        const {day, month} = this.s.f.pins;
+        if (day) return [day, day];
+        if (!month) return dates;
+        const last = luxon.DateTime.fromISO(month + "-01").endOf("month").toISODate();
+        return [dates[0] > month + "-01" ? dates[0] : month + "-01", dates[1] < last ? dates[1] : last];
+    }
+
+    chartDays(days) {
+        const [lo, hi] = this.chartBounds(this.originalChart.dates);
+        const start = luxon.DateTime.fromISO(hi).minus({days:days - 1}).toISODate();
+        this.previewRange(start > lo ? start : lo, hi);
+    }
+
+    previewRange(from, to) {
+        const base = this.originalChart;
+        const [lo, hi] = this.chartBounds(base.dates);
+        if (!from || !to || from < lo || to > hi || from > to) {
+            this.canvas.error = "Choose dates in the loaded range, with From on or before To.";
+            return;
+        }
+        this.canvas.error = "";
+        const dates = [from, to];
+        const limit = (data, bounds) => ({...data,
+            docs: data.docs.filter(doc => doc.date >= bounds[0] && doc.date <= bounds[1])});
+        let prior = base.prior, priorDates = base.priorDates;
+        if (prior && (from !== base.dates[0] || to !== base.dates[1])) {
+            // Compare like day offsets. Never count unloaded dates as zero sales.
+            const [a,b] = dates.map(date => priorKey("day", date, base.dates, base.priorDates));
+            if (b <= base.priorDates[1]) {
+                priorDates = [a,b];
+                prior = limit(prior, priorDates);
+            } else {
+                prior = priorDates = null;
+                this.canvas.error = "The selected dates extend beyond the loaded comparison. Showing current sales only.";
+            }
+        }
+        this.applyData(limit(base.data, dates), dates, this.loaded, prior, priorDates);
+        this.s.highlight = this.s.trendZoom = null;
+        this.s.trendSeries = "both";
+    }
+
+    resetChart() {
+        const base = this.originalChart;
+        this.s.f.legend = JSON.parse(JSON.stringify(base.legend));
+        this.applyData(base.data, base.dates, this.loaded, base.prior, base.priorDates);
+        this.canvas.scale = 100;
+        this.canvas.error = "";
+        this.s.highlight = this.s.trendZoom = null;
+        this.s.trendSeries = "both";
+    }
+
+    closeChart(keep = false) {
+        if (!this.canvas.key) return;
+        document.removeEventListener("fullscreenchange", this.canvasChanged);
+        if (document.fullscreenElement === this.canvasRef.el) document.exitFullscreen().catch(() => {});
+        const base = this.originalChart;
+        if (!keep) {
+            this.resetChart();
+        } else if (base.dates.join() !== this.dates.join()) {
+            Object.assign(this.s, {quarter:"custom", start:this.dates[0], end:this.dates[1]});
+            // Preserve a matching date preset so later period changes still track it.
+            if (!this.prior) this.s.compare = "";
+            else if (comparisonDates(this.s, this.today)?.join() !== this.priorDates.join()) {
+                Object.assign(this.s, {compare:"custom", compareFrom:this.priorDates[0], compareTo:this.priorDates[1]});
+            }
+            this.s.history = [];
+            this.trail = [];
+            this.step = 0;
+            this.trailId = crypto.randomUUID();
+            this.changed();
+        }
+        this.canvas.key = "";
+        this.originalChart = null;
+        if (keep) requestAnimationFrame(() => this.chartReturn?.focus({preventScroll:true}));
+        if (!keep) requestAnimationFrame(() => {
+            if (!this.root.el) return;
+            this.root.el.scrollTop = base.scroll;
+            this.chartReturn?.focus({preventScroll:true});
+        });
+    }
+
+    chartKeys(ev) {
+        if (this.canvas.key && ev.key === "Escape" && !this.canvas.full) {
+            ev.preventDefault();
+            this.closeChart();
+        }
+    }
+
+    openSplit() {
+        const key = this.s.f.dimension;
+        this.split.by = !this.s.stacked && this.splitKeys.includes(key) ? key : "family";
+        this.split.page = 0;
+        this.split.search = "";
+        this.split.sort = "net";
+        this.split.active = true;
+        this.splitWindow.el.showModal();
+    }
+
+    get sideBySide() {
+        const {by, search, sort, page} = this.split;
+        const signature = JSON.stringify([this.signature, by]);
+        if (this.splitSignature !== signature) {
+            // One row per key, including customers or products lost since the previous period.
+            const {current, baseline} = this.rankSelection({...this.s.f, dimension: by,
+                groupBy: "", metric: "net", secondary: "", asc: false});
+            const entries = new Map();
+            for (const [side, report] of [["now", current], ["then", baseline]]) {
+                for (const row of report.rows) {
+                    if (!entries.has(row.key)) entries.set(row.key, {key: row.key, label: row.label});
+                    entries.get(row.key)[side] = row;
+                }
+            }
+            const make = ({key, label, now, then}) => ({
+                key, label, now, then,
+                delta: ((now?.cents || 0) - (then?.cents || 0)) / (10 ** this.data.digits),
+                units: Math.round(((now?.units || 0) - (then?.units || 0)) * 1000) / 1000,
+                percent: then?.cents > 0 ? (((now?.cents || 0) / then.cents - 1) * 100).toFixed(1) + "%" : "—",
+            });
+            this.splitRows = Array.from(entries.values(), make);
+            this.splitTotal = make({label:"Report total", now:current.total, then:baseline.total});
+            this.splitSignature = signature;
+        }
+        const needle = search.trim().toLowerCase();
+        const rows = this.splitRows.filter(r => !needle || [r.label, r.then?.label,
+            ...(by === "company" ? [...(r.now?.customer.aliases || []), ...(r.then?.customer.aliases || [])] : [])
+        ].some(name => name?.toLowerCase().includes(needle)));
+        const score = r => sort === "net" ? r.now?.net || 0 : sort === "prior" ? r.then?.net || 0 :
+            sort === "units" ? Math.abs(r.units) : Math.abs(r.delta);
+        rows.sort((a, b) => score(b) - score(a) || a.label.localeCompare(b.label));
+        return {total: this.splitTotal, rows: rows.slice(page * 25, (page + 1) * 25),
+            count: rows.length, pages: Math.max(1, Math.ceil(rows.length / 25))};
+    }
+
+    updateSplit(key, value) {
+        this.split[key] = value;
+        if (key !== "page") this.split.page = 0;
+        this.splitWindow.el.querySelector(".splitScroll").scrollTop = 0;
+    }
+
+    get trendPlot() {
+        return trendWindow(this.chart.periods, this.s.trendZoom, this.s.trendSeries);
+    }
+
+    toggleTrend(series) {
+        const other = series === "current" ? "prior" : "current";
+        this.s.highlight = null;
+        this.s.trendSeries = this.s.trendSeries === "both" ? other : "both";
+    }
+
+    adjustTrend(action) {
+        const {start, count} = this.trendPlot;
+        const total = this.chart.periods.length;
+        this.s.highlight = null;
+        if (action === "reset") {
+            this.s.trendZoom = null;
+            return;
+        }
+        const size = action === "in" ? Math.max(2, Math.ceil(count / 2)) :
+            action === "out" ? Math.min(total, count * 2) : count;
+        const step = Math.max(1, Math.floor(count / 2));
+        const delta = action === "earlier" ? -step : action === "later" ? step : Math.floor((count - size) / 2);
+        this.s.trendZoom = size >= total ? null : {start: Math.max(0, Math.min(total - size, start + delta)), count: size};
+    }
+
+    startTrendDrag(ev) {
+        if (ev.button !== 0 || !ev.isPrimary) return;
+        const {count, start} = this.trendPlot;
+        if (count <= 2) return;
+        const rect = ev.currentTarget.getBoundingClientRect();
+        this.trendPointer = {id:ev.pointerId, x:ev.clientX, rect, start, count};
+    }
+
+    moveTrendDrag(ev) {
+        const p = this.trendPointer;
+        if (!p || ev.pointerId !== p.id || !(ev.buttons & 1)) return;
+        if (!this.s.trendDrag && Math.abs(ev.clientX - p.x) < 7) return;
+        // Only capture after crossing the threshold, so a click still reaches
+        // the individual invoice point. A drag finishes on the SVG itself.
+        if (!this.s.trendDrag) ev.currentTarget.setPointerCapture(p.id);
+        const index = x => Math.max(0, Math.min(p.count - 1,
+            Math.round(((x - p.rect.left) * 500 / p.rect.width - 8) * (p.count - 1) / 484)));
+        const a = index(p.x), b = index(ev.clientX);
+        const first = Math.min(a,b), last = Math.max(a,b);
+        this.s.trendDrag = {start:p.start + first, count:last - first + 1,
+            x:8 + first * 484 / (p.count - 1), width:(last - first) * 484 / (p.count - 1)};
+    }
+
+    endTrendDrag(ev) {
+        if (ev.pointerId !== this.trendPointer?.id) return;
+        const drag = this.s.trendDrag;
+        if (drag && drag.count > 1 && ev.type === "pointerup") {
+            this.s.trendZoom = {start:drag.start, count:drag.count};
+            this.s.highlight = null;
+        }
+        this.s.trendDrag = this.trendPointer = null;
     }
 
     get dayAverage() {
         if (this.data.incomplete || !this.chart.daily) return null;
-        const days = this.chart.periods.filter(day => day.complete);
+        const days = this.trendPlot.periods.filter(day => day.complete);
         if (!days.length) return null;
         return this.money(days.reduce((total, day) => total + day.value, 0) / days.length);
     }
 
     get movement() {
         if (this.data.incomplete) return null;
-        const complete = this.chart.periods.filter(m => m.complete);
+        const complete = this.trendPlot.periods.filter(m => m.complete);
         if (complete.length < 2) return null;
         const [prev, current] = complete.slice(-2);
         if (prev.value <= 0) return null;
@@ -328,7 +769,7 @@ class Business extends Component {
         this.s.f = defaults();
         this.s.stacked = true;
         this.s.sorts = {rep: "breadth", industry: "net"};
-        this.s.charts = false;
+        this.s.charts = true;
         this.s.filters = this.s.checks = this.s.advanced = this.s.opportunities = false;
         this.changed();
     }
@@ -354,22 +795,39 @@ class Business extends Component {
         event.target.value = "";
     }
 
-    pickSlice(event) {
-        const box = event.currentTarget.getBoundingClientRect();
-        const dx = event.clientX - box.left - box.width / 2;
-        const dy = event.clientY - box.top - box.height / 2;
-        const angle = (Math.atan2(dx, -dy) / (2 * Math.PI) + 1) % 1;
-        let end = 0;
-        for (const slice of this.chart.slices) {
-            end += slice.percent;
-            if (angle * 100 < end) {
-                return slice.other ? this.switchView("family") : this.focus("family", slice.key);
-            }
+    trendKey(event, point) {
+        if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            if (this.s.trendSeries !== "prior") this.focus(this.chart.periodKey, point.key);
+        } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+            event.preventDefault();
+            const target = event.currentTarget;
+            const next = event.key === "ArrowLeft" ? target.previousElementSibling : target.nextElementSibling;
+            if (next?.matches("g")) next.focus();
         }
     }
 
+    sliceAt(event) {
+        const box = event.currentTarget.getBoundingClientRect();
+        const dx = event.clientX - box.left - box.width / 2;
+        const dy = event.clientY - box.top - box.height / 2;
+        if (Math.hypot(dx, dy) < box.width * 0.34) return this.s.slice;
+        const angle = (Math.atan2(dx, -dy) / (2 * Math.PI) + 1) % 1;
+        let end = 0;
+        for (const [i, slice] of this.chart.slices.entries()) {
+            end += slice.percent;
+            if (angle * 100 < end) return i;
+        }
+        return 0;
+    }
+
+    pickSlice(event) {
+        const slice = this.chart.slices[this.sliceAt(event)];
+        if (slice) return slice.other ? this.switchView("family") : this.focus("family", slice.key);
+    }
+
     get viewTitle() {
-        return this.inQueue ? "Unclassified" : this.s.stacked ? "All rankings" : dimensions[this.s.f.dimension];
+        return this.inQueue ? this.reviewFilter[1] : this.s.stacked ? "All rankings" : dimensions[this.s.f.dimension];
     }
 
     captureView() {
@@ -431,6 +889,7 @@ class Business extends Component {
     }
 
     switchView(key) {
+        if (this.canvas.key) this.closeChart(true);
         if (!this.s.stacked && this.s.f.dimension === key) {
             this.board.el.scrollIntoView({block: "start"});
             return;
@@ -514,6 +973,7 @@ class Business extends Component {
     }
 
     focus(key, value) {
+        if (this.canvas.key) this.closeChart(true);
         this.saveView();
         if (key === "industry") delete this.s.f.pins.company;
         if (value) this.s.f.pins[key] = value;
@@ -587,21 +1047,84 @@ class Business extends Component {
         this.tab(key);
     }
 
+    legendChoices(dim) {
+        const keys = new Set([...this.cached.choices[dim], ...(this.baseline?.choices[dim] || []),
+            ...(this.s.f.legend[dim]?.keys || [])]);
+        return [...keys].sort((a, b) => a.localeCompare(b));
+    }
+
+    legendLabel(dim) {
+        const rule = this.s.f.legend[dim];
+        if (!rule) return "";
+        const name = dim === "family" ? "families" : "industries";
+        if (!rule.keys.length) return "No " + name;
+        return (rule.include ? "Only " : "Excluding ") +
+            (rule.keys.length > 2 ? rule.keys.length + " " + name : rule.keys.join(", "));
+    }
+
+    legendChecked(dim, key) {
+        const rule = this.s.f.legend[dim];
+        return !rule || rule.keys.includes(key) === rule.include;
+    }
+
+    toggleLegend(dim, keys) {
+        const rule = this.s.f.legend[dim];
+        const include = Boolean(rule?.include);
+        const selected = new Set(rule?.keys);
+        for (const key of keys) {
+            if (selected.has(key)) selected.delete(key);
+            else selected.add(key);
+        }
+        this.s.f.legend[dim] = !include && !selected.size ? null : {include, keys:[...selected]};
+        this.changed();
+    }
+
+    onlyLegend(dim, key) {
+        this.s.f.legend[dim] = {include:true, keys:[key]};
+        this.changed();
+    }
+
+    resetLegend(dim) {
+        if (dim) this.s.f.legend[dim] = null;
+        else this.s.f.legend = {family:null, industry:null};
+        this.changed();
+    }
+
+    get reviewFilter() {
+        const {flag} = this.s.f;
+        return unclassifiedFilters.includes(flag) ? reviewFilters[0] : reviewFilters.find(row => row[0] === flag);
+    }
+
     get inQueue() {
-        return !this.s.stacked && this.s.f.dimension === "company" && ["research", "Identity needed", "More evidence"].includes(this.s.f.flag);
+        return !this.s.stacked && this.s.f.dimension === "company" && Boolean(this.reviewFilter);
+    }
+
+    get reviewScope() {
+        // Count the same customers as the ranking, independent of the current review tab.
+        const filters = {...this.s.f, flag: ""};
+        const signature = JSON.stringify([this.s.revision, filters]);
+        if (signature !== this.reviewSignature) {
+            const {total} = rank(this.data, this.profiles, filters);
+            this.reviewCounts = reviewFilters.map(([key, label, field]) => ({key, label, count:total[field].size}));
+            this.reviewSignature = signature;
+        }
+        return this.reviewCounts;
+    }
+
+    reviewBy(flag) {
+        if (this.inQueue && flag === this.s.f.flag) return;
+        this.saveView();
+        this.s.f.flag = flag;
+        this.tab("company");
     }
 
     navigate(key) {
-        if (key === (this.inQueue ? "queue" : this.s.stacked ? "overview" : this.s.f.dimension)) return;
+        if (key === "queue") return this.reviewBy("research");
+        if (!this.inQueue && key === (this.s.stacked ? "overview" : this.s.f.dimension)) return;
         this.saveView();
-        if (key === "queue") {
-            this.s.f.flag = "research";
-            this.tab("company");
-        } else {
-            if (["research", "Identity needed", "More evidence"].includes(this.s.f.flag)) this.s.f.flag = "";
-            this.tab(key);
-            if (key === "product" && !this.s.f.pins.family) this.s.f.groupBy = "family";
-        }
+        if (this.inQueue || unclassifiedFilters.includes(this.s.f.flag)) this.s.f.flag = "";
+        this.tab(key);
+        if (key === "product" && !this.s.f.pins.family) this.s.f.groupBy = "family";
     }
 
     tab(key) {
@@ -646,7 +1169,14 @@ class Business extends Component {
     }
 
     warning(c) {
-        return c.comparison;
+        return c.comparison === "Missing in Odoo" ? "No industry tag" : c.comparison;
+    }
+
+    supplierRecords(row) {
+        const c = row.customer;
+        if (!c.supplier) return [];
+        const source = c.supplierFromPrior ? this.prior?.customers[row.key] : c;
+        return source ? (source.members || [source]).filter(member => member.supplier) : [];
     }
 
     reviewTarget(row) {
@@ -767,6 +1297,8 @@ class Business extends Component {
             const scope = [dimensions[f.dimension], this.metrics[f.metric] || (f.metric === "orders" ? "iPhone orders" : "Net iPhones"),
                 this.segmentLabel || "All purchases",
                 f.excludeSuppliers ? "Suppliers excluded" : "Suppliers included",
+                ...["family", "industry"].filter(dim => f.legend[dim]).map(dim =>
+                    this.panelNames[dim] + (f.legend[dim].include ? " included " : " excluded ") + f.legend[dim].keys.join(", ")),
                 f.groupBy && "Grouped by " + this.productGroups[f.groupBy],
                 this.comparing && "Prior sales " + this.priorDates.join(" to "),
                 f.source, f.flag, f.query, f.differences ? "Reconciliation differences" : "",

@@ -51,6 +51,31 @@ class BusinessReportTest(TransactionCase):
         self.assertEqual(sum(item["net"] for doc in docs for item in doc["items"]), 270)
 
 
+    def test_archive_signal_does_not_reclassify_a_live_invoice(self):
+        self.env.company.name = "Tradeline QA"
+        partner = self.env["res.partner"].create({"name": "Mariam Hassan"})
+        team = self.admin.branch_ids[:1].name if "branch_ids" in self.admin._fields else False
+        invoice = self.env["legacy.invoice"].create({
+            "source_db": "qa", "source_id": 909, "partner_id": partner.id, "source_team_name": team,
+            "source_partner_name": "River School", "source_partner_tax_id": "123456789",
+            "invoice_date": "2025-12-31", "amount_untaxed": 12, "state": "paid", "invoice_type": "out_invoice",
+        })
+        for i, vendor in enumerate(["ABM", "158445"], 1):
+            self.env["legacy.invoice.line"].create({
+                "source_id": 9090 + i, "invoice_id": invoice.id, "quantity": 1,
+                "source_family_name": "Mac", "source_vendor_name": vendor, "price_subtotal": 6,
+            })
+        move = self.env["account.move"].create({
+            "move_type": "out_invoice", "partner_id": partner.id, "invoice_date": "2026-01-02",
+            "invoice_line_ids": [Command.create({"name": "Cable", "quantity": 1, "price_unit": 1})],
+        })
+        move.action_post()
+        report = self.service.report("2025-12-31", "2026-01-02")
+        self.assertTrue(any("numeric vendor codes" in note for note in report["notes"]))
+        self.assertFalse(any(d["source"] == "Odoo" and d["id"] == move.id for d in report["docs"]))
+        archived = next(d for d in report["docs"] if d["source"] == "Archive" and d["id"] == invoice.id)
+        self.assertEqual([item["net"] for item in archived["items"]], [6])
+
     def test_unlinked_archive_and_currency(self):
         self.env.company.name = "Tradeline QA"
         for i, currency in enumerate([self.env.company.currency_id.name, "OTHER"], 501):
@@ -133,6 +158,18 @@ class BusinessReportTest(TransactionCase):
         docs = [doc for doc in result["docs"] if doc["customer"] == key]
         self.assertEqual(sorted(sum(i["net"] for i in d["items"]) for d in docs), [-120, 120])
         self.assertTrue(all(d["excludedLines"] == 1 and not d["mismatch"] for d in docs))
+
+    def test_guide_uses_only_reported_tags(self):
+        from ..dashboard import classification_guide
+        result = classification_guide({
+            "a": {"tags": ["Computer services", "Supplier (B2B)"]},
+            "b": {"tags": ["Telecom", "Computer services"]},
+        })
+        self.assertEqual(result, [
+            {"sector": "Technology", "tags": ["Computer services", "Telecom"]},
+            {"sector": "", "tags": ["Supplier (B2B)"]},
+        ])
+        self.assertEqual(classification_guide({}), [])
 
     def test_combined_tags_require_independent_evidence(self):
         from ..dashboard import consolidate
