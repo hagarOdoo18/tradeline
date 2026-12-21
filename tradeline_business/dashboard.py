@@ -84,6 +84,22 @@ def consolidate(customers, docs):
     return result
 
 
+def archive_vendor(line):
+    # The source account.invoice.line.vendor_name is a res.partner relation.
+    # Some imports serialized its ID as text. IDs have meaning only in that DB.
+    label = (line.source_vendor_name or "").strip()
+    vendor_id = line.source_vendor_id
+    if line.source_db == "live_11nov_2024":
+        if vendor_id and label.isdecimal() and str(vendor_id) != label:
+            return label  # Conflicting source evidence cannot certify a device.
+        code = str(vendor_id or label)
+        if code == "158445" and label.casefold() in ("", "158445", "abm"):
+            return "ABM"
+        if code == "173540":
+            return "ABM Egypt"
+    return label or (str(vendor_id) if vendor_id else "")
+
+
 def classification_guide(customers):
     """Use only labels already visible on the reported accounts, including merged members."""
     groups = defaultdict(list)
@@ -358,9 +374,14 @@ class BusinessDashboard(models.AbstractModel):
         ] if old else ["name", "move_type", "amount_untaxed_signed", "sales_rep_id"] +
             (["branch_id"] if "branch_id" in records._fields else [])))
         items.fetch(["product_id", "quantity", "name"] + ([
-            "invoice_id", "source_vendor_name", "product_name", "item_code", "source_family_name",
+            "invoice_id", "source_db", "source_vendor_id", "source_vendor_name", "product_name", "item_code", "source_family_name",
             "source_sub_category_name", "product_category_id", "price_subtotal"
         ] if old else ["move_id", "family_id", "categ_id", "balance"]))
+        if old:
+            # An archived invoice can point to a current variant owned by a
+            # different company. Look up fallbacks with ordinary record rules.
+            product_model = self.env["product.product"].with_context(active_test=False)
+            visible_products = {p.id: p for p in product_model.search([("id", "in", items.product_id.ids)])}
         for item in items:
             lines[(item.invoice_id if old else item.move_id).id].append(item)
         numeric_vendors = 0
@@ -387,13 +408,19 @@ class BusinessDashboard(models.AbstractModel):
             excluded_net = 0
             excluded_lines = 0
             for line in lines[record.id]:
-                product = line.product_id
                 if old:
-                    name = line.product_name or line.name or product.display_name or line.item_code
+                    product = visible_products.get(line.product_id.id, product_model)
+                    # product_name and product_category_id are stored computations
+                    # from the linked variant. Use only original invoice fields
+                    # when the current variant is outside this company.
+                    restricted = line.product_id and not product
+                    name = (not restricted and line.product_name) or line.name or product.display_name or line.item_code
                     family = line.source_family_name or product.family_id.name
-                    category = line.source_sub_category_name or line.product_category_id.display_name or product.categ_id.display_name
+                    category = (line.source_sub_category_name or
+                                (not restricted and line.product_category_id.display_name) or product.categ_id.display_name)
                     net = line.price_subtotal * sign
                 else:
+                    product = line.product_id
                     name = product.display_name or line.name
                     family = line.family_id.name or product.family_id.name
                     category = line.categ_id.display_name or product.categ_id.display_name
@@ -402,7 +429,7 @@ class BusinessDashboard(models.AbstractModel):
                 bucket, basis = family_for(name, family, category)
                 device = requires_abm(bucket, basis, name, family, category)
                 if device:
-                    vendor = ((line.source_vendor_name or "").strip() if old else "") or product.vendor_id.name or ""
+                    vendor = (archive_vendor(line) if old else "") or product.vendor_id.name or ""
                     if vendor.strip().casefold() != "abm":
                         if old and vendor.strip().isdecimal():
                             numeric_vendors += 1
