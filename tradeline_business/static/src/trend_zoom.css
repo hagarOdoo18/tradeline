@@ -1,0 +1,26 @@
+.tlb .graphs .trend {touch-action:pan-y pinch-zoom; user-select:none}
+.tlb .graphs .trend g[role="img"] {cursor:crosshair}
+.tlb .trendLegend,.tlb .trendTools {
+    display:flex; align-items:center; flex-wrap:wrap; gap:4px; margin-top:6px;
+}
+.tlb .graphs .trendLegend button,.tlb .graphs .trendTools button {
+    display:inline-flex; align-items:center; justify-content:center; gap:6px;
+    color:var(--ink); padding:3px 6px; border:1px solid var(--rule); border-radius:6px;
+    min-width:28px; min-height:28px; text-decoration:none;
+}
+.tlb .graphs .trendTools button:not(:disabled):hover,
+.tlb .graphs .trendLegend button:not(:disabled):hover {border-color:var(--green); background:#eff8f4}
+.tlb .trendTools span {flex:1; text-align:center; font-size:12px; color:var(--muted)}
+.tlb .graphs .trendLegend button::before {content:""; width:18px; border-top:2px solid var(--green)}
+.tlb .graphs .trendLegend .previousLine::before {border-top:2px dashed #506c9b}
+.tlb .graphs .trendLegend button[aria-pressed="false"] {text-decoration:line-through; color:var(--muted)}
+.tlb .graphs .trendLegend button[aria-pressed="false"]::before {opacity:.35}
+.tlb .graphs .trendLegend button:disabled {opacity:1; border-color:transparent}
+.tlb .graphs .trendTools button:disabled {opacity:.45}
+@media(pointer:coarse) {
+    .tlb .graphs .trendLegend button,.tlb .graphs .trendTools button {min-height:36px; min-width:36px}
+}
+@media(max-width:480px) {
+    .tlb .trendTools {justify-content:center}
+    .tlb .trendTools span {order:-1; flex-basis:100%}
+}

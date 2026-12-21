@@ -1,0 +1,57 @@
+.tlb .legendRow {
+    display: grid;
+    grid-template-columns: 24px minmax(0,1fr);
+    gap: 2px;
+    align-items: center;
+}
+.tlb .legendRow label,
+.tlb .legendList label {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    padding: 4px 0;
+    margin: 0;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+}
+.tlb .legendRow label { justify-content: center; min-height: 28px; }
+.tlb .graphs :is(.legendRow,.legendList) input[type="checkbox"] {
+    flex: none;
+    cursor: pointer;
+    width: 15px;
+    height: 15px;
+    margin: 0;
+    accent-color: var(--green);
+}
+.tlb .legendOptions { margin-top: 6px; font-size: 13px; }
+.tlb .legendOptions summary {
+    cursor: pointer;
+    color: var(--green);
+    font-weight: 600;
+    padding: 4px 0;
+}
+.tlb .legendOptions summary:hover { text-decoration: underline; }
+.tlb .legendList {
+    max-height: min(32vh,260px);
+    overflow-y: auto;
+    scrollbar-width: thin;
+    overscroll-behavior: contain;
+}
+.tlb .legendList > div,
+.tlb .legendHelp {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 4px;
+    border-top: 1px solid var(--rule);
+}
+.tlb .legendList label { flex: 1; min-width: 0; }
+.tlb .graphs .legendOptions button { flex: none; padding: 4px 6px; }
+.tlb .legendChips { margin: 8px 0; align-items: center; }
+.tlb .chips button { overflow-wrap: anywhere; }
+@media (max-width:940px) {
+    .tlb .legendRow { grid-template-columns: 30px minmax(0,1fr); }
+    .tlb .legendRow label,.tlb .legendList label { min-height: 36px; }
+}

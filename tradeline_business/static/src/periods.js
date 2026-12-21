@@ -87,8 +87,9 @@ export const periodControls = {
                     ? "Year to date" : "Full year", disabled: !dates};
         });
         const prior = comparisonDates(s, today);
-        return {years, quarters, fiscal: Number.isInteger(s.quarter),
-            valid: validDates(s.start, s.end, today) && (!s.compare || !!prior),
+        const rangeValid = validDates(s.start, s.end, today);
+        return {years, quarters, fiscal: Number.isInteger(s.quarter), rangeValid,
+            valid: rangeValid && (!s.compare || !!prior),
             pending: s.start !== this.dates[0] || s.end !== this.dates[1] ||
                 prior?.join() !== this.priorDates?.join()};
     },

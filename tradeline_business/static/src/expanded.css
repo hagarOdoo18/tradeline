@@ -1,0 +1,43 @@
+.tlb.chartMode {overflow:hidden}
+.tlb.chartMode > :not(.graphs) {display:none!important}
+.tlb .graphs.expanded {
+ position:fixed;inset:0;z-index:1100;background:#f5f6f6;display:flex;flex-direction:column;
+ padding:clamp(10px,2vw,28px);margin:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin
+}
+.tlb .graphs.expanded:fullscreen {width:100%;height:100%}
+.tlb .graphs.expanded>section {display:none;flex:1;zoom:var(--chart-scale);padding:clamp(14px,2vw,32px);min-width:0}
+.tlb .graphs.expanded[data-panel=trend]>.salesTrend,
+.tlb .graphs.expanded[data-panel=mix]>.mixPanel,
+.tlb .graphs.expanded[data-panel=industry]>.industryPanel {display:block}
+.tlb .graphs button.chartExpand {padding:3px 6px;border:1px solid var(--rule);border-radius:6px}
+.tlb .graphs.expanded .chartExpand {display:none}
+.tlb .graphs.expanded .trend {height:clamp(200px,43dvh,650px)}
+.tlb .graphs.expanded .mix {grid-template-columns:min(46%,55dvh) minmax(0,1fr);gap:4vw}
+.tlb .graphs.expanded .ringLabel b {font-size:clamp(17px,3vw,40px)}
+.tlb .graphs.expanded .mix button,.tlb .graphs.expanded .sector {font-size:16px;min-height:42px}
+.tlb .graphs.expanded .sector {margin-top:14px}
+.tlb .graphs.expanded h2 {font-size:22px}
+.tlb .canvasTools {color:var(--ink)}
+.tlb .canvasTools header,.tlb .canvasDates,.tlb .magnify {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.tlb .canvasTools select {font-size:16px;font-weight:650;margin-right:auto}
+.tlb .graphs .canvasTools button {background:white;border:1px solid #ced9d4;color:var(--ink);padding:8px 11px;font-size:14px;min-height:36px}
+.tlb .graphs .canvasTools .primary {background:var(--green);color:white}
+.tlb .canvasDates {margin-top:10px}
+.tlb .canvasTools p {margin:10px 0 0}
+.tlb .canvasTools [role=alert] {color:#99400a}
+@media(max-width:730px) {
+ .tlb .graphs.expanded .mix {grid-template-columns:1fr}
+ .tlb .graphs.expanded .ring {width:min(100%,220px);margin:auto}
+ .tlb .graphs .canvasTools button,.tlb .canvasTools select {font-size:12px;padding:5px 7px}
+ .tlb .canvasTools header,.tlb .canvasDates {gap:5px}
+ .tlb .canvasDates label {display:grid;flex:1 1 42%;min-width:0}
+ .tlb .canvasDates input {width:100%}
+ .tlb .graphs.expanded .trend {height:29vh}
+}
+
+.tlb .graphs .chartIndustries {background:white;border:1px solid var(--rule);border-radius:10px;margin:0}
+.tlb .graphs.expanded .trend g circle {
+    vector-effect:non-scaling-stroke; r:.05px; stroke-width:8px; stroke:var(--point-color);
+}
+.tlb .graphs.expanded .trend g:is(:hover,:focus-visible) circle {stroke:var(--ink);stroke-width:12px}
+.tlb .graphs.expanded .trend :is(path,line) {vector-effect:non-scaling-stroke}

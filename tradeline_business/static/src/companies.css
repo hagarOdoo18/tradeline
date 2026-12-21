@@ -1,0 +1,129 @@
+/* Keep the billing evidence together even when expanding a company inside an industry. */
+.tlb .resultTable td.companyTags,
+.tlb .resultTable td.companyClass {
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+.tlb td.companyTags .supplierReason,
+.tlb td.companyClass .tentative {
+    display: block;
+    margin-top: 4px;
+}
+.tlb td.companyTags .supplierReason {
+    color: #835012;
+    font-weight: 600;
+    font-size: 12px;
+}
+.tlb .detail .supplierScope {
+    margin: 0 0 10px;
+    overflow-wrap: anywhere;
+}
+.tlb .supplierScope > b { margin-right: 6px; }
+.tlb .detail .billingChoice {
+    display: block;
+    margin-bottom: 10px;
+}
+.tlb .billingChoice select { max-width: 100%; }
+.tlb .detail .classificationPair {
+    display: grid;
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    gap: 14px;
+    margin: 6px 0 12px;
+    overflow-wrap: anywhere;
+}
+.tlb .classificationPair small { display: block; }
+@media (min-width:941px) {
+    .tlb .resultTable .companyClass,
+    .tlb .resultTable .companyTags {
+        min-width: 145px;
+        max-width: 210px;
+    }
+    .tlb .detail .classificationPair,
+    .tlb .detail .supplierScope,
+    .tlb .detail .billingChoice { max-width: min(780px,75vw); }
+}
+@media (max-width:940px) {
+    .tlb .board .resultTable tbody td.companyClass,
+    .tlb .board .resultTable tbody td.companyTags {
+        grid-column: 1/-1;
+        display: grid;
+        grid-template-columns: minmax(100px,34%) 1fr;
+        gap: 0 10px;
+        align-items: start;
+        justify-items: start;
+    }
+    .tlb .board .resultTable tbody td:is(.companyClass,.companyTags) > * { grid-column: 2; }
+    .tlb .board .resultTable tbody td:is(.companyClass,.companyTags)::before { margin: 0; }
+}
+@media (max-width:480px) {
+    .tlb .detail .classificationPair { grid-template-columns: 1fr; gap: 8px; }
+}
+
+.tlb .tagReview {
+    margin: 0 0 16px;
+    padding: 16px;
+    border: 1px solid var(--rule);
+    background: #f8fbfa;
+    border-radius: 14px;
+}
+.tlb .tagReviewTitle,
+.tlb .reviewPrompt,
+.tlb .reviewPrompt label {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+}
+.tlb .tagReviewTitle h2 { margin: 0 auto 0 0; font-size: 17px; }
+.tlb .tagReviewTitle button { color: var(--green); font-size: 13px; }
+.tlb .reviewFilters {
+    display: grid;
+    grid-template-columns: repeat(6,minmax(0,1fr));
+    gap: 8px;
+    margin: 14px 0 8px;
+}
+.tlb .reviewFilters button {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 13px;
+    text-align: left;
+    align-items: flex-start;
+    justify-content: space-between;
+    white-space: normal;
+    background: white;
+    padding: 10px 12px;
+    color: var(--ink);
+    border: 1px solid var(--rule);
+}
+.tlb .reviewFilters button b { font-size: 21px; line-height: 1.2; }
+.tlb .reviewFilters button:hover { border-color: var(--green); }
+.tlb .reviewFilters button[aria-pressed="true"] {
+    background: #e6f6ef;
+    border-color: var(--green);
+    color: #07542e;
+}
+.tlb .reviewPrompt { margin-top: 12px; }
+.tlb .reviewPrompt span { flex: 1 1 340px; }
+.tlb .reviewPrompt label { margin: 0; }
+.tlb .tagReview p { margin: 8px 0 0; font-weight: 600; }
+.tlb .board .reviewing td.title .reviewCompany {
+    display: block;
+    color: var(--green);
+    font-size: 13px;
+    margin-top: 4px;
+    padding: 5px 8px;
+    background: #e6f6ef;
+    border-radius: 6px;
+}
+@media (max-width:1100px) {
+    .tlb .reviewFilters { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}
+@media (max-width:600px) {
+    .tlb .tagReview { padding: 12px; }
+    .tlb .tagReviewTitle h2 { width: 100%; }
+    .tlb .tagReviewTitle button { font-size: 12px; padding: 4px 0; background: transparent; border: 0; }
+    .tlb .reviewFilters { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    .tlb .reviewFilters button { padding: 8px; font-size: 12px; }
+    .tlb .reviewFilters button b { font-size: 18px; }
+}
