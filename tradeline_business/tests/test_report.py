@@ -76,6 +76,36 @@ class BusinessReportTest(TransactionCase):
         archived = next(d for d in report["docs"] if d["source"] == "Archive" and d["id"] == invoice.id)
         self.assertEqual([item["net"] for item in archived["items"]], [6])
 
+    def test_archive_vendor_reference_and_inaccessible_variant(self):
+        self.env.company.name = "Tradeline QA"
+        other = self.env["res.company"].create({"name": "Separate QA company"})
+        private = self.env["product.product"].sudo().create({
+            "name": "Private linked variant", "company_id": other.id,
+        })
+        service = self.service.with_context(allowed_company_ids=[self.env.company.id])
+        self.assertFalse(service.env["product.product"].search([("id", "=", private.id)]))
+        team = self.admin.branch_ids[:1].name if "branch_ids" in self.admin._fields else False
+        invoice = self.env["legacy.invoice"].create({
+            "source_db": "live_11nov_2024", "source_id": 919, "source_team_name": team,
+            "source_partner_name": "River School", "source_partner_tax_id": "123456789",
+            "invoice_date": "2025-12-31", "amount_untaxed": 60, "state": "paid", "invoice_type": "out_invoice",
+        })
+        for i, (label, vendor_id) in enumerate([
+            ("158445", 0), ("", 158445), ("173540", 0), ("158445", 173540), ("Other", 158445), ("99999", 0)
+        ], 1):
+            self.env["legacy.invoice.line"].sudo().create({
+                "source_id": 9190 + i, "invoice_id": invoice.id, "quantity": i, "price_subtotal": 10,
+                "source_vendor_name": label, "source_vendor_id": vendor_id,
+                "product_id": private.id, "name": "MacBook Air",
+            })
+        self.env.invalidate_all()
+        result = service.report("2025-12-31", "2025-12-31")
+        doc = next(d for d in result["docs"] if d["id"] == invoice.id)
+        self.assertEqual(sorted(i["qty"] for i in doc["items"]), [1, 2])
+        self.assertTrue(all(i["vendor"] == "ABM" for i in doc["items"]))
+        self.assertNotIn("Private linked variant", str(result))
+        self.assertFalse(doc["mismatch"])
+
     def test_unlinked_archive_and_currency(self):
         self.env.company.name = "Tradeline QA"
         for i, currency in enumerate([self.env.company.currency_id.name, "OTHER"], 501):

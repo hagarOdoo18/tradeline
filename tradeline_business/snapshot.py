@@ -26,7 +26,7 @@ class BusinessStartup(models.AbstractModel):
         # A manual decision, access change or different language invalidates the snapshot.
         review = self.env["tradeline.business.review"].sudo().search(
             [("company_id", "=", self.env.company.id)], order="id desc", limit=1)
-        return json.dumps([5, today.isoformat(), self._report_scope(), self.env.lang,
+        return json.dumps([6, today.isoformat(), self._report_scope(), self.env.lang,
                            sorted(self.env.user.groups_id.ids), review.id or 0])
 
     def _snapshot_row(self):
