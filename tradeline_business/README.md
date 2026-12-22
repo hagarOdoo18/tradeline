@@ -2,6 +2,16 @@
 
 Install `tradeline_business` on Odoo 18. Open Tradeline Business as the Administrator account (base.user_admin) with invoice, contact, product, sales rep and archive read access. Record rules stay in force. Refresh after corrections to customer records.
 
+## Reconcile invoices in a meeting
+
+Select the date range and apply it. Turn on **Exclude suppliers** to use supplier and reseller tags as a starting point. Open **Manage exclusions**. Choose **Excluded** to restore records, **Included** to remove them, or **Manual** to review decisions at the selected level. Partially counted rows appear on both sides.
+
+Search companies by name, alias or tag. Choose **View invoices** and then **View lines**, or search invoices directly. **Set quantity** takes the absolute units to keep on one line and prorates untaxed sales. Credits keep their sign. Review other lines on that invoice separately. The preview shows the whole loaded period before table and chart filters. **Apply to dashboard** recalculates both periods, charts, rankings and Excel. Device eligibility still requires ABM.
+
+Company decisions span dates and linked names. Invoice decisions override company decisions and line decisions override invoices. Include all and Exclude all replace narrower decisions, including those outside the current dates. Default removes one override. Undo last apply restores the previous set until you reload. Clear manual decisions resets all dates and leaves the supplier setting intact.
+
+Applied choices stay in local browser storage by database, user, active companies and branch access. Original records, scheduled PDFs and other accounts stay unchanged. Use the same browser profile and company selection to resume. The report cannot identify downstream buyers automatically.
+
 ## Open and return to a report
 
 Choose a calendar or Apple year, then a quarter or the whole year. Apple years end on the last Saturday in September. Q2 through Q4 each run 13 weeks and an extra week belongs to Q1. The year selector uses the ending year. Only complete historical periods from January 2025 are offered. Apple FY2025 starts before coverage, so only Q3 and Q4 are available. Open periods stop at today. More dates offers one to three months, Since 2025 and custom dates.

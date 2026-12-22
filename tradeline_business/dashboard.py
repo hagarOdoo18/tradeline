@@ -410,7 +410,7 @@ class BusinessDashboard(models.AbstractModel):
         items.fetch(["product_id", "quantity", "name"] + ([
             "invoice_id", "source_db", "source_vendor_id", "source_vendor_name", "product_name", "item_code", "source_family_name",
             "source_sub_category_name", "product_category_id", "price_subtotal"
-        ] if old else ["move_id", "family_id", "categ_id", "balance"]))
+        ] if old else ["move_id", "family_id", "categ_id", "balance", "item_code"]))
         if old:
             # An archived invoice can point to a current variant owned by a
             # different company. Look up fallbacks with ordinary record rules.
@@ -472,7 +472,8 @@ class BusinessDashboard(models.AbstractModel):
                         continue
                 products.append(dict(product=name, vendor="ABM" if device else "", raw=family, category=category, family=bucket,
                                      basis=basis, net=currency.round(net), qty=line.quantity * sign,
-                                     line=line.id, sku=(line.item_code if old else product.default_code) or ""))
+                                     line=line.id, itemCode=(line.item_code or (not old and product.barcode) or ""),
+                                     sku=(line.item_code if old else product.default_code) or ""))
             if excluded_lines and not products:
                 continue
             # Reconcile against the original header only after subtracting out-of-scope lines.
