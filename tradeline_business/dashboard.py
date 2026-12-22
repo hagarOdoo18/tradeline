@@ -201,8 +201,42 @@ class BusinessDashboard(models.AbstractModel):
                                      account_key=key if company.name.strip().casefold() == "tradeline" else None))
         self._annotate_reviews(customers)
         customers = consolidate(customers, docs)
+        self._apply_supplier_directory(customers)
         return dict(scope=self._report_scope(), incomplete=incomplete, customers=customers, docs=docs, notes=notes, company=company.name,
                     currency=currency.name, digits=currency.decimal_places, tagGuide=classification_guide(customers))
+
+    def _apply_supplier_directory(self, customers):
+        """Find supplier evidence even when a matching billing record had no sales."""
+        wanted = {k for k, c in customers.items() if k.startswith("tax:") and not c["supplier"]}
+        if not wanted:
+            return
+        categories = self.env["res.partner.category"].with_context(lang="en_US", active_test=True)
+        labels = {}
+        for tag in categories.search([]):
+            parent = tag
+            while parent and parent.active:
+                if supplier_tag(parent.name):
+                    labels[tag.id] = tag.name
+                    break
+                parent = parent.parent_id
+        if not labels:
+            return
+        # Match only commercial billing identities visible to this user. Never
+        # send raw tax IDs or append outside sales to a report.
+        partners = self.env["res.partner"].with_context(active_test=False)
+        rows = partners.search_read([
+            ("company_id", "in", [False, self.env.company.id]),
+            ("category_id", "in", list(labels)), ("vat", "!=", False),
+        ], ["name", "vat", "commercial_partner_id", "category_id"], load=None, order="id")
+        for row in rows:
+            key = tax_key(row["vat"])
+            if key not in wanted or row["id"] != row["commercial_partner_id"]:
+                continue
+            tags = [labels[t] for t in row["category_id"] if t in labels]
+            if tags:
+                customers[key]["supplier"] = True
+                customers[key].setdefault("supplierLinks", []).append(
+                    dict(name=row["name"], partner=row["id"], tags=tags))
 
     def _collect(self, model, domain, old, customers, docs, excluded_keys=None):
         excluded = numeric_vendors = 0

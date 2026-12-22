@@ -26,7 +26,7 @@ All rankings opens the sales rep, industry and company tables together. The same
 
 Net sales are signed amounts before tax, after credits. Market share is each row’s net sales divided by all filtered net sales across pages. A nonpositive denominator shows a dash. Credits can make individual shares negative or above 100%. Select Products for family totals and expandable product rows. Group by family, category, industry, sales rep or branch. Sort by last sale, sales, quantity, name or another visible metric. Advanced sets a secondary sort and the subtotal order. Last sale ignores credit dates.
 
-Exclude suppliers applies to dashboard totals, charts, drill-downs, comparisons and spreadsheet exports. Active supplier and reseller tags, including Supplier (B2B), Suppliers and descendants, flag the entire tax identity. The scheduled PDF always uses the full business scope including suppliers.
+Exclude suppliers applies to dashboard totals, charts, drill-downs, comparisons and spreadsheet exports. Active supplier and reseller tags, including Supplier (B2B), Suppliers and descendants, flag the entire tax identity. The report also checks matching commercial contacts in the accessible company directory even when they have no invoices in the selected dates. The scheduled PDF always uses the full business scope including suppliers.
 
 ## Review an industry
 
