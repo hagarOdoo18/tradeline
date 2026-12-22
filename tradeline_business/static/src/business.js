@@ -1176,7 +1176,7 @@ class Business extends Component {
         const c = row.customer;
         if (!c.supplier) return [];
         const source = c.supplierFromPrior ? this.prior?.customers[row.key] : c;
-        return source ? (source.members || [source]).filter(member => member.supplier) : [];
+        return source?.supplierLinks || (source ? (source.members || [source]).filter(member => member.supplier) : []);
     }
 
     reviewTarget(row) {

@@ -252,6 +252,27 @@ class BusinessReportTest(TransactionCase):
         self.assertTrue(all(d["excludedLines"] == 2 and not d["mismatch"] for d in docs))
         self.assertEqual(sum(item["net"] for d in docs for item in d["items"]), 200)
 
+    def test_supplier_outside_period(self):
+        from ..dashboard import tax_key
+        tags = self.env["res.partner.category"]
+        parent = tags.create({"name": "Reseller"})
+        child = tags.create({"name": "Indirect", "parent_id": parent.id})
+        partner = self.env["res.partner"].create({
+            "name": "No recent sales", "vat": "123456789", "category_id": [Command.set([child.id])]})
+        key = tax_key("EG 123-456-789")
+        unrelated = tax_key("987654321")
+        accounts = {k: {"supplier": False} for k in (key, unrelated, "p7")}
+        self.service._apply_supplier_directory(accounts)
+        self.assertTrue(accounts[key]["supplier"])
+        self.assertEqual(accounts[key]["supplierLinks"][0]["partner"], partner.id)
+        self.assertNotIn("123456789", str(accounts[key]))
+        self.assertFalse(accounts[unrelated]["supplier"])
+        self.assertFalse(accounts["p7"]["supplier"])
+        parent.active = False
+        accounts = {key: {"supplier": False}}
+        self.service._apply_supplier_directory(accounts)
+        self.assertFalse(accounts[key]["supplier"])
+
     def test_create_sector_needs_explicit_confirmation(self):
         from odoo.exceptions import ValidationError
         partner = self.env["res.partner"].create({"name": "Hill Works", "is_company": True})

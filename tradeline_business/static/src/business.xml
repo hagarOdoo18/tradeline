@@ -675,12 +675,12 @@
           <t t-if="co">
             <div class="supplierScope" t-if="r.customer.supplier">
               <b t-esc="r.customer.supplierFromPrior ? 'Supplier tag found in the prior period' : 'Supplier or reseller tag found'"/>
-              <span>Exclude suppliers removes this account and all billing records with the same tax ID.</span>
+              <span>Exclude suppliers checks the same tax ID across billing records, even those without sales in this period.</span>
               <div t-foreach="supplierRecords(r)" t-as="source" t-key="source_index">
                 <b t-esc="source.name"/> <span t-if="source.partner"> · Odoo #<t t-esc="source.partner"/></span> · <t t-esc="(source.tags || []).join(' · ')"/>
               </div>
             </div>
-            <p class="supplierScope" t-else="">Exclude suppliers keeps this account. No active supplier or reseller tag was found on the billing records in this report.</p>
+            <p class="supplierScope" t-else="">Exclude suppliers keeps this account. No active supplier or reseller tag was found on matching billing records.</p>
             <label class="billingChoice" t-if="r.customer.members">Combined by tax ID · Choose the record to review
               <select t-on-change="ev => {s.member = +ev.target.value; s.editor = ''}" t-att-disabled="s.saving">
                 <option t-foreach="r.customer.members" t-as="member" t-key="member_index" t-att-selected="s.member === member_index"
