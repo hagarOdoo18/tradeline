@@ -76,7 +76,7 @@
         <label>Compare to <input required="required" type="date" min="2025-01-01" t-model="s.compareTo" t-att-max="today" t-att-disabled="locked"/></label>
       </div>
     </div>
-    <label class="supplierFilter" title="Exclude supplier and reseller tags, including Supplier (B2B) and child tags"><input type="checkbox" t-model="f.excludeSuppliers" t-on-change="changed"/><span>Exclude suppliers</span></label>
+    <label class="supplierFilter" title="Exclude supplier and reseller tags, including Supplier (B2B) and child tags"><input type="checkbox" t-att-checked="f.excludeSuppliers" t-on-change="supplierChanged"/><span>Exclude suppliers</span></label>
     <button class="primary" type="submit" t-att-disabled="locked or !period.valid">
       <i t-att-class="period.pending ? 'fa fa-check' : 'fa fa-refresh'" aria-hidden="true"/>
       <t t-esc="s.busy ? 'Loading…' : period.pending ? 'Apply' : 'Refresh'"/>
@@ -91,6 +91,103 @@
       Only Q3 and Q4 of Apple FY2025 are fully covered. Earlier quarters include dates before January 2025.
     </div>
   </form>
+  <div class="scopeBar">
+    <button class="scopeLaunch" t-on-click="() => this.openScope()" t-att-disabled="locked">
+      <i class="fa fa-sliders" aria-hidden="true"/> Manage exclusions
+    </button>
+    <span><b t-esc="money(currentScope.totals.excluded)"/> excluded invoices · <b t-esc="money(currentScope.totals.partial)"/> partial · <t t-esc="scopeLabel()"/></span>
+    <strong t-if="s.storageWarning" role="alert">Changes only last until you leave this page.</strong>
+    <button class="scopeUndo" t-if="undoDecision" t-on-click="undoScope" t-att-disabled="locked"><i class="fa fa-undo"/> Undo last apply</button>
+  </div>
+  <dialog class="scopeDialog" t-ref="scopeDialog" aria-labelledby="scopeHeading" t-on-cancel.prevent="() => this.closeScope()">
+    <t t-set="m" t-value="meeting"/>
+    <t t-if="m.active">
+      <t t-set="before" t-value="m.prior ? previousScope.totals : currentScope.totals"/>
+      <t t-set="after" t-value="preview.totals"/>
+      <div class="scopeHead">
+        <div><h2 id="scopeHeading">Manage exclusions</h2>
+          <small>Saved in this browser for your account · <t t-esc="(m.prior ? priorDates : dates).join(' – ')"/> · <t t-esc="f.excludeSuppliers ? 'Suppliers excluded by default' : 'Suppliers included by default'"/></small>
+        </div>
+        <button t-if="comparing" t-on-click="() => { m.prior = !m.prior; this.scopeLevel('company'); this.refreshScope(); }" t-esc="m.prior ? 'View current period' : 'View prior period'"/>
+        <button aria-label="Close without applying" t-on-click="() => this.closeScope()"><i class="fa fa-times"/></button>
+      </div>
+      <div class="scopeImpact" aria-live="polite" t-att-data-version="m.version">
+        <div>iPhone + iPad + Mac<b><t t-esc="money(before.core)"/> → <t t-esc="money(after.core)"/></b></div>
+        <div>All net units <b><t t-esc="money(before.units)"/> → <t t-esc="money(after.units)"/></b></div>
+        <div>Net sales · <t t-esc="data.currency"/><b><t t-esc="money(before.cents / (10 ** data.digits))"/> → <t t-esc="money(after.cents / (10 ** data.digits))"/></b></div>
+        <div>Invoice preview<b><t t-esc="money(after.excluded)"/> excluded · <t t-esc="money(after.partial)"/> partial</b></div>
+      </div>
+      <details class="scopeHelp">
+        <summary>Full period before search and chart filters · How do decisions work?</summary>
+        <p>Changes apply across the dashboard, both comparison periods and Excel. Your original invoices, tags, other users and scheduled PDFs stay unchanged. Device sales still require ABM. Records outside this report cannot be restored here.</p>
+        <p>Company decisions cover all dates and linked billing names. Invoice and line decisions can override them. Include all or Exclude all replaces narrower decisions under that record, even outside these dates. Default removes just that decision.</p>
+        <p>Partly included records appear in both lists. Net quantity includes all eligible products and subtracts credits. Keeping part of a line prorates its sales before tax. Manage credits separately.</p>
+        <p t-if="m.unseen"><t t-esc="m.unseen"/> decisions do not match this period or the original quantity has changed. They have no effect here. Clear all removes them too.</p>
+      </details>
+      <div class="scopeTools">
+        <div class="scopeLevels">
+          <button t-foreach="scopeLevels" t-as="level" t-key="level[0]" t-att-aria-pressed="m.kind === level[0] ? 'true' : 'false'" t-on-click="() => this.scopeLevel(level[0])" t-esc="level[1]"/>
+        </div>
+        <input type="search" t-att-value="m.query" t-att-placeholder="m.kind === 'company' ? 'Find company, alias or tag' : m.kind === 'invoice' ? 'Find invoice or company' : 'Find invoice, product or SKU'" aria-label="Search exclusions" t-on-input="ev => { m.query = ev.target.value; this.filterScope(true); }"/>
+      </div>
+      <div class="scopeTabs">
+        <button t-foreach="scopeStates" t-as="tab" t-key="tab[0]" t-att-aria-pressed="m.status === tab[0] ? 'true' : 'false'" t-on-click="() => { m.status = tab[0]; this.filterScope(true); }">
+          <t t-esc="tab[1]"/> <t t-esc="money(m.counts[tab[0]])"/>
+        </button>
+        <button t-if="m.parent" class="scopeBack" t-on-click="() => this.scopeLevel(m.kind === 'line' ? 'invoice' : 'company')">← <t t-esc="m.kind === 'line' ? 'All invoices' : 'All companies'"/></button>
+      </div>
+      <div class="scopeList" t-ref="scopeList" t-att-data-version="m.version">
+        <div t-if="!m.rows.length" class="scopeEmpty">
+          <b t-esc="m.query ? 'No matches for this search' : m.status === 'out' ? 'Nothing excluded here' : 'No records in this list'"/>
+          <p>Try another list or view the full period.</p>
+          <button t-on-click="() => this.scopeLevel(m.kind)">Show all</button>
+        </div>
+        <div t-foreach="m.rows" t-as="r" t-key="r.key" class="scopeRow">
+          <div class="scopeName">
+            <b dir="auto" t-esc="r.title"/>
+            <small dir="auto" t-esc="r.subtitle"/>
+            <button t-if="m.kind !== 'line'" t-on-click="() => this.scopeLevel(m.kind === 'company' ? 'invoice' : 'line', r.key)" t-esc="m.kind === 'company' ? 'View invoices →' : 'View lines →'"/>
+          </div>
+          <div><span class="scopeBadge" t-att-class="{out: !r.yes, part:r.no and r.yes}" t-esc="!r.yes ? 'Excluded' : r.no ? 'Partial' : 'Included'"/>
+            <small t-esc="r.yes and r.no and m.kind !== 'line' ? 'Mixed decisions' : r.reason"/>
+          </div>
+          <div class="scopeQty"><b><t t-esc="money(r.kept)"/> of <t t-esc="money(r.units)"/></b> net units
+            <small><t t-esc="money(r.cents / (10 ** data.digits))"/> <t t-esc="data.currency"/></small>
+          </div>
+          <div class="scopeActions">
+            <button t-if="r.no" class="scopeInclude" t-on-click="() => this.scopeChange(r, true)" t-esc="m.kind === 'line' ? 'Include' : 'Include all'"/>
+            <button t-if="r.yes" class="scopeExclude" t-on-click="() => this.scopeChange(r, false)" t-esc="m.kind === 'line' ? 'Exclude' : 'Exclude all'"/>
+            <button t-if="r.canSplit" t-on-click="() => { m.edit = r.key; m.qty = Math.abs(r.kept); m.error = ''; }">Set quantity</button>
+            <button t-if="draftRules[r.key]" title="Remove this decision and follow the underlying rule" t-on-click="() => this.scopeChange(r, null)">Default</button>
+          </div>
+          <div t-if="m.edit === r.key" class="scopeEdit">
+            <label>Units to keep <input type="number" min="0" t-att-max="Math.abs(r.units)" step="1" t-model="m.qty" t-on-keydown="ev => ev.key === 'Enter' and this.scopeQuantity(r)"/></label>
+            <button class="primary" t-on-click="() => this.scopeQuantity(r)">Preview</button>
+            <button t-on-click="() => m.edit = ''">Cancel</button>
+            <span>Applies to this line only. Net sales will be prorated. Credits stay negative.</span>
+            <strong role="alert" t-if="m.error" t-esc="m.error"/>
+          </div>
+        </div>
+      </div>
+      <div class="scopePager">
+        <button t-if="scopeHistory.length" t-on-click="undoScopeEdit">↶ Undo edit</button>
+        <button t-if="!m.clear and Object.keys(draftRules).length" t-on-click="() => m.clear = true">Clear manual decisions</button>
+        <button t-if="m.clear" class="scopeExclude" t-on-click="() => this.scopeChange(null)">Clear all dates?</button>
+        <span t-if="m.pages > 1">
+          <button aria-label="Previous results" t-att-disabled="!m.page" t-on-click="() => this.scopePage(m.page - 1)">‹</button>
+          <t t-esc="m.page + 1"/> / <t t-esc="m.pages"/>
+          <button aria-label="Next results" t-att-disabled="m.page + 1 === m.pages" t-on-click="() => this.scopePage(m.page + 1)">›</button>
+        </span>
+      </div>
+      <div class="scopeFoot">
+        <b t-if="m.pending" class="scopeDelta" t-esc="(after.units > before.units ? '+' : '') + money(after.units - before.units) + ' net units'"/>
+        <span t-if="m.edit" role="status">Preview or cancel the quantity first.</span>
+        <span t-else="" role="status" t-esc="m.pending ? m.pending + ' pending · Dashboard and Excel' : 'Preview changes before applying'"/>
+        <button t-on-click="() => this.closeScope()">Cancel</button>
+        <button class="primary" t-att-disabled="!m.pending or !!m.edit" t-on-click="() => this.closeScope(true)">Apply to dashboard</button>
+      </div>
+    </t>
+  </dialog>
   <section t-if="s.digest" class="help">
     <h2>Daily and month-to-date reports</h2>
     <p>Through yesterday’s close · All business sales, including suppliers for <b t-esc="data.company"/> · Executive schedule <b t-esc="s.digest.timing"/></p>
@@ -120,7 +217,7 @@
     </header>
     <details><summary>Field definitions and reporting rules</summary>
     <p><b>Coverage</b> · 2025 uses open and paid migrated invoices. From 2026 we use posted invoices. Customer credits reduce sales. The archive uses journal, team and reference markers to separate XPRS. Totals follow your company and branch access.</p>
-    <p><b>Companies</b> · Business tags, tax IDs, reviews and company name evidence identify accounts. Matching tax IDs combine sales across billing names. Select a billing record before editing its tags. Exclude suppliers removes an entire account when any matching record has an active supplier or reseller tag.</p>
+    <p><b>Companies</b> · Business tags, tax IDs, reviews and company name evidence identify accounts. Matching tax IDs combine sales across billing names. Select a billing record before editing its tags. Exclude suppliers hides linked accounts with supplier or reseller tags by default. Open Manage exclusions to make exceptions, including individual invoices and partial quantities.</p>
     <p><b>Market share</b> · Each row’s net sales divided by the filtered total. Credits can make shares negative. Shares are unavailable when total sales are zero or negative. Comparisons include every matching prior sale in the summary. Rows show the current selection. A percentage change needs a positive prior amount.</p>
     <p><b>Apple year</b> · Ends on the last Saturday in September. Quarters run for 13 weeks, with any extra week in Q1. Open periods run through today.</p>
     <p><b>Industry</b> · Tradeline ranks by administrator decisions, then account recommendations, researched names, activity words, brand estimates and broad descriptions. Tentative and tag-only accounts count toward their displayed industries and reach. An exact industry tag can fill an empty classification for a company. Generic tags are ignored. Public sources suggest an industry but cannot prove the identity of a billing contact. Odoo industry comes only from recognized contact tags. Conflicting or insufficient evidence needs research. Saving for Tradeline leaves the Odoo field unchanged.</p>
@@ -174,7 +271,7 @@
       <header><h2 id="tlbSplitTitle">Side by side</h2>
         <button t-on-click="() => this.splitWindow.el.close()" aria-label="Close comparison">Close</button>
       </header>
-      <p><t t-esc="data.company"/> · Net sales before tax in <t t-esc="data.currency"/> · ABM devices · <t t-esc="f.excludeSuppliers ? 'Suppliers excluded' : 'Suppliers included'"/></p>
+      <p><t t-esc="data.company"/> · Net sales before tax in <t t-esc="data.currency"/> · ABM devices · <t t-esc="scopeLabel()"/></p>
       <div class="splitTools">
         <label>Group by
           <select t-on-change="ev => this.updateSplit('by', ev.target.value)">
@@ -256,7 +353,7 @@
         <button t-foreach="[7,30,90]" t-as="days" t-key="days" t-on-click="() => this.chartDays(days)" t-esc="'Last ' + days + ' days'"/>
         <button t-on-click="() => this.previewRange(bounds[0], bounds[1])">Full range</button>
       </div>
-      <p><b t-esc="money(t.net) + ' ' + data.currency"/> · <t t-esc="money(t.units)"/> units · <t t-esc="f.excludeSuppliers ? 'Suppliers excluded' : 'Suppliers included'"/>
+      <p><b t-esc="money(t.net) + ' ' + data.currency"/> · <t t-esc="money(t.units)"/> units · <t t-esc="scopeLabel()"/>
         <t t-if="comparing"> · Compared with <t t-esc="priorDates.join(' – ')"/></t>
         <t t-if="f.legend.family"> · <t t-esc="legendLabel('family')"/></t>
         <t t-if="f.legend.industry"> · <t t-esc="legendLabel('industry')"/></t>
@@ -667,7 +764,8 @@
           <td data-label="Industries" t-if="f.dimension === 'rep' and !exploring"><button t-on-click="() => this.drill(r, 'industry')" t-esc="r.breadth"/></td></t>
           <td data-label="Top family" t-if="f.dimension !== 'family'"><button t-on-click="() => this.drill(r, 'family')" t-esc="r.top"/></td>
 
-          <td data-label="Details"><button t-if="inv" t-on-click="() => this.open(r.doc)">Original ↗</button><button t-if="inv or co" t-on-click="() => this.expand(r)" t-esc="s.expanded === r.key ? 'Close' : inv ? 'Lines' : 'Evidence'"/>
+          <td data-label="Details"><button t-if="inv" t-on-click="() => this.open(r.doc)">Original ↗</button>
+            <button t-if="inv or co" t-att-disabled="locked" t-on-click="() => this.openScope(inv ? 'line' : 'invoice', inv ? 'd:' + r.doc.source + ':' + r.doc.id : 'c:' + r.key)">Inclusions</button><button t-if="inv or co" t-on-click="() => this.expand(r)" t-esc="s.expanded === r.key ? 'Close' : inv ? 'Lines' : 'Evidence'"/>
           <button t-else="" t-on-click="() => this.drill(r, 'invoice')">Invoices ↗</button></td>
           </t>
         </tr>

@@ -1,5 +1,7 @@
 /** @odoo-module **/
 import { Component, onMounted, onWillUnmount, onWillDestroy, useState, useRef } from "@odoo/owl";
+import { session } from "@web/session";
+import { resolveScope, scopeControls } from "./scope";
 import { router, routerBus } from "@web/core/browser/router";
 import { ConfirmationDialog } from "@web/core/confirmation_dialog/confirmation_dialog";
 import { download } from "@web/core/network/download";
@@ -59,6 +61,13 @@ class Business extends Component {
 
     setup() {
         this.root = useRef("root");
+        this.scopeDatabase = session.db;
+        this.scopeDialog = useRef("scopeDialog");
+        this.scopeList = useRef("scopeList");
+        this.meeting = useState({active:false, version:0, rows:[]});
+        this.scopeLevels = [["company","Companies"],["invoice","Invoices"],["line","Product lines"]];
+        this.scopeStates = [["all","All"],["out","Excluded"],["in","Included"],["manual","Manual"]];
+        this.rules = {};
         // Owl evaluates t-set in a child context. Populate the shared report
         // cache on the component so handlers operate on the rendered series.
         this.renderReport = () => this.report;
@@ -310,7 +319,7 @@ class Business extends Component {
     applyData(data, dates, loaded, prior = null, priorDates = null) {
         this.prior = prior;
         this.priorDates = priorDates;
-        this.priorProfiles = prior && prepare(prior);
+        this.loadDecisions(data);
         if (prior) {
             // The supplier flag belongs to the whole tax identity in both periods.
             for (const [key, customer] of Object.entries(data.customers)) {
@@ -322,7 +331,7 @@ class Business extends Component {
                 }
             }
         }
-        this.profiles = prepare(data);
+        this.scopeSignature = null;
         this.data = data;
         this.dates = dates;
         this.loaded = loaded;
@@ -398,15 +407,29 @@ class Business extends Component {
         }
     }
 
+    prepareScope() {
+        const suppliers = this.s.f.excludeSuppliers;
+        const signature = this.s.revision + "/" + suppliers;
+        if (signature === this.scopeSignature) return;
+        this.currentScope = resolveScope(this.data, suppliers, this.rules);
+        this.profiles = prepare(this.currentScope.data);
+        this.previousScope = this.prior && resolveScope(this.prior, suppliers, this.rules);
+        this.priorProfiles = this.previousScope && prepare(this.previousScope.data);
+        this.scopeSignature = signature;
+    }
+
     rankSelection(filters, stacked = false) {
-        const current = rank(this.data, this.profiles, filters, stacked);
+        this.prepareScope();
+        // Supplier exceptions already resolved before computing purchase profiles.
+        filters = {...filters, excludeSuppliers:false};
+        const current = rank(this.currentScope.data, this.profiles, filters, stacked);
         let baseline = null;
         if (this.comparing) {
             const pins = {...filters.pins};
             for (const dim of ["day", "month"]) {
                 if (pins[dim]) pins[dim] = priorKey(dim, pins[dim], this.dates, this.priorDates);
             }
-            baseline = rank(this.prior, this.priorProfiles, {...filters, pins}, stacked);
+            baseline = rank(this.previousScope.data, this.priorProfiles, {...filters, pins}, stacked);
             attachPrior(current, baseline, filters.dimension, this.dates, this.priorDates);
         }
         return {current, baseline};
@@ -766,7 +789,7 @@ class Business extends Component {
         clearTimeout(this.searchTimer);
         this.saveView();
         this.s.input = "";
-        this.s.f = defaults();
+        this.s.f = {...defaults(), excludeSuppliers:this.s.f.excludeSuppliers};
         this.s.stacked = true;
         this.s.sorts = {rep: "breadth", industry: "net"};
         this.s.charts = true;
@@ -858,9 +881,11 @@ class Business extends Component {
     restoreView() {
         clearTimeout(this.searchTimer);
         const {view, scroll, tables} = this.trail[this.step];
+        const suppliers = this.s.f.excludeSuppliers;
         Object.assign(this.s, JSON.parse(JSON.stringify(view)), {
             input: view.f.query, editor: "", history: this.trail.slice(0, this.step).map(({title}) => ({title})),
         });
+        this.s.f.excludeSuppliers = suppliers;
         this.s.page = Math.min(view.page, this.tablePage.pages - 1);
         requestAnimationFrame(() => requestAnimationFrame(() => {
             this.root.el?.scrollTo(0, scroll);
@@ -1104,7 +1129,8 @@ class Business extends Component {
         const filters = {...this.s.f, flag: ""};
         const signature = JSON.stringify([this.s.revision, filters]);
         if (signature !== this.reviewSignature) {
-            const {total} = rank(this.data, this.profiles, filters);
+            this.prepareScope();
+            const {total} = rank(this.currentScope.data, this.profiles, {...filters, excludeSuppliers:false});
             this.reviewCounts = reviewFilters.map(([key, label, field]) => ({key, label, count:total[field].size}));
             this.reviewSignature = signature;
         }
@@ -1237,7 +1263,7 @@ class Business extends Component {
                     const oldIndustry = current.industry;
                     Object.assign(current, update, {research: ""});
                     for (const doc of this.data.docs) {
-                        if (doc.customer === row.key) doc.keys.industry = update.industry;
+                        if (doc.keys && doc.customer === row.key) doc.keys.industry = update.industry;
                     }
                     s.revision++;
                     s.editor = s.expanded = "";
@@ -1296,7 +1322,7 @@ class Business extends Component {
             const chart = this.chart;
             const scope = [dimensions[f.dimension], this.metrics[f.metric] || (f.metric === "orders" ? "iPhone orders" : "Net iPhones"),
                 this.segmentLabel || "All purchases",
-                f.excludeSuppliers ? "Suppliers excluded" : "Suppliers included",
+                this.scopeLabel(), this.currentScope.totals.partial && "Partial invoices · split amounts prorated" || "",
                 ...["family", "industry"].filter(dim => f.legend[dim]).map(dim =>
                     this.panelNames[dim] + (f.legend[dim].include ? " included " : " excluded ") + f.legend[dim].keys.join(", ")),
                 f.groupBy && "Grouped by " + this.productGroups[f.groupBy],
@@ -1324,7 +1350,7 @@ class Business extends Component {
                 lines:rows("invoice").flatMap(r => r.items.map(i => [
                     r.doc.date, r.label, r.doc.source, r.doc.refund ? "Credit" : "Invoice",
                     r.customer.name, r.customer.industry, r.doc.keys.rep, r.doc.branch,
-                    i.product, i.sku, i.family, i.raw, i.category, i.basis, i.qty, i.net,
+                    i.product, i.itemCode || i.sku, i.family, i.raw, i.category, i.basis, i.qty, i.net,
                     r.doc.id, i.line, r.doc.customer])),
             };
             await download({url:"/tradeline_business/excel",
@@ -1340,7 +1366,7 @@ class Business extends Component {
             "Credits", "Net quantity", "Accounts", "Industries", "Leading family", "Latest purchase",
             "Odoo industry (tags)", "Suggested industry", "Status", "Customer ID",
             "Invoice source", "Invoice ID", "Leading rep by net sales", "Start", "End", "Tradeline industry", "Classified by", "Tag comparison", "Public source", "Confidence", "Evidence", "Odoo tags",
-            "Market share (%)", "Group", "Group net sales", "Suppliers excluded"]];
+            "Market share (%)", "Group", "Group net sales", "Inclusion rules"]];
         if (this.comparing && dim !== "invoice") records[0].push("Prior sales", "Change (%)", "Prior start", "Prior end");
         if (dim === "invoice") records[0].push("Rep source", "Unverified archive salesperson");
         if (dim === "product") records[0].push("SKU", "Categories", "Net sales per net unit");
@@ -1350,7 +1376,7 @@ class Business extends Component {
             records.push([r.rank, r.label, r.net, r.count, r.credits, r.units, r.accounts, r.breadth,
                 r.top, r.last, c?.saved, c?.hints, c?.status,
                 c && r.doc.customer, doc?.source, doc?.id, doc?.keys.rep || r.leadingRep, ...this.dates, c?.industry, c?.origin, c?.comparison, c?.reference, c?.confidence, c?.evidence, c?.tags?.join(" | "),
-                r.share, r.groupKey, r.group?.net, this.s.f.excludeSuppliers ? "Yes" : "No"]);
+                r.share, r.groupKey, r.group?.net, this.scopeLabel()]);
             if (this.comparing && !doc) records.at(-1).push(r.prior, r.change, ...this.priorDates);
             if (doc) records[records.length - 1].push(doc.repSource, doc.repHint);
             if (dim === "product") records[records.length - 1].push(r.sku, [...r.categories].join(" | "),
@@ -1369,5 +1395,5 @@ class Business extends Component {
         setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     }
 }
-Object.assign(Business.prototype, periodControls);
+Object.assign(Business.prototype, periodControls, scopeControls);
 registry.category("actions").add("tradeline_business.dashboard", Business);
