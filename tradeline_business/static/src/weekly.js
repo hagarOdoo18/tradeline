@@ -188,10 +188,10 @@ export class Weekly extends Component {
     exportRows() {
         const {rows} = this.report;
         const cells = [["Source basis","Grouping","FY","Excel week","Invoice week","Invoice date",
-            "Allocated company","Reporting group","Classification","ASIR","Industry","Industry status","Industry source","Product family","SKU","Product",
-            "Branch","Reference","Net units","Allocated EGP","Workbook","Row"]];
+            "Reported company","Reporting group","Classification","ASIR","Industry","Industry status","Industry source","Product family","SKU","Product",
+            "Branch","Reference","Net units","Reported EGP","Workbook","Row"]];
         for (const r of rows) {
-            cells.push(["Excel allocation, actual buyer unverified", this.s.calendar === "apple" ? "Excel week" : "Invoice date",
+            cells.push(["Reassigned workbook sales, actual buyer unverified", this.s.calendar === "apple" ? "Excel week" : "Invoice date",
                 r.fy,r.sourceWeek,r.dateWeek,r.day,r.company,r.account,r.classification,r.code,r.industry,r.status,r.evidence,r.family,r.sku,
                 r.product,r.branch,r.invoice,r.units,Number((r.amount/100).toFixed(2)),r.file,r.line]);
         }
@@ -202,7 +202,7 @@ export class Weekly extends Component {
         const body = cells.map(row => row.map(quote).join(",")).join("\r\n");
         const link = document.createElement("a");
         link.href = URL.createObjectURL(new Blob(["\uFEFF",body], {type:"text/csv;charset=utf-8"}));
-        link.download = "Apple-Reporting-Excel-allocations.csv";
+        link.download = "Apple-Reporting.csv";
         link.click();
         setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     }

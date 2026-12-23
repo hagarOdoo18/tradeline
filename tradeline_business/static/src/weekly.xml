@@ -4,11 +4,11 @@
         <t t-set="r" t-value="report"/>
         <header>
             <h1><img src="/tradeline_business/static/description/weekly.svg" alt=""/>Apple Reporting</h1>
-            <span t-if="rows.length">Excel allocations · <t t-esc="rows[0].day"/> – <t t-esc="rows.at(-1).day"/></span>
-            <button t-if="r.total" t-on-click="exportRows">Export allocations CSV</button>
+            <span t-if="rows.length">Coverage · <t t-esc="rows[0].day"/> – <t t-esc="rows.at(-1).day"/></span>
+            <button t-if="r.total" t-on-click="exportRows">Export CSV</button>
             <button t-on-click="reset">Reset filters</button>
+            <span class="wkBasis">Sales reassigned between companies · Buyers and amounts may differ from invoices.</span>
         </header>
-        <p class="notice">Reassigned Excel sales · Buyers and amounts may differ from invoices.</p>
         <section class="filters wkTools">
             <button t-if="history.length" class="primary" t-on-click="back">← Back</button>
             <button t-on-click="() => this.s.mode = 'all'"><i class="fa fa-tags"/> Manage classifications</button>
@@ -71,7 +71,7 @@
         </p>
         <t t-if="r.total">
             <div class="wkStats">
-                <section>Allocated EGP<strong t-esc="egp(r.total.amount)"/><small><t t-esc="r.from"/> – <t t-esc="r.to"/></small></section>
+                <section>Reported EGP<strong t-esc="egp(r.total.amount)"/><small><t t-esc="r.from"/> – <t t-esc="r.to"/></small></section>
                 <section>Net units<strong t-esc="num(r.total.units)"/><small><t t-esc="num(r.total.count)"/> Excel lines</small></section>
                 <section><t t-esc="s.grouped ? 'Companies' : 'Company names'"/><strong t-esc="num(r.total.companies.size)"/><small t-esc="s.grouped ? 'Grouped by tax ID' : 'As supplied'"/></section>
                 <section t-foreach="r.mix" t-as="m" t-key="m.name"><t t-esc="m.name"/> · EGP<strong t-esc="egp(m.amount)"/><small><t t-esc="num(m.units)"/> net units</small></section>
@@ -112,13 +112,13 @@
             <button t-if="history.length" t-on-click="back" aria-label="Back to previous view">← Back</button>
             <button t-foreach="Object.keys(views)" t-as="key" t-key="key" t-att-class="s.view === key ? 'primary' : ''" t-on-click="() => this.change('view',key)" t-esc="views[key]"/>
         </nav>
-        <section t-if="!r.total">No allocation lines in this selection.</section>
+        <section t-if="!r.total">No reporting lines in this selection.</section>
         <section t-else="" class="wkGrid" t-ref="grid">
             <table t-att-class="r.detail ? 'wkDetail' : 'wkSummary'">
                 <thead><tr>
-                    <t t-if="r.detail"><th>Date / reference</th><th>Allocated company</th><th>Product</th></t>
+                    <t t-if="r.detail"><th>Date / reference</th><th>Reported company</th><th>Product</th></t>
                     <t t-else=""><th t-esc="views[s.view]"/><th>Relative <t t-esc="s.metric === 'units' ? 'units' : 'EGP'"/></th></t>
-                    <th>Allocated EGP</th><th>Net units</th><th t-if="!r.detail">Names</th>
+                    <th>Reported EGP</th><th>Net units</th><th t-if="!r.detail">Names</th>
                 </tr></thead>
                 <tbody>
                     <tr t-foreach="r.items" t-as="g" t-key="g_index">

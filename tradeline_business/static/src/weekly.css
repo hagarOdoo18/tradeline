@@ -3,10 +3,10 @@
 .tlb.tlWeekly h1 {font-weight:600;gap:10px}
 .tlb.tlWeekly h1 img {width:42px;padding:0;border:0;mix-blend-mode:normal}
 .tlWeekly > header > span {color:var(--muted);font-size:13px}
-.tlWeekly > header > button:not(:last-child) {background:var(--green);color:white;border-color:var(--green)}
-.tlWeekly > header > button:not(:last-child):hover {background:#07592f}
+.tlWeekly > header > button:first-of-type {background:var(--green);color:white;border-color:var(--green)}
+.tlWeekly > header > button:first-of-type:hover {background:#07592f}
 .tlb.tlWeekly > p {margin:8px 0;line-height:1.5}
-.tlb.tlWeekly .notice {border-left:3px solid #b57824;padding:8px 12px;background:#fff8e9;color:#684715}
+.tlWeekly > header > .wkBasis {flex-basis:100%;line-height:1.5;white-space:normal;color:var(--ink, #204341)}
 .tlb.tlWeekly .wkFlag {color:#8a4b08;font-weight:550}
 .tlb.tlWeekly .filters {gap:8px;margin:10px 0;padding:12px;align-items:center}
 .tlWeekly .filters > select {flex:1 1 132px;width:0;min-width:118px}
