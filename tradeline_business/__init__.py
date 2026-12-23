@@ -1,5 +1,6 @@
 from . import dashboard
 from . import excel
 from . import review
+from . import mapping
 from . import snapshot
 from . import digest

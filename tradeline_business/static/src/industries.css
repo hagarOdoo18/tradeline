@@ -1,0 +1,35 @@
+.tlb .industryLaunch {color:#164e83;background:#eff6ff;border-color:#c2dafa}
+.tlb .industryDialog {width:min(720px,96vw);max-width:96vw;max-height:92dvh;padding:22px;border:0;border-radius:18px;color:#163349;background:white;box-shadow:0 24px 80px #09274338;overflow:auto}
+.tlb .industryDialog[open] {display:flex;flex-direction:column;gap:14px}
+.tlb .industryDialog::backdrop {background:#102d4666}
+.tlb .industryDialog :is(.imHead,.imFoot,.imTools,.imRow,.imStats) {display:flex;align-items:center;justify-content:space-between;gap:12px}
+.tlb .industryDialog h2 {font-size:22px;font-weight:700;margin:3px 0 0;color:#153651}
+.tlb .industryDialog p {margin:0;color:#466074;font-size:14px;line-height:1.45}
+.tlb .industryDialog [role=alert],.tlb .industryDialog .imMove {color:#a13f16}
+.tlb .industryDialog small {display:block;line-height:1.45;font-size:13px;font-weight:400;color:#53697c;white-space:normal}
+.tlb .industryDialog .imName {display:grid;gap:5px;font-weight:650}
+.tlb .industryDialog :is(input:not([type=checkbox]),select) {border:1px solid #b9ccd9;border-radius:9px;min-width:0;height:40px;padding:0 12px;font-weight:450;background:white;color:#153651}
+.tlb .industryDialog .imTools input {flex:1}
+.tlb .industryDialog .imList {min-height:108px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;border:1px solid #d7e3ed;border-radius:12px;scrollbar-color:#b2c6d3 transparent}
+.tlb .industryDialog :is(.imRow,.imCompany,summary,.imList p) {margin:0;padding:12px 14px;width:100%;height:auto;text-align:left;border:0;border-radius:0;border-bottom:1px solid #e4edf3;white-space:normal;overflow-wrap:anywhere;color:#17344d;background:white;font-size:14px}
+.tlb .industryDialog :is(.imRow,summary) {cursor:pointer}
+.tlb .industryDialog .imRow:hover {background:#f2f7fc}
+.tlb .industryDialog .imRow.picked {background:#e9f8f2}
+.tlb .industryDialog .imRow input {flex:none;width:18px;height:18px;accent-color:#007554}
+.tlb .industryDialog .imRow span:last-child {margin-left:auto;text-align:right;font-weight:500}
+.tlb .industryDialog button.imRow span:last-child {flex:none;color:#35608b}
+.tlb .industryDialog .imRow small:last-child:not(:first-child) {margin-left:auto}
+.tlb .industryDialog .imRow>small {text-align:right}
+.tlb .industryDialog .imFoot small {margin-right:auto;max-width:310px}
+.tlb .industryDialog .imStats {gap:6px;align-items:stretch}
+.tlb .industryDialog .imStats span {flex:1;background:#eff6fc;color:#365979;padding:10px;border-radius:10px;font-size:12px;overflow-wrap:anywhere}
+.tlb .industryDialog .imStats b {display:block;color:#123a58;font-size:19px}
+@media(max-width:600px) {
+    .tlb .industryDialog {padding:14px}
+    .tlb .industryDialog[open] {gap:10px}
+    .tlb .industryDialog :is(.imFoot,.imTools) {flex-wrap:wrap;gap:8px}
+    .tlb .industryDialog .imTools input {flex-basis:100%}
+    .tlb .industryDialog .imFoot small {max-width:none;width:100%}
+    .tlb .industryDialog h2 {font-size:18px}
+    .tlb .industryDialog .imStats span {padding:7px}
+}

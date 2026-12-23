@@ -95,10 +95,80 @@
     <button class="scopeLaunch" t-on-click="() => this.openScope()" t-att-disabled="locked">
       <i class="fa fa-sliders" aria-hidden="true"/> Manage exclusions
     </button>
+    <button class="industryLaunch" t-on-click="openIndustries" t-att-disabled="locked or period.pending or !period.valid" t-att-title="period.pending ? 'Apply date changes first' : 'Group Odoo tags and preview changes'"><i class="fa fa-tags"/> Manage Industries &amp; Tags</button>
     <span><b t-esc="money(currentScope.totals.excluded)"/> excluded invoices · <b t-esc="money(currentScope.totals.partial)"/> partial · <t t-esc="scopeLabel()"/></span>
     <strong t-if="s.storageWarning" role="alert">Changes only last until you leave this page.</strong>
     <button class="scopeUndo" t-if="undoDecision" t-on-click="undoScope" t-att-disabled="locked"><i class="fa fa-undo"/> Undo last apply</button>
   </div>
+  <dialog class="industryDialog" t-ref="industryWindow" aria-labelledby="industryTitle" t-on-cancel.prevent="() => !manager.busy and this.industryWindow.el.close()">
+    <t t-set="im" t-value="manager"/>
+    <t t-set="edit" t-value="im.edit"/>
+    <t t-set="impact" t-value="im.preview"/>
+    <div class="imHead">
+      <div><small><t t-esc="data.company"/> · Dashboard settings</small>
+        <h2 id="industryTitle" t-esc="impact ? 'Preview impact' : edit ? (edit.key ? 'Edit industry' : 'New industry') : 'Manage Industries &amp; Tags'"/>
+      </div>
+      <button aria-label="Close industry manager" t-att-disabled="!!im.busy" t-on-click="() => this.industryWindow.el.close()"><i class="fa fa-times"/></button>
+    </div>
+    <p t-if="im.error" role="alert" t-esc="im.error"/>
+    <p t-if="im.busy" role="status"><i class="fa fa-spinner fa-spin"/> <t t-esc="im.busy"/></p>
+    <t t-elif="im.catalog">
+      <t t-if="!impact">
+        <t t-set="entries" t-value="industryRows()"/>
+        <t t-if="!edit">
+          <p>Choose an industry to rename it or change its tags. Several Odoo tags can share one industry. Changes apply to this company’s dashboard across all dates.</p>
+          <div class="imTools"><input type="search" placeholder="Find an industry or tag" aria-label="Find an industry or tag" t-model="im.search"/>
+            <button class="primary" t-on-click="() => this.startIndustryDraft(null)">+ New industry</button></div>
+        </t>
+        <t t-else="">
+          <label class="imName">Industry name<input type="text" maxlength="80" placeholder="Enter an industry name" t-model="edit.label"/></label>
+          <p>Check tags to group them here. Each tag belongs to one industry. Uncheck to ungroup. Matching tag names are grouped together. Supplier and reseller tags stay separate.</p>
+          <div class="imTools"><input type="search" placeholder="Find a tag or its industry" aria-label="Find a tag or its industry" t-model="im.search"/>
+            <select aria-label="Show tags" t-model="im.filter"><option value="all">All tags</option><option value="selected">Selected</option><option value="free">Ungrouped</option></select>
+            <b><t t-esc="edit.selected.length"/> selected</b></div>
+        </t>
+        <div class="imList" t-key="im.search + im.filter + !!edit">
+          <p t-if="!entries.length">No matches. Try a different search or filter.</p>
+          <t t-if="!edit">
+            <button class="imRow" t-foreach="entries" t-as="i" t-key="i.key" t-on-click="() => this.startIndustryDraft(i)">
+              <span><b t-esc="i.label"/><small t-esc="i.tags.slice(0,4).join(' · ') || 'No active tags'"/></span>
+              <span><t t-esc="i.tags.length"/> tags <i class="fa fa-angle-right"/></span>
+            </button>
+          </t>
+          <t t-else="">
+            <label class="imRow" t-foreach="entries" t-as="tag" t-key="tag.key" t-att-class="{picked:tag.checked}">
+              <input type="checkbox" t-att-checked="tag.checked" t-on-change="() => this.toggleIndustryTag(tag)"/>
+              <span t-esc="tag.label"/>
+              <small t-if="tag.checked and tag.owner and tag.owner !== edit.key" class="imMove">Move from <t t-esc="tag.from"/></small>
+              <small t-elif="!tag.checked and edit.key and tag.owner === edit.key" class="imMove">Will ungroup</small>
+              <small t-else="" t-esc="tag.from || 'Ungrouped'"/>
+            </label>
+          </t>
+        </div>
+      </t>
+      <t t-else="">
+        <p><b><t t-if="edit.key and edit.original !== edit.label"><t t-esc="edit.original"/> → </t><t t-esc="edit.label"/></b> · <t t-esc="edit.selected.length"/> selected tags · <t t-esc="dates[0]"/> to <t t-esc="dates[1]"/></p>
+        <div class="imStats"><span><b t-esc="impact.rows.length"/>Affected companies</span><span><b t-esc="money(impact.delta)"/>Net sales change (<t t-esc="data.currency"/>)</span><span><b t-esc="money(impact.units)"/>Unit change</span></div>
+        <p>Compared with the loaded report before filters and exclusions. A tag can bring a company into the report or remove it. Verified classifications take priority.</p>
+        <div class="imList">
+          <details t-if="impact.moves.length" open="open"><summary><t t-esc="impact.moves.length"/> tag changes</summary>
+            <div t-foreach="impact.moves" t-as="move" t-key="move.label" class="imRow"><b t-esc="move.label"/><span><t t-esc="move.before || 'Ungrouped'"/> → <t t-esc="move.after || 'Ungrouped'"/></span></div>
+          </details>
+          <p t-if="!impact.rows.length">No companies change in these dates. Other periods may be affected.</p>
+          <div class="imCompany" t-foreach="impact.rows.slice(0,impact.limit)" t-as="row" t-key="row.id">
+            <b t-esc="row.name"/><small>TradeLine · <t t-esc="row.prior || 'Outside report'"/> → <t t-esc="row.next || 'Outside report'"/></small>
+            <small>Odoo tag grouping · <t t-esc="row.oldTag || '—'"/> → <t t-esc="row.newTag || '—'"/></small>
+          </div>
+          <button t-if="impact.rows.length > impact.limit" t-on-click="() => impact.limit = impact.limit + 50">Show more companies</button>
+        </div>
+      </t>
+      <div class="imFoot" t-if="edit">
+        <small>Applies to all dates. Odoo contacts and tags stay unchanged.</small>
+        <button t-on-click="backIndustry" t-esc="impact ? 'Back to edit' : 'Cancel'"/>
+        <button class="primary" t-att-disabled="!edit.label.trim()" t-on-click="submitIndustry" t-esc="impact ? 'Save industry' : 'Preview impact'"/>
+      </div>
+    </t>
+  </dialog>
   <dialog class="scopeDialog" t-ref="scopeDialog" aria-labelledby="scopeHeading" t-on-cancel.prevent="() => this.closeScope()">
     <t t-set="m" t-value="meeting"/>
     <t t-if="m.active">
