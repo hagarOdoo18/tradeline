@@ -11,7 +11,7 @@ w.HTMLDialogElement.prototype.close??=function(){this.open=false;this.dispatchEv
 w.data={company:"Demo",currency:"EGP",digits:2,notes:[],customers:{a:{name:"Demo School",industry:"Education",aliases:[],tags:[],types:[],status:"Proposed",comparison:"Match"}},docs:[{business:true,id:1,date:"2026-02-01",number:"INV1",source:"Odoo",rep:"Test",customer:"a",net:5,items:[{family:"Mac",product:"Air",category:"Laptop",sku:"A1",net:5,qty:1}]}]};
 w.eval("const session={db:'test'},routerBus=new EventTarget(),router={current:{action:1}};window.addEventListener('popstate',()=>{routerBus.dispatchEvent(new Event('BEFORE_ROUTE_CHANGE'));router.skipLoad=false;});"+
 "const {Component,onMounted,onWillUnmount,onWillDestroy,useState,useRef}=owl;const useService=name=>name==='orm'?{call:async()=>data}:{currentCompany:{id:1},activeCompanyIds:[1]};"+
-["rankings","insights","periods","scope","business"].map(name=>read(path+name+".js").replace(/^import .*$/gm,"").replace(/^export /gm,"").replace(/^registry.category.*$/m,"window.B=Business;")).join("\n"));
+["rankings","insights","periods","scope","contact_tags","business"].map(name=>read(path+name+".js").replace(/^import .*$/gm,"").replace(/^export /gm,"").replace(/^registry.category.*$/m,"window.B=Business;")).join("\n"));
 const settle=()=>new Promise(r=>w.requestAnimationFrame(()=>w.requestAnimationFrame(()=>w.requestAnimationFrame(r))));
 const find=(s)=>{const el=w.document.querySelector(s);assert.ok(el,s);return el};
 const click=async s=>{find(s).dispatchEvent(new w.MouseEvent("click",{bubbles:true}));await settle()};
@@ -436,5 +436,28 @@ assert.equal(JSON.parse(w.localStorage.getItem(vm.decisionKey)).rules["d:Odoo:1:
 await click(".scopeUndo");
 assert.equal(vm.report.total.units,0);
 console.log("Exclusions, preview, cancellation, partial inclusion, persistence and undo passed");
+// A filtered selection must never implicitly select hidden contacts.
+const batch = vm.tagBatch;
+Object.assign(batch,{contacts:Array.from({length:151},(_,i)=>({id:i+1,name:"Office "+i,
+    industry:i<2?"Education":"Unclassified",snapshot:[],tags:[]})),
+    chosen:[],tags:[],query:"",search:"",step:1,limit:50,filter:"empty",
+    options:[{id:42,path:"School",industry:"Education"},{id:43,path:"Supplier",supplier:true,industry:"Education"}]});
+vm.pickContacts(vm.contactView().visible,true);
+assert.equal(batch.chosen.length,50);
+batch.limit=150;
+assert.equal(vm.contactView().exceedsLimit,true);
+vm.pickContacts(vm.contactView().visible,true);
+assert.equal(batch.chosen.length,50);
+batch.filter="ready";
+assert.equal(vm.contactView().total,2);
+vm.pickContacts(vm.contactView().selected,false);
+vm.pickContacts(vm.contactView().visible,true);
+vm.tagStep(2);
+assert.deepEqual(Array.from(vm.contactView().options,x=>x.score),[2,0]);
+vm.toggleBatchTag(42);
+vm.tagStep(1);
+assert.equal(batch.tags.length,0);
+assert.equal(batch.chosen.length,2);
+console.log("Contact limits, selection, suggestions and back navigation passed");
 w.close()
 })().catch(e=>{console.error(e);w.close();process.exitCode=1});

@@ -95,11 +95,95 @@
     <button class="scopeLaunch" t-on-click="() => this.openScope()" t-att-disabled="locked">
       <i class="fa fa-sliders" aria-hidden="true"/> Manage exclusions
     </button>
+    <button class="tagLaunch" t-on-click="openContactTags" t-att-disabled="locked or period.pending or !period.valid" aria-haspopup="dialog" t-att-title="period.pending ? 'Apply date changes first' : 'Add Odoo tags to billing contacts'"><i class="fa fa-tag"/> Tag Manager</button>
     <button class="industryLaunch" t-on-click="openIndustries" t-att-disabled="locked or period.pending or !period.valid" t-att-title="period.pending ? 'Apply date changes first' : 'Group Odoo tags and preview changes'"><i class="fa fa-tags"/> Manage Industries &amp; Tags</button>
     <span><b t-esc="money(currentScope.totals.excluded)"/> excluded invoices · <b t-esc="money(currentScope.totals.partial)"/> partial · <t t-esc="scopeLabel()"/></span>
     <strong t-if="s.storageWarning" role="alert">Changes only last until you leave this page.</strong>
     <button class="scopeUndo" t-if="undoDecision" t-on-click="undoScope" t-att-disabled="locked"><i class="fa fa-undo"/> Undo last apply</button>
   </div>
+  <dialog class="industryDialog tagBatch" t-ref="contactWindow" aria-labelledby="batchTitle" t-on-close="() => tagBatch.active = false" t-on-cancel.prevent="() => !tagBatch.busy and this.contactWindow.el.close()">
+    <t t-set="batch" t-value="tagBatch"/>
+    <t t-if="batch.active">
+      <div class="imHead">
+        <div><small><t t-esc="data.company"/> · Odoo contacts</small><h2 id="batchTitle">Tag Manager</h2></div>
+        <button aria-label="Close Tag Manager" t-att-disabled="!!batch.busy" t-on-click="() => this.contactWindow.el.close()"><i class="fa fa-times"/></button>
+      </div>
+      <div class="batchSteps"><span t-foreach="['Contacts','Choose tags','Preview']" t-as="step" t-key="step" t-att-class="{current:batch.step === step_index + 1}"><t t-esc="step_index + 1"/> · <t t-esc="step"/></span></div>
+      <p t-if="batch.error" role="alert" t-esc="batch.error"/>
+      <p t-if="batch.busy" role="status"><i class="fa fa-spinner fa-spin"/> <t t-esc="batch.busy"/></p>
+      <t t-else="">
+        <t t-set="view" t-value="contactView()"/>
+        <t t-if="batch.step === 1">
+          <p><t t-esc="dates.join(' – ')"/> · Current period after exclusions, before table filters. Highest net sales first. Combined accounts show each contact separately.<t t-if="batch.archive"> <t t-esc="batch.archive"/> archive records have no linked contact.</t></p>
+          <div class="imTools" t-if="!batch.onlySelected">
+            <input type="search" t-model="batch.query" placeholder="Name, contact ID or tag" aria-label="Find contacts"/>
+            <select t-model="batch.filter" aria-label="Contact tag status">
+              <option value="empty">No Odoo tags</option><option value="ready">Classified · no tags</option>
+              <option value="missing">Missing industry tag</option><option value="all">All contacts</option>
+            </select>
+            <select t-model="batch.industry" aria-label="TradeLine industry"><option value="">All industries</option>
+              <option t-foreach="view.industries" t-as="sector" t-key="sector" t-att-value="sector" t-esc="sector"/></select>
+          </div>
+          <div class="batchBar">
+            <label><input type="checkbox" t-att-checked="view.all" t-att-disabled="!view.visible.length or view.exceedsLimit" t-on-change="ev => this.pickContacts(view.visible,ev.target.checked)"/> Select visible (<t t-esc="view.visible.length"/> of <t t-esc="view.total"/>)</label>
+            <small t-if="view.exceedsLimit">Narrow results to select up to 100.</small>
+            <button t-if="batch.chosen.length or batch.onlySelected" t-on-click="() => batch.onlySelected = !batch.onlySelected" t-esc="batch.onlySelected ? 'Back to results' : 'Show selected'"/>
+          </div>
+          <div class="imList" t-key="batch.query + batch.filter + batch.industry + batch.onlySelected">
+            <p t-if="!view.visible.length">No matching contacts. Try All contacts or change the filters.</p>
+            <label t-foreach="view.visible" t-as="person" t-key="person.id" class="imRow" t-att-class="{picked:batch.chosen.includes(person.id)}">
+              <input type="checkbox" t-att-checked="batch.chosen.includes(person.id)" t-att-disabled="batch.chosen.length >= 100 and !batch.chosen.includes(person.id)" t-on-change="ev => this.pickContacts([person],ev.target.checked)"/>
+              <span><bdi t-esc="person.name"/><small>#<t t-esc="person.id"/><t t-if="person.merged"> · Shared tax ID</t> · <t t-esc="person.tags.join(' · ') || 'No tags'"/></small></span>
+              <span><b t-esc="person.industry"/><small>TradeLine · <t t-esc="person.status"/></small></span>
+            </label>
+            <button t-if="view.total > view.visible.length" t-on-click="() => batch.limit = batch.limit + 50">Show 50 more</button>
+          </div>
+          <div class="imFoot"><b><t t-esc="batch.chosen.length"/> / 100 selected</b>
+            <button t-if="batch.chosen.length" t-on-click="() => this.pickContacts(view.selected,false)">Clear</button>
+            <button class="primary" t-att-disabled="!batch.chosen.length" t-on-click="() => this.tagStep(2)">Choose tags →</button></div>
+        </t>
+        <t t-elif="batch.step === 2">
+          <p><b t-esc="view.selected.length === 1 ? view.selected[0].name : view.selected.length + ' contacts'"/> · Every checked tag will be added to all selected contacts. Suggestions match TradeLine industries. Confirm each tag fits the customer.</p>
+          <div class="imTools"><input type="search" placeholder="Search Odoo tags or industries" aria-label="Find Odoo tags" t-model="batch.search"/>
+            <button t-if="batch.tags.length" t-on-click="() => batch.tags = []">Clear tags</button></div>
+          <div class="batchPills" t-if="batch.tags.length">
+            <button t-foreach="view.selectedTags" t-as="tag" t-key="tag.id" t-on-click="() => this.toggleBatchTag(tag.id)" t-att-title="tag.path"><t t-esc="tag.name"/> ×</button>
+          </div>
+          <div class="imList" t-key="batch.search">
+            <p t-if="!view.options.length">No matching active Odoo tags.</p>
+            <label t-foreach="view.options" t-as="option" t-key="option.id" class="imRow" t-att-class="{picked:batch.tags.includes(option.id)}">
+              <input type="checkbox" t-att-disabled="!option.available or (batch.tags.length >= 20 and !batch.tags.includes(option.id))" t-att-checked="batch.tags.includes(option.id)" t-on-change="() => this.toggleBatchTag(option.id)"/>
+              <span><bdi t-esc="option.path"/><small>#<t t-esc="option.id"/> · <t t-esc="option.industry || 'No industry mapping'"/></small></span>
+              <span t-if="!option.available">Already added</span>
+              <span t-elif="option.supplier" class="imMove">Supplier filter</span>
+              <span t-elif="option.score" class="batchMatch">Suggested · <t t-esc="option.score"/> of <t t-esc="view.selected.length"/> match</span>
+              <span t-else="">Add to <t t-esc="option.available"/></span>
+            </label>
+          </div>
+          <div class="imFoot"><b><t t-esc="batch.tags.length"/> / 20 tags</b><button t-on-click="() => this.tagStep(1)">Back</button>
+            <button class="primary" t-att-disabled="!batch.tags.length" t-on-click="submitContactTags">Preview changes</button></div>
+        </t>
+        <t t-else="">
+          <div class="imStats"><span><b t-esc="view.changed.length"/>Contacts to update</span><span><b t-esc="batch.chosen.length - view.changed.length"/>Already tagged</span></div>
+          <p>Adds tags to Odoo across all dates. Existing tags and manual classifications stay in place. Shared contacts can affect other companies. Check the resulting tag groups below.</p>
+          <div class="imList">
+            <div class="imCompany" t-foreach="batch.plan.rows" t-as="change" t-key="change.id">
+              <bdi t-esc="change.name"/> #<t t-esc="change.id"/><t t-if="change.shared"> · Shared contact</t>
+              <small>Current · <t t-esc="change.before.join(' · ') || 'No tags'"/></small>
+              <span class="batchMatch" t-foreach="change.add" t-as="added" t-key="added.id"> + <t t-esc="added.path"/> (#<t t-esc="added.id"/>) </span>
+              <span t-if="!change.add.length">No change</span>
+              <small>Industry from tags · <t t-esc="change.industry || 'None'"/></small>
+              <strong class="imMove" t-if="change.conflict">Conflicting industry tags. </strong>
+              <strong class="imMove" t-if="change.supplier">Supplier exclusion may hide this account.</strong>
+            </div>
+          </div>
+          <label t-if="view.warning" class="imMove"><input type="checkbox" t-model="batch.acknowledged"/> I reviewed the supplier or industry warnings and want to continue.</label>
+          <div class="imFoot"><button t-on-click="() => this.tagStep(2)">Back to tags</button>
+            <button class="primary" t-att-disabled="!view.changed.length or (view.warning and !batch.acknowledged)" t-on-click="submitContactTags">Save to Odoo (<t t-esc="view.changed.length"/>)</button></div>
+        </t>
+      </t>
+    </t>
+  </dialog>
   <dialog class="industryDialog" t-ref="industryWindow" aria-labelledby="industryTitle" t-on-cancel.prevent="() => !manager.busy and this.industryWindow.el.close()">
     <t t-set="im" t-value="manager"/>
     <t t-set="edit" t-value="im.edit"/>

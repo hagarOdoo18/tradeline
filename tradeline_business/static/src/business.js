@@ -1,5 +1,6 @@
 /** @odoo-module **/
 import { Component, onMounted, onWillUnmount, onWillDestroy, useState, useRef } from "@odoo/owl";
+import { contactControls } from "./contact_tags";
 import { session } from "@web/session";
 import { resolveScope, scopeControls, comparisonName } from "./scope";
 import { router, routerBus } from "@web/core/browser/router";
@@ -77,6 +78,8 @@ class Business extends Component {
         this.canvas = useState({key:"", full:false, scale:100, error:""});
         this.columnTip = useRef("columnTip");
         this.guide = useState({index:-1, steps:[]});
+        this.contactWindow = useRef("contactWindow");
+        this.tagBatch = useState({active:false});
         this.industryWindow = useRef("industryWindow");
         this.manager = useState({});
         this.tagWindow = useRef("tagWindow");
@@ -1570,5 +1573,5 @@ class Business extends Component {
         setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     }
 }
-Object.assign(Business.prototype, periodControls, scopeControls);
+Object.assign(Business.prototype, periodControls, scopeControls, contactControls);
 registry.category("actions").add("tradeline_business.dashboard", Business);

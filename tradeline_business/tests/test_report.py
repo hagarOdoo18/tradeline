@@ -493,3 +493,46 @@ class BusinessReportTest(TransactionCase):
         self.assertEqual(customer["saved"], "QA mobile")
         self.assertEqual(customer["status"], "Verified")
         self.assertEqual(set(partner.category_id.ids), set(tags.ids))
+
+    def test_contact_tags(self):
+        from odoo.exceptions import AccessError, ValidationError
+        service = self.service
+        cats = self.env["res.partner.category"].create([
+            dict(name="Computer services"), dict(name="School"), dict(name="Supplier QA"), dict(name="Internal QA")])
+        child = cats.create(dict(name="Dealer QA", parent_id=cats[2].id))
+        a, b = self.env["res.partner"].create([dict(name="River QA", category_id=[Command.set(cats[:1].ids)]),
+                                              dict(name="Green QA", category_id=[Command.link(cats[3].id)])])
+        def draft(tags):
+            return dict(company=service.env.company.id, revision=0, tags=tags,
+                        contacts=[dict(id=p.id, name=p.name, snapshot=service._tag_snapshot(p)) for p in (b, a)])
+        with self.assertRaises(AccessError):
+            service.with_user(self.env.ref("base.public_user")).preview_contact_tags(draft(child.ids))
+        opts = service.contact_tag_options()["tags"]
+        self.assertTrue(next(t for t in opts if t["id"] == child.id)["supplier"])
+        data = draft(cats[:1].ids)
+        plan = service.preview_contact_tags(data)
+        self.assertFalse(plan["rows"][0]["add"])
+        self.assertEqual(b.category_id, cats[3])
+        for bad in [dict(company=-1), dict(tags=[]), dict(contacts=data["contacts"] * 51)]:
+            with self.assertRaises(ValidationError):
+                service.preview_contact_tags(dict(data, **bad))
+        with self.assertRaises(ValidationError):
+            service.apply_contact_tags(draft(cats[1].ids), plan["token"], True)
+        self.assertEqual(service.apply_contact_tags(data, plan["token"]), 1)
+        self.assertEqual(set(b.category_id.ids), {cats[0].id, cats[3].id})
+        with self.assertRaises(ValidationError):
+            service.apply_contact_tags(data, plan["token"])
+        data = draft([child.id, cats[1].id])
+        plan = service.preview_contact_tags(data)
+        self.assertTrue(all(r["conflict"] and r["supplier"] for r in plan["rows"]))
+        with self.assertRaises(ValidationError):
+            service.apply_contact_tags(data, plan["token"])
+        self.assertEqual(service.apply_contact_tags(data, plan["token"], True), 2)
+        self.assertTrue(all(child in p.category_id and cats[1] in p.category_id for p in (a,b)))
+        self.assertFalse(service._decisions([a.id, b.id]))
+        stale = draft(cats[3].ids)
+        preview = service.preview_contact_tags(stale)
+        b.name = "Changed name"
+        with self.assertRaises(ValidationError):
+            service.apply_contact_tags(stale, preview["token"])
+        self.assertNotIn(cats[3], a.category_id)
