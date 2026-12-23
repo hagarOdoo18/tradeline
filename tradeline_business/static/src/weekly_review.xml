@@ -12,7 +12,8 @@
             <button t-on-click="close" t-att-disabled="s.busy"><t t-esc="s.edit ? 'Back' : 'Close'"/></button>
         </div>
         <p t-if="s.error" role="alert" t-esc="s.error"/>
-        <t t-if="s.edit">
+        <p t-if="s.busy" role="status">Saving changes...</p>
+        <t t-elif="s.edit">
             <t t-set="e" t-value="s.edit"/>
             <label class="imName">Name<input maxlength="160" dir="auto" t-model="e.name"/></label>
             <t t-if="e.kind === 'classification'">
@@ -27,11 +28,11 @@
             <p t-if="e.old">Changes apply to every company using this <t t-esc="e.kind"/> across all dates.</p>
             <p t-elif="s.selected.size">The new classification will apply to <t t-esc="s.selected.size"/> selected companies.</p>
             <div class="imFoot">
-                <small>Review your changes before saving.</small>
-                <button class="primary" t-on-click="applyEdit"><t t-esc="s.selected.size ? 'Create and assign' : 'Apply'"/></button>
+                <small t-if="e.revision !== props.revision" role="alert">Someone changed the report. Go back and reopen this edit to use the latest version.</small>
+                <small t-else="">Changes save immediately for everyone.</small>
+                <button class="primary" t-att-disabled="e.revision !== props.revision" t-on-click="applyEdit"><t t-esc="s.selected.size ? 'Create and assign' : 'Apply'"/></button>
             </div>
         </t>
-        <p t-elif="s.busy" role="status">Saving changes…</p>
         <t t-else="">
             <t t-set="v" t-value="view"/>
             <div class="wrTabs">
@@ -72,7 +73,7 @@
                             </div>
                         </label>
                         <div class="wrEvidence">
-                            <small><t t-if="r.changed">Previous · </t><t t-esc="r.status"/></small>
+                            <small><t t-esc="r.status"/></small>
                             <a t-if="r.url" t-att-href="r.url" target="_blank" rel="noopener noreferrer">View source ↗</a>
                             <small t-else="" t-esc="r.evidence || 'No source provided'"/>
                         </div>
@@ -90,8 +91,8 @@
                 </button>
             </div>
             <div class="imFoot">
-                <small><t t-if="s.dirty">Unsaved changes. </t>Only Apple Reporting changes. Odoo contacts stay unchanged.</small>
-                <button t-on-click="save" t-att-disabled="!s.dirty" class="primary">Save changes</button>
+                <small>Changes save immediately for everyone in Apple Reporting. Odoo contacts stay unchanged.</small>
+                <strong role="status" t-esc="s.status"/>
             </div>
         </t>
     </dialog>

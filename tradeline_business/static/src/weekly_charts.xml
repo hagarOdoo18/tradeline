@@ -8,7 +8,10 @@
         <h2 t-esc="plot.single ? 'By invoice date' : 'Weekly trend'"/>
         <button t-on-click="() => this.expand('trend')" t-esc="s.expanded ? 'Restore' : 'Expand ↗'"/>
       </header>
-      <small t-esc="plot.single ? 'Dates with matching lines' : 'Select a week to inspect its daily totals'"/>
+      <small>
+        <t t-esc="plot.single ? 'Dates with matching lines' : 'Select a week for daily totals'"/>
+        <t t-if="plot.count > 2"> · Drag to zoom</t>
+      </small>
       <div class="trendRead">
         <b t-esc="(s.point ? '' : 'Peak · ') + active.label"/>
         <span t-esc="format(active.value)"/>
@@ -17,7 +20,9 @@
       <div class="trendWrap">
         <div class="scale"><span t-esc="format(plot.high,true)"/><span t-esc="format(plot.low,true)"/></div>
         <div>
-          <svg class="trend" viewBox="0 0 500 130" preserveAspectRatio="none" role="group" aria-label="Excel allocation trend. Use arrow keys to explore values.">
+          <svg class="trend" viewBox="0 0 500 130" preserveAspectRatio="none" role="group" aria-label="Excel allocation trend. Use arrow keys to explore values."
+              t-on-pointerdown="startTrendDrag" t-on-pointermove="moveTrendDrag" t-on-pointerup="endTrendDrag"
+              t-on-pointercancel="endTrendDrag" t-on-lostpointercapture="endTrendDrag">
             <path d="M8 10H492 M8 63H492 M8 117H492" stroke="#e5ebe7"/>
             <line x1="8" x2="492" t-att-y1="plot.zero" t-att-y2="plot.zero" stroke="#bfcac3"/>
             <defs><linearGradient id="wkAllocationFill" x1="0" y1="0" x2="0" y2="1">
@@ -36,9 +41,18 @@
               <circle t-att-cx="p.x" t-att-cy="p.y" t-att-r="active === p ? 5 : 3" fill="#007c48"/>
               <rect t-att-x="p.x - plot.step/2" y="0" t-att-width="plot.step" height="130" fill="transparent"/>
             </g>
+            <rect t-if="s.drag" t-att-x="s.drag.x" y="0" t-att-width="s.drag.width" height="130" fill="#00783b" fill-opacity=".15" stroke="#00783b" pointer-events="none"/>
           </svg>
           <div class="axis"><span t-foreach="plot.ticks" t-as="p" t-key="p.name" t-att-style="'left:' + p.x/5 + '%'" t-esc="p.tick"/></div>
         </div>
+      </div>
+      <div t-if="plot.total > 2" class="trendTools" role="group" aria-label="Zoom allocation trend">
+        <button type="button" aria-label="Zoom in" title="Zoom in" t-att-disabled="plot.count &lt;= 2" t-on-click="() => this.adjustTrend('in')">+</button>
+        <button type="button" aria-label="Zoom out" title="Zoom out" t-att-disabled="plot.count === plot.total" t-on-click="() => this.adjustTrend('out')">−</button>
+        <button type="button" aria-label="Earlier dates" title="Earlier dates" t-att-disabled="!plot.start" t-on-click="() => this.adjustTrend('earlier')">‹</button>
+        <span aria-live="polite"><t t-esc="plot.points[0].tick"/> – <t t-esc="plot.points[plot.count - 1].tick"/></span>
+        <button type="button" aria-label="Later dates" title="Later dates" t-att-disabled="plot.start + plot.count === plot.total" t-on-click="() => this.adjustTrend('later')">›</button>
+        <button type="button" aria-label="Reset zoom" t-att-disabled="plot.count === plot.total" t-on-click="() => this.adjustTrend('reset')">Reset</button>
       </div>
     </section>
     <section t-if="!s.expanded || s.expanded === 'mix'">

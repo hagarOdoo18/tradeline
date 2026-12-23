@@ -1,5 +1,5 @@
 /** @odoo-module **/
-import { Component, useRef, onPatched, onWillStart, useState } from "@odoo/owl";
+import { Component, onMounted, onWillUnmount, useRef, onPatched, onWillStart, useState } from "@odoo/owl";
 import { registry } from "@web/core/registry";
 import { useService } from "@web/core/utils/hooks";
 import { WeeklyReview } from "./weekly_review";
@@ -20,6 +20,7 @@ export class Weekly extends Component {
     static template = "tradeline_business.Weekly";
     setup() {
         this.s = useState(defaults());
+        this.sync = useState({revision:0, offline:false});
         this.views = {start:"Weeks", segment:"Segments", group:"Customer mix", type:"ASIR types",
             company:"Companies", classification:"Classifications", industry:"Industries", family:"Families", product:"Products", sku:"SKUs", branch:"Branches", line:"Source lines"};
         this.orm = useService("orm");
@@ -36,7 +37,18 @@ export class Weekly extends Component {
         onWillStart(async () => {
             this.data = await this.orm.call(model, "weekly_dashboard", []);
             this.prepare();
+            this.sync.revision = this.data.revision;
             this.reset();
+        });
+        const refresh = () => this.refreshReview();
+        let timer;
+        onMounted(() => {
+            timer = setInterval(refresh, 5000);
+            document.addEventListener("visibilitychange", refresh);
+        });
+        onWillUnmount(() => {
+            clearInterval(timer);
+            document.removeEventListener("visibilitychange", refresh);
         });
     }
     prepare() {
@@ -63,12 +75,49 @@ export class Weekly extends Component {
         this.min = this.rows[0]?.day;
         this.max = this.rows.at(-1)?.day;
     }
-    async saveReview(config) {
-        const revision = await this.orm.call(model, "save_weekly_review", [config,this.data.revision]);
-        this.data = {...this.data, config, revision};
+    applySnapshot(data) {
+        this.data = data;
         this.prepare();
-        this.history.length = 0;
-        Object.assign(this.s,{industry:"", classification:"", status:"", page:0});
+        this.sync.revision = data.revision;
+        this.sync.offline = false;
+        // Keep active filters unless a classification or industry was renamed.
+        const valid = state => {
+            if (state.industry && state.industry !== "Unclassified" && !data.config.industries.includes(state.industry)) state.industry = "";
+            if (state.classification && state.classification !== "Unclassified" && !Object.hasOwn(data.config.classifications, state.classification)) state.classification = "";
+            state.page = 0;
+        };
+        valid(this.s);
+        for (const item of this.history) valid(item.state);
+    }
+    async refreshReview() {
+        if (this.polling || this.saving || document.hidden) return;
+        this.polling = true;
+        try {
+            const revision = await this.orm.call(model, "weekly_revision", []);
+            if (!this.saving && revision > this.data.revision) {
+                const data = await this.orm.call(model, "weekly_dashboard", []);
+                // Never install a stale response after a concurrent local save.
+                if (!this.saving && data.revision > this.data.revision) this.applySnapshot(data);
+            }
+            this.sync.offline = false;
+        } catch {
+            this.sync.offline = true;
+        } finally {
+            this.polling = false;
+        }
+    }
+    async saveReview(config, baseRevision) {
+        if (this.saving || baseRevision !== this.data.revision) {
+            throw new Error("The report changed. Review the latest classifications and try again.");
+        }
+        this.saving = true;
+        try {
+            const revision = await this.orm.call(model, "save_weekly_review", [config,baseRevision]);
+            this.applySnapshot({...this.data, config, revision});
+            return revision;
+        } finally {
+            this.saving = false;
+        }
     }
     remember() {
         if (this.history.length >= 40) this.history.shift();

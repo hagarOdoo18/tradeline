@@ -113,6 +113,12 @@ class WeeklyAllocation(models.Model):
                 "config": config, "aliases": self._aliases(config["assignments"])}
 
     @api.model
+    def weekly_revision(self):
+        # Poll only the company revision, without prefetching the Excel payload.
+        snapshot = self._snapshot()
+        return snapshot.with_context(prefetch_fields=False).revision or 0
+
+    @api.model
     def save_weekly_review(self, config, revision):
         snapshot = self._snapshot()
         if not snapshot:
