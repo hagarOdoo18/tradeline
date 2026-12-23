@@ -24,6 +24,10 @@
                     </t>
                 </select>
             </t>
+            <select aria-label="Industry status" t-on-change="e => this.change('status',e.target.value)">
+                <option value="" t-att-selected="!s.status">All industry sources</option>
+                <option t-foreach="['Estimate','Name-based','User assigned','Other sources','Unclassified']" t-as="status" t-key="status" t-att-value="status" t-att-selected="s.status === status" t-esc="status"/>
+            </select>
             <select t-if="s.week" aria-label="Compare week" t-on-change="e => this.change('compare',e.target.value)">
                 <option value="" t-att-selected="!s.compare">Compare with another week</option>
                 <option t-foreach="r.compareWeeks" t-as="w" t-key="w.start" t-att-value="w.start" t-att-selected="s.compare === w.start">
@@ -51,6 +55,7 @@
             </t>
             <span t-else="">No matching lines</span>
         </section>
+        <p t-if="r.estimates" class="wkFlag"><t t-esc="r.estimates"/> company names have estimated industries in this selection. Filter by Estimate to review them.</p>
         <WeeklyCharts t-if="r.total" rows="r.rows" metric="s.metric" onFilter.bind="change"/>
         <p t-if="r.exceptions"><t t-esc="r.exceptions"/> lines have different Excel and invoice weeks. Grouped by <t t-esc="s.calendar === 'apple' ? 'Excel week' : 'invoice date'"/>.</p>
         <nav>
@@ -73,14 +78,14 @@
                         <t t-if="r.detail">
                             <td><t t-esc="g.day"/><small t-esc="g.invoice"/><small>Excel W<t t-esc="g.sourceWeek"/> · Date W<t t-esc="g.dateWeek"/></small></td>
                             <td><bdi t-esc="g.company"/><small><t t-esc="g.code"/> · <t t-esc="g.type"/></small>
-                                <small t-esc="g.industry"/><small t-if="g.evidence" t-esc="g.evidence"/></td>
+                                <small t-att-class="g.status === 'Estimate' ? 'wkFlag' : ''" t-esc="g.industry + ' · ' + g.status"/><small t-if="g.evidence" t-esc="g.evidence"/></td>
                             <td><t t-esc="g.product"/><small t-esc="g.sku"/><small t-esc="g.category"/></td>
                             <td><t t-esc="g.file"/><small>Row <t t-esc="g.line"/></small></td>
                         </t>
                         <t t-else="">
                             <td><button t-on-click="() => this.drill(g.name)"><bdi t-esc="s.view === 'start' ? g.first.label : g.name"/></button>
                                 <small t-if="s.view === 'start'"><t t-esc="g.first.start"/> – <t t-esc="g.first.end"/></small>
-                                <small t-if="s.view === 'company'" t-att-title="g.first.evidence" t-esc="g.first.industry + (g.first.evidence?.includes('activity') ? ' · name-based' : '')"/>
+                                <small t-if="s.view === 'company'" t-att-class="g.first.status === 'Estimate' ? 'wkFlag' : ''" t-att-title="g.first.evidence" t-esc="g.first.industry + (g.first.status === 'Other sources' || g.first.status === 'Unclassified' ? '' : ' · ' + g.first.status)"/>
                                 <small t-if="s.view === 'type'" t-esc="g.first.code === 'SMB' || g.first.code === '21' ? '21 / SMB' : g.first.code"/>
                             </td>
                             <td class="bars"><div><i t-att-class="g[s.metric] &lt; 0 ? 'refund' : ''" t-att-style="'width:' + Math.abs(g[s.metric])*100/r.max + '%'"/></div></td>

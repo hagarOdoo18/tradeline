@@ -8,7 +8,7 @@ globalThis.luxon = vm.runInNewContext(fs.readFileSync(lib, "utf8") + "\nluxon");
 const src = new URL("../static/src/", import.meta.url);
 const data = fs.readFileSync(new URL("weekly_data.js",src),"utf8")
     .replace('"./periods"', JSON.stringify(new URL("periods.js",src).href));
-const {weekInfo, prepareRows, summarize} = await import("data:text/javascript," + encodeURIComponent(data));
+const {weekInfo, prepareRows, summarize, industryStatus} = await import("data:text/javascript," + encodeURIComponent(data));
 const start = luxon.DateTime.utc(2026,9,27);
 for (let i=0; i<364; i++) {
     const week = weekInfo(start.plus({days:i}).toISODate());
@@ -29,3 +29,9 @@ const mismatch = [["2026-10-12","2L","Example","INV","SKU","Product","Mac","Stor
 assert.equal(prepareRows(mismatch,true)[0].week,2);
 assert.equal(prepareRows(mismatch,false)[0].week,3);
 assert.equal(prepareRows(mismatch,true)[0].dateWeek,3);
+assert.equal(industryStatus("", "Unresolved"), "Unclassified");
+assert.equal(industryStatus("Technology", "Estimate · ambiguous"), "Estimate");
+assert.equal(industryStatus("Technology", "Likely name match"), "Estimate");
+assert.equal(industryStatus("Retail", "Workbook · activity stated in company name"), "Name-based");
+assert.equal(industryStatus("Manufacturing", "User assigned · March"), "User assigned");
+assert.equal(industryStatus("Manufacturing", "TradeLine Business · saved industry"), "Other sources");
