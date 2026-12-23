@@ -20,8 +20,8 @@ class WeeklyAllocation(models.Model):
     ]
 
     def _snapshot(self):
-        if not self.env.user.has_group("base.group_system"):
-            raise AccessError("Administrator access required.")
+        if not self.env.user.has_group("tradeline_business.group_apple_reporting"):
+            raise AccessError("Apple Reporting access required.")
         company = self.env.company.id
         return self.sudo().search([("company_id", "=", company)], limit=1)
 
@@ -32,6 +32,8 @@ class WeeklyAllocation(models.Model):
     @api.model
     def replace_weekly_rows(self, rows):
         snapshot = self._snapshot()
+        if not self.env.user.has_group("base.group_system"):
+            raise AccessError("Administrator access required to replace the Excel snapshot.")
         if not isinstance(rows, list) or not rows:
             raise ValidationError("An allocation snapshot is required.")
         seen = set()
