@@ -65,10 +65,21 @@ class SaleOrder(models.Model):
     # ------------------------------------------------------------------
     # Confirmation gate
     # ------------------------------------------------------------------
+    def _is_survey_exempt(self):
+        """Shopify orders are confirmed by the sync, with no salesperson there
+        to answer the wizard. The connector is not a dependency of this module,
+        so its field may be missing."""
+        self.ensure_one()
+        return "shopify_order_ref" in self._fields and bool(
+            self.shopify_order_ref
+        )
+
     def _survey_wizard_action(self):
         """Return a wizard action if any order still needs the survey."""
         pending = self.filtered(
-            lambda o: o.survey_required and not o.survey_done
+            lambda o: o.survey_required
+            and not o.survey_done
+            and not o._is_survey_exempt()
         )
         if not pending:
             return False
