@@ -5,3 +5,33 @@
 .tlb .weeklyCharts.wkLarge .mix {grid-template-columns:min(42%,300px) minmax(0,1fr);max-width:760px;margin:12px auto;gap:6%}
 .tlb .weeklyCharts.wkLarge .trend {height:clamp(190px,25vw,330px)}
 .tlb .weeklyCharts.wkLarge button:is(.sector,.mix button) {font-size:14px;min-height:34px}
+
+.tlb.tlWeekly .weeklyCharts {gap:10px}
+.tlb.tlWeekly .weeklyCharts header {min-height:30px}
+.tlb.tlWeekly .weeklyCharts header button {min-height:30px;padding:3px 6px;border:1px solid var(--rule)}
+.tlb.tlWeekly .weeklyCharts .mix {min-height:156px;gap:10px}
+.tlb.tlWeekly .weeklyCharts .ring {position:relative}
+.tlb.tlWeekly .weeklyCharts .ringLabel {position:absolute;inset:16%;background:white;border-radius:50%;pointer-events:none;display:flex;align-items:center;justify-content:center;flex-direction:column;text-align:center}
+.tlb.tlWeekly .weeklyCharts .ringLabel small {white-space:nowrap;max-width:84%;text-overflow:ellipsis;overflow:hidden;font-size:11px;margin:0}
+.tlb.tlWeekly .weeklyCharts .mix button {min-height:29px}
+.tlb.tlWeekly .weeklyCharts .mix button.isCurrent {background:#f0f8f4;border-radius:5px}
+.tlb.tlWeekly .weeklyCharts .sector {min-height:26px;margin-top:5px}
+.tlb.tlWeekly .weeklyCharts .sector b:first-child {color:var(--muted);font-weight:500}
+.tlb.tlWeekly .weeklyCharts .trendRead {align-items:baseline;justify-content:space-between}
+.tlb.tlWeekly .weeklyCharts .trendRead span {font-weight:600;font-size:14px}
+.tlb.tlWeekly .weeklyCharts .trend {height:140px}
+.tlb.tlWeekly .weeklyCharts.wkLarge .trend {height:clamp(190px,25vw,330px)}
+.tlb.tlWeekly .weeklyCharts .wkHint {text-align:center;overflow-wrap:anywhere}
+.tlb.tlWeekly .weeklyCharts .wkHint b {color:var(--ink)}
+@media (max-width:1080px) {
+    .tlb.tlWeekly .weeklyCharts:not(.wkLarge) {grid-template-columns:repeat(2,minmax(0,1fr))}
+    .tlb.tlWeekly .weeklyCharts section:first-child {grid-column:1/-1}
+}
+@media (max-width:760px) {
+    .tlb.tlWeekly .weeklyCharts:not(.wkLarge) {grid-template-columns:minmax(0,1fr)}
+    .tlb.tlWeekly .weeklyCharts section {padding:10px}
+    .tlb.tlWeekly .weeklyCharts .mix button,.tlb.tlWeekly .weeklyCharts .sector {min-height:36px}
+    .tlb.tlWeekly .weeklyCharts .mix {grid-template-columns:36% minmax(0,1fr)}
+    .tlb.tlWeekly .weeklyCharts.wkLarge .mix {grid-template-columns:minmax(0,1fr);gap:10px}
+    .tlb.tlWeekly .weeklyCharts.wkLarge .ring {width:min(75%,240px);margin:auto}
+}

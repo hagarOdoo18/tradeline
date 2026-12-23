@@ -13,10 +13,11 @@
         <b t-esc="(s.point ? '' : 'Peak · ') + active.label"/>
         <span t-esc="format(active.value)"/>
       </div>
+      <small t-if="!plot.single" t-esc="active.range"/>
       <div class="trendWrap">
         <div class="scale"><span t-esc="format(plot.high,true)"/><span t-esc="format(plot.low,true)"/></div>
         <div>
-          <svg class="trend" viewBox="0 0 500 130" preserveAspectRatio="none" role="group" aria-label="Excel allocation trend">
+          <svg class="trend" viewBox="0 0 500 130" preserveAspectRatio="none" role="group" aria-label="Excel allocation trend. Use arrow keys to explore values.">
             <path d="M8 10H492 M8 63H492 M8 117H492" stroke="#e5ebe7"/>
             <line x1="8" x2="492" t-att-y1="plot.zero" t-att-y2="plot.zero" stroke="#bfcac3"/>
             <defs><linearGradient id="wkAllocationFill" x1="0" y1="0" x2="0" y2="1">
@@ -25,12 +26,13 @@
             </linearGradient></defs>
             <polygon t-if="plot.points.length > 1" t-att-points="'8,' + plot.zero + ' ' + plot.line + ' 492,' + plot.zero" fill="url(#wkAllocationFill)"/>
             <polyline t-att-points="plot.line" stroke="#00804a" stroke-linejoin="round" stroke-width="3" fill="none"/>
-            <g t-foreach="plot.points" t-as="p" t-key="p.name" tabindex="0" t-att-role="plot.single ? 'img' : 'button'"
-                t-att-aria-label="p.label + ' · ' + format(p.value)"
+            <g t-foreach="plot.points" t-as="p" t-key="p.name" t-att-tabindex="active === p ? 0 : -1" t-att-role="plot.single ? 'img' : 'button'"
+                t-att-aria-label="p.label + ' ' + p.range + ' · ' + format(p.value)"
                 t-on-mouseenter="() => s.point = p.name" t-on-mouseleave="() => s.point = ''"
                 t-on-focus="() => s.point = p.name" t-on-blur="() => s.point = ''"
                 t-on-click="() => plot.single ? s.point = p.name : this.select('week', p.name)"
-                t-on-keydown="ev => ev.key === 'Enter' &amp;&amp; !plot.single &amp;&amp; this.select('week',p.name)">
+                t-on-keydown="ev => this.navigate(ev,p,plot.single)">
+              <line t-if="active === p" t-att-x1="p.x" t-att-x2="p.x" y1="8" y2="117" stroke="#00804a" stroke-dasharray="3 4" stroke-opacity=".6"/>
               <circle t-att-cx="p.x" t-att-cy="p.y" t-att-r="active === p ? 5 : 3" fill="#007c48"/>
               <rect t-att-x="p.x - plot.step/2" y="0" t-att-width="plot.step" height="130" fill="transparent"/>
             </g>
@@ -60,7 +62,7 @@
           <div class="ringLabel"><b t-esc="slice.share"/><small t-esc="slice.name"/><small t-esc="format(slice.value,true)"/></div>
         </div>
         <div><button t-foreach="mix.slices" t-as="g" t-key="g_index"
-          t-att-title="g.name + ' · ' + format(g.value)" t-att-aria-disabled="g.other ? 'true' : 'false'"
+          t-att-class="{isCurrent: slice === g}" t-att-title="g.name + ' · ' + format(g.value)" t-att-aria-disabled="g.other ? 'true' : 'false'"
           t-on-mouseenter="() => s.slice = g_index" t-on-mouseleave="() => s.slice = 0"
           t-on-focus="() => s.slice = g_index" t-on-blur="() => s.slice = 0"
           t-on-click="() => !g.other &amp;&amp; this.select(s.dimension,g.name)">
@@ -68,10 +70,11 @@
         </button></div>
       </div>
       <p t-else="">No positive totals.</p>
+      <small t-if="slice" class="wkHint"><t t-esc="slice.name"/> · <b t-esc="format(slice.value)"/></small>
       <small t-if="mix.excluded">Shares exclude negative groups.</small>
     </section>
     <section t-if="!s.expanded || s.expanded === 'industry'">
-      <header><h2>Top industries</h2><button t-on-click="() => this.expand('industry')" t-esc="s.expanded ? 'Restore' : 'Expand ↗'"/></header>
+      <header><h2>Top industries<span t-esc="props.metric === 'amount' ? 'EGP' : 'units'"/></h2><button t-on-click="() => this.expand('industry')" t-esc="s.expanded ? 'Restore' : 'Expand ↗'"/></header>
       <t t-set="sectors" t-value="rank('industry')"/>
       <t t-set="limit" t-value="Math.max(1, ...sectors.map(g => Math.abs(g.value)))"/>
       <button class="sector" t-foreach="s.expanded ? sectors : sectors.slice(0,6)" t-as="g" t-key="g_index"
