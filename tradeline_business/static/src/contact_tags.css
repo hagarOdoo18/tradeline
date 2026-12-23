@@ -1,0 +1,26 @@
+.tlb .scopeBar .tagLaunch {background:#123d59;color:white;border-color:#123d59}
+.tlb .industryDialog.tagBatch {width:min(820px,96vw);gap:12px}
+.tlb .tagBatch .batchSteps {display:flex;gap:6px;color:#53697c;font-size:14px}
+.tlb .tagBatch .batchSteps span {flex:1;text-align:center;padding:6px 0;border-bottom:3px solid #e2ebf1}
+.tlb .tagBatch .batchSteps .current {color:#006346;border-color:#00845e;font-weight:700}
+.tlb .tagBatch :is(.batchBar,.batchPills) {display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.tlb .tagBatch .batchPills {max-height:92px;overflow:auto;justify-content:flex-start}
+.tlb .tagBatch .batchPills button {color:#005b49;background:#e0f6ef;white-space:normal;height:auto}
+.tlb .tagBatch .batchMatch {color:#006346;font-weight:650}
+.tlb .industryDialog.tagBatch .imRow span:nth-child(2) {flex:1;font-weight:600}
+.tlb .tagBatch .imRow span:last-child {max-width:42%}
+.tlb .tagBatch .imFoot>b {margin-right:auto;color:#254861}
+.tlb .tagBatch .imTools select {max-width:32%}
+.tlb .tagBatch input[type=checkbox] {width:18px;height:18px;vertical-align:middle;accent-color:#007554}
+.tlb .tagBatch label {cursor:pointer;margin:0}
+.tlb .tagBatch .imCompany bdi {font-weight:700}
+.tlb .tagBatch .imCompany small {margin:3px 0}
+@media(max-width:600px){
+    .tlb .industryDialog.tagBatch {gap:8px}
+    .tlb .tagBatch .imTools select {max-width:49%;flex:1;font-size:13px}
+    .tlb .tagBatch .batchSteps {font-size:12px}
+    .tlb .industryDialog.tagBatch .imRow {padding:10px 7px;gap:7px;font-size:13px}
+    .tlb .tagBatch .imFoot {font-size:12px}
+    .tlb .tagBatch .imFoot button {padding:7px;font-size:13px}
+    .tlb .industryDialog.tagBatch p {font-size:13px}
+}
