@@ -8,7 +8,7 @@ from odoo.exceptions import AccessError, ValidationError
 
 class WeeklyAllocation(models.Model):
     _name = "tradeline.weekly.allocation"
-    _description = "Private Excel allocation snapshot"
+    _description = "Private reporting snapshot"
     _rec_name = "company_id"
 
     company_id = fields.Many2one("res.company", required=True, ondelete="cascade")
