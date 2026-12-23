@@ -1,7 +1,7 @@
 /** @odoo-module **/
 import { Component, onMounted, onWillUnmount, onWillDestroy, useState, useRef } from "@odoo/owl";
 import { session } from "@web/session";
-import { resolveScope, scopeControls } from "./scope";
+import { resolveScope, scopeControls, comparisonName } from "./scope";
 import { router, routerBus } from "@web/core/browser/router";
 import { ConfirmationDialog } from "@web/core/confirmation_dialog/confirmation_dialog";
 import { download } from "@web/core/network/download";
@@ -79,6 +79,8 @@ class Business extends Component {
         this.guide = useState({index:-1, steps:[]});
         this.tagWindow = useRef("tagWindow");
         this.tagGuide = useState({active:false, search:""});
+        this.splitSorts = [["net","Highest current"],["prior","Highest prior"],["delta","Biggest change"],["up","Largest increase"],["down","Largest decrease"]];
+        this.splitStatuses = [["all","All"],["current","Current only"],["prior","Prior only"],["up","Increased"],["down","Decreased"],["same","Unchanged"]];
         this.splitWindow = useRef("splitWindow");
         this.splitKeys = ["family", "company", "product", "industry", "rep", "branch", "category"];
         this.split = useState({active:false, by:"family", sort:"net", search:"", page:0});
@@ -484,18 +486,16 @@ class Business extends Component {
             .some(label => label.toLowerCase().includes(needle)));
     }
 
-    splitKey(ev) {
-        if (ev.key === "Escape") {
-            ev.preventDefault();
-            this.splitWindow.el.close();
-        }
+    splitCancel() {
+        if (this.split.detail) this.splitBack();
+        else this.splitWindow.el.close();
     }
 
     startGuide() {
         const steps = [
             [".periodBar > .dateFields", "Choose your dates", "Edit From and To and select Apply. For a quick range, choose a calendar or Apple fiscal year and a quarter."],
             [".supplierFilter", "Check who counts", "Exclude suppliers removes accounts tagged as suppliers or resellers, including billing records with a shared tax ID. A retail or technology tag alone keeps the account visible."],
-            [".comparisonOptions", "Compare two periods", "Choose Last year, Previous period or Custom dates. Once loaded, open Side by side to compare sales and units, including rows found in only one period."],
+            [".comparisonOptions", "Compare two periods", "Choose Last year, Previous period or Custom dates. Once loaded, open Side by side. Choose sales or units, isolate changes or rows in one period, then select a name to see its invoices and credits."],
             [".metrics", "Read the totals", "Net sales exclude tax and include credits. Device sales require ABM. Each market share uses the net sales total after your filters."],
             [".graphs", "Explore a change", "Select a date on the line to inspect invoices, a slice to explore a product family or an industry to see its companies."],
             [".board", "Check a company", "Open Companies to compare TradeLine classification with Odoo tags. Expand the company to see which billing record supplied a tag."],
@@ -645,21 +645,34 @@ class Business extends Component {
         }
     }
 
+    comparisonRange(bounds) {
+        const fmt = new Intl.DateTimeFormat("en-GB", {day:"numeric", month:"short", year:"numeric", timeZone:"UTC"});
+        return fmt.formatRange(...bounds.map(day => new Date(day + "T00:00:00Z")));
+    }
+
     openSplit() {
         const key = this.s.f.dimension;
-        this.split.by = !this.s.stacked && this.splitKeys.includes(key) ? key : "family";
-        this.split.page = 0;
-        this.split.search = "";
-        this.split.sort = "net";
-        this.split.active = true;
+        Object.assign(this.split, {
+            by: !this.s.stacked && this.splitKeys.includes(key) ? key : "family",
+            page:0, search:"", sort:"net", active:true, measure:"net", status:"all", detail:null,
+        });
         this.splitWindow.el.showModal();
     }
 
+    splitEntry(key, label, now, then) {
+        const delta = ((now?.cents || 0) - (then?.cents || 0)) / (10 ** this.data.digits);
+        const units = Math.round(((now?.units || 0) - (then?.units || 0)) * 1000) / 1000;
+        const value = this.split.measure === "units" ? units : delta;
+        const prior = then?.[this.split.measure];
+        const percent = prior > 0 ? value / prior * 100 : null;
+        const status = !then ? "current" : !now ? "prior" : value > 0 ? "up" : value < 0 ? "down" : "same";
+        return {key, label, now, then, delta, units, value, percent, status};
+    }
+
     get sideBySide() {
-        const {by, search, sort, page} = this.split;
-        const signature = JSON.stringify([this.signature, by]);
+        const {by, search, sort, page, measure, status} = this.split;
+        const signature = JSON.stringify([this.signature, by, measure]);
         if (this.splitSignature !== signature) {
-            // One row per key, including customers or products lost since the previous period.
             const {current, baseline} = this.rankSelection({...this.s.f, dimension: by,
                 groupBy: "", metric: "net", secondary: "", asc: false});
             const entries = new Map();
@@ -669,31 +682,84 @@ class Business extends Component {
                     entries.get(row.key)[side] = row;
                 }
             }
-            const make = ({key, label, now, then}) => ({
-                key, label, now, then,
-                delta: ((now?.cents || 0) - (then?.cents || 0)) / (10 ** this.data.digits),
-                units: Math.round(((now?.units || 0) - (then?.units || 0)) * 1000) / 1000,
-                percent: then?.cents > 0 ? (((now?.cents || 0) / then.cents - 1) * 100).toFixed(1) + "%" : "—",
-            });
-            this.splitRows = Array.from(entries.values(), make);
-            this.splitTotal = make({label:"Report total", now:current.total, then:baseline.total});
+            this.splitRows = Array.from(entries.values(), r => this.splitEntry(r.key, r.label, r.now, r.then));
+            this.splitTotal = this.splitEntry("", "Report total", current.total, baseline.total);
             this.splitSignature = signature;
         }
         const needle = search.trim().toLowerCase();
-        const rows = this.splitRows.filter(r => !needle || [r.label, r.then?.label,
-            ...(by === "company" ? [...(r.now?.customer.aliases || []), ...(r.then?.customer.aliases || [])] : [])
-        ].some(name => name?.toLowerCase().includes(needle)));
-        const score = r => sort === "net" ? r.now?.net || 0 : sort === "prior" ? r.then?.net || 0 :
-            sort === "units" ? Math.abs(r.units) : Math.abs(r.delta);
+        const counts = {all:0,current:0,prior:0,up:0,down:0,same:0};
+        const matches = name => {
+            if (!name) return false;
+            const text = by === "company" ? comparisonName(name) : name.toLowerCase();
+            return by === "company" && needle === "2b" ? /\b2b\b/.test(text) : text.includes(needle);
+        };
+        const rows = this.splitRows.filter(r => {
+            if (needle && ![r.label, r.then?.label,
+                ...(by === "company" ? [...(r.now?.customer.aliases || []), ...(r.then?.customer.aliases || [])] : [])
+            ].some(matches)) return false;
+            counts.all++;
+            counts[r.status]++;
+            return status === "all" || r.status === status;
+        });
+        const score = r => sort === "net" ? r.now?.[measure] || 0 : sort === "prior" ? r.then?.[measure] || 0 :
+            sort === "up" ? r.value : sort === "down" ? -r.value : Math.abs(r.value);
         rows.sort((a, b) => score(b) - score(a) || a.label.localeCompare(b.label));
-        return {total: this.splitTotal, rows: rows.slice(page * 25, (page + 1) * 25),
-            count: rows.length, pages: Math.max(1, Math.ceil(rows.length / 25))};
+        const sum = side => {
+            const cents = rows.reduce((n,r) => n + (r[side]?.cents || 0), 0);
+            const units = Math.round(rows.reduce((n,r) => n + (r[side]?.units || 0), 0) * 1000) / 1000;
+            const base = this.splitTotal[side].cents;
+            return {cents, units, net:cents / (10 ** this.data.digits), share:base > 0 ? cents / base * 100 : null};
+        };
+        const total = needle || status !== "all" ?
+            this.splitEntry("", "Matching total", sum("now"), sum("then")) : this.splitTotal;
+        return {total, counts, matches:rows, rows:rows.slice(page * 25, (page + 1) * 25),
+            maximum:rows.reduce((v,r) => Math.max(v,Math.abs(r.value)),0),
+            count:rows.length, pages:Math.max(1, Math.ceil(rows.length / 25))};
     }
 
     updateSplit(key, value) {
         this.split[key] = value;
         if (key !== "page") this.split.page = 0;
+        if (key === "by") Object.assign(this.split, {status:"all",search:""});
         this.splitWindow.el.querySelector(".splitScroll").scrollTop = 0;
+    }
+
+    splitInvoices(row) {
+        const pins = {...this.s.f.pins, [this.split.by]:row.key};
+        const {current, baseline} = this.rankSelection({...this.s.f, pins, dimension:"invoice",
+            metric:"last", groupBy:"", asc:false, secondary:""});
+        this.splitScrollTop = this.splitWindow.el.querySelector(".splitScroll").scrollTop;
+        this.splitFocus = [...this.splitWindow.el.querySelectorAll(".splitDrill")].indexOf(document.activeElement);
+        this.split.detail = {label:row.label, page:0, now:current.rows, then:baseline.rows,
+            pages: Math.max(1,Math.ceil(Math.max(current.rows.length,baseline.rows.length)/15))};
+        requestAnimationFrame(() => requestAnimationFrame(() =>
+            this.splitWindow.el?.querySelector(".splitTrail button")?.focus({preventScroll:true})));
+    }
+
+    splitBack() {
+        this.split.detail = null;
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            const scroll = this.splitWindow.el?.querySelector(".splitScroll");
+            if (scroll) {
+                scroll.scrollTop = this.splitScrollTop;
+                scroll.querySelectorAll(".splitDrill")[this.splitFocus]?.focus({preventScroll:true});
+            }
+        }));
+    }
+
+    exportSplit() {
+        const view = this.sideBySide;
+        const currency = this.data.currency;
+        const records = [[dimensions[this.split.by], "Prior label", "Period presence", "Current " + currency,
+            "Prior " + currency, "Change " + currency, "Current units", "Prior units", "Unit change",
+            "Current sales share (%)", "Prior sales share (%)", "Current from", "Current to",
+            "Prior from", "Prior to", "Inclusion rules"]];
+        for (const r of view.matches) {
+            records.push([r.label,r.then?.label,!r.now ? "Prior only" : !r.then ? "Current only" : "Both",
+                r.now?.net,r.then?.net,r.delta,r.now?.units,r.then?.units,r.units,r.now?.share,r.then?.share,
+                ...this.dates,...this.priorDates,this.scopeLabel()]);
+        }
+        this.saveCsv(records, "comparison-" + this.split.by);
     }
 
     get trendPlot() {
@@ -1382,6 +1448,10 @@ class Business extends Component {
             if (dim === "product") records[records.length - 1].push(r.sku, [...r.categories].join(" | "),
                 r.units > 0 ? (r.net / r.units).toFixed(this.data.digits) : "");
         }
+        this.saveCsv(records, dim);
+    }
+
+    saveCsv(records, dim) {
         const cell = v => {
             const text = String(v ?? "");
             const guard = typeof v === "string" && /^\s*[=+@-]/.test(text) ? "'" : "";

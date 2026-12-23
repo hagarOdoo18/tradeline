@@ -2,6 +2,12 @@
 
 Install `tradeline_business` on Odoo 18. Open Tradeline Business as the Administrator account (base.user_admin) with invoice, contact, product, sales rep and archive read access. Record rules stay in force. Refresh after corrections to customer records.
 
+## Compare two periods
+
+Select a comparison range and open **Side by side**. Choose net sales or units for sorting, change bars and percentages. The tabs split records into those found in one period and those present in both. Select a row name to see its matching invoices and credits. Escape returns to the same results page. The CSV includes both measures and all matching pages.
+
+Search and comparison filters change the matching subtotal. Each sales share still uses its own full filtered dashboard total. A missing period counts as zero for the difference and stays blank in the export. Percent change is unavailable when the prior value is zero, negative or missing.
+
 ## Reconcile invoices in a meeting
 
 Select the date range and apply it. Turn on **Exclude suppliers** to use supplier and reseller tags as a starting point. Open **Manage exclusions**. Choose **Excluded** to restore records, **Included** to remove them, or **Manual** to review decisions at the selected level. Partially counted rows appear on both sides.

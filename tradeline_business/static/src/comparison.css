@@ -41,3 +41,52 @@
   .tlb .splitWindow footer button {padding:6px}
   .tlb .comparisonBar .splitOpen {margin-left:0}
 }
+.tlb .splitWindow {overscroll-behavior:contain}
+.tlb .splitWindow[open] {height:min(860px,92dvh)}
+.tlb .splitWindow .splitScroll,.tlb .splitBills {flex:1 0 125px}
+.tlb .splitWindow .splitTools {margin-bottom:9px;gap:8px}
+.tlb .splitMeasure,.tlb .splitFilters,.tlb .splitTrail {display:flex;gap:5px;align-items:center}
+.tlb .splitMeasure {border-radius:8px;background:#edf1ef;padding:3px}
+.tlb .splitMeasure button,.tlb .splitFilters button {font-size:13px;border:1px solid transparent;background:transparent;padding:7px 9px}
+.tlb .splitMeasure button[aria-pressed=true] {color:var(--green);background:white;box-shadow:0 1px 4px #10362221}
+.tlb .splitFilters {flex-wrap:wrap}
+.tlb .splitFilters button {background:#f4f6f5}
+.tlb .splitFilters span {font-weight:400;margin-left:3px}
+.tlb .splitFilters button[aria-pressed=true] {background:#11523b;color:white}
+.tlb .splitGuide {color:var(--muted);font-size:12px;margin:8px 0 12px;max-height:22dvh;overflow:auto}
+.tlb .splitGuide summary {cursor:pointer}
+.tlb .splitGuide p {margin:6px 0}
+.tlb .splitWindow .splitDrill {background:none;border:none;text-align:left;white-space:normal;overflow-wrap:anywhere;color:#086445;padding:3px 0}
+.tlb .splitDrill:hover {text-decoration:underline}
+.tlb .splitMeter {position:relative;display:block;height:4px;background:#edf1ef;margin:6px 0 0;border-radius:4px}
+.tlb .splitMeter:after {content:"";position:absolute;left:50%;height:8px;top:-2px;border-left:1px solid #95a49e}
+.tlb .splitMeter i {position:absolute;height:100%;left:50%;background:#128357;border-radius:3px}
+.tlb .splitMeter i.negative {left:auto;right:50%;background:#bf5637}
+.tlb .splitEmpty {text-align:center;padding:30px 5px}
+.tlb .splitTrail {gap:12px;margin-bottom:14px;overflow-wrap:anywhere;font-weight:600}
+.tlb .splitTrail button {flex-shrink:0}
+.tlb .splitBills {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;overflow:auto;scrollbar-width:thin}
+.tlb .billDates {position:sticky;top:0;padding:12px;background:#def4e6;color:#065934}
+.tlb .splitBills>div+div .billDates {background:#e4ebfa;color:#344e7c}
+.tlb .billRow {padding:12px;border-bottom:1px solid var(--rule);overflow-wrap:anywhere}
+.tlb .billRow bdi {display:block;margin:5px 0}
+.tlb .splitRow.splitTotal {background:#fafbfa}
+@media(max-width:760px) {
+  .tlb .splitWindow[open] {height:96dvh}
+  .tlb .splitWindow .splitTools {grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+  .tlb .splitTools input {grid-column:auto;padding:8px;font-size:13px}
+  .tlb .splitMeasure button,.tlb .splitFilters button {font-size:12px;padding:6px 3px}
+  .tlb .splitMeasure button {flex:1 1 auto}
+  .tlb .splitFilters {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px}
+  .tlb .splitFilters span {margin-left:0}
+  .tlb .splitMeter {flex:1 0 100%;margin:3px 0}
+  .tlb .splitWindow header {gap:5px}
+  .tlb .splitWindow header button {font-size:12px;padding:6px}
+  .tlb .splitWindow h2 {font-size:17px}
+  .tlb .splitWindow>p {font-size:12px;margin-bottom:6px}
+  .tlb .splitGuide {margin:6px 0}
+  .tlb .splitBills {font-size:13px;gap:5px}
+  .tlb .billDates,.tlb .billRow {padding:8px 5px}
+  .tlb .splitTrail {font-size:13px}
+  .tlb .splitWindow footer {padding-top:6px}
+}
