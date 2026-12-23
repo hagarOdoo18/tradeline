@@ -1,6 +1,6 @@
 <templates xml:space="preserve">
 <t t-name="tradeline_business.Weekly">
-    <div class="tlb tlWeekly" t-ref="main">
+    <div class="tlb tlWeekly" t-ref="main" t-att-data-revision="sync.revision">
         <t t-set="r" t-value="report"/>
         <header>
             <h1><img src="/tradeline_business/static/description/weekly.svg" alt=""/>Apple Reporting</h1>
@@ -19,7 +19,8 @@
                 <t t-esc="s.grouped ? 'Show original names' : 'Group by tax ID'"/>
             </button>
         </section>
-        <WeeklyReview t-if="s.mode" rows="rows" config="config" mode="s.mode" onSave.bind="saveReview" onClose="() => this.s.mode = ''"/>
+        <p t-if="sync.offline" class="wkFlag" role="status">Live updates interrupted. Retrying automatically.</p>
+        <WeeklyReview t-if="s.mode" revision="sync.revision" rows="rows" config="config" mode="s.mode" onSave.bind="saveReview" onClose="() => this.s.mode = ''"/>
         <section t-if="rows.length" class="filters wkDates">
             <label>From · earliest <t t-esc="min"/><input type="date" aria-label="From" t-model="s.from" t-att-min="min" t-att-max="max"/></label>
             <label>To · latest <t t-esc="max"/><input type="date" aria-label="To" t-model="s.to" t-att-min="min" t-att-max="max"/></label>

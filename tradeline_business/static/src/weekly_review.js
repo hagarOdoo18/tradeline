@@ -1,5 +1,5 @@
 /** @odoo-module **/
-import { Component, onMounted, useRef, useState } from "@odoo/owl";
+import { Component, onMounted, onWillUpdateProps, useRef, useState } from "@odoo/owl";
 
 const reserved = new Set(["unclassified", "__proto__", "constructor", "prototype"]);
 const sortNames = (a, b) => a.localeCompare(b, undefined, {sensitivity:"base"});
@@ -7,12 +7,37 @@ const money = new Intl.NumberFormat("en-US", {minimumFractionDigits:2, maximumFr
 
 export class WeeklyReview extends Component {
     static template = "tradeline_business.WeeklyReview";
-    static props = {rows:Array, config:Object, mode:String, onSave:Function, onClose:Function};
+    static props = {rows:Array, config:Object, mode:String, revision:Number, onSave:Function, onClose:Function};
 
     setup() {
-        const {config, mode, rows} = this.props;
+        const {mode} = this.props;
         this.dialog = useRef("review");
         this.list = useRef("list");
+        this.s = useState({
+            selected:new Set(), target:"", search:"", limit:75,
+            tab:mode === "unclassified" ? mode : ["new","edit"].includes(mode) ? "classes" : "all",
+            edit:null, busy:false, error:"", status:"",
+        });
+        this.load(this.props);
+        if (mode === "new") this.start("classification");
+        onMounted(() => this.dialog.el.showModal());
+        onWillUpdateProps(next => {
+            if (next.revision === this.props.revision) return;
+            this.load(next);
+            if (this.s.busy || next.revision === this.savedRevision) return;
+            this.s.status = "Updated by another viewer";
+            if (this.s.selected.size) {
+                this.s.selected.clear();
+                this.s.target = "";
+                this.s.status = "The report changed. Review and select companies again.";
+            }
+        });
+    }
+
+    load({config, rows}) {
+        this.s.industries = [...config.industries];
+        this.s.classes = new Map(Object.entries(config.classifications));
+        this.s.assignments = new Map(Object.entries(config.assignments));
         this.companies = new Map();
         for (const {company, evidence, status, amount, units} of rows) {
             if (!this.companies.has(company)) {
@@ -22,16 +47,6 @@ export class WeeklyReview extends Component {
             item.amount += amount;
             item.units += units;
         }
-        this.s = useState({
-            industries:[...config.industries],
-            classes:new Map(Object.entries(config.classifications)),
-            assignments:new Map(Object.entries(config.assignments)),
-            selected:new Set(), target:"", search:"", limit:75,
-            tab:mode === "unclassified" ? mode : ["new","edit"].includes(mode) ? "classes" : "all",
-            edit:null, dirty:false, busy:false, error:"",
-        });
-        if (mode === "new") this.start("classification");
-        onMounted(() => this.dialog.el.showModal());
     }
 
     get names() {
@@ -51,9 +66,7 @@ export class WeeklyReview extends Component {
             counts.set(key, (counts.get(key) || 0) + 1);
             if (s.tab === "unclassified" && key) continue;
             if ([row.company, key, industry, row.status].some(v => v?.toLowerCase().includes(query))) {
-                const changed = key !== this.props.config.assignments[row.company] ||
-                    (key && industry !== this.props.config.classifications[key]);
-                matches.push({...row, key, industry, changed, url:/^https?:\/\//i.test(row.evidence) ? row.evidence : ""});
+                matches.push({...row, key, industry, url:/^https?:\/\//i.test(row.evidence) ? row.evidence : ""});
             }
         }
         matches.sort((a,b) => b.amount - a.amount);
@@ -94,16 +107,15 @@ export class WeeklyReview extends Component {
 
     assign(target) {
         const s = this.s;
-        for (const company of s.selected) s.assignments.set(company, target);
-        s.selected.clear();
-        s.dirty = true;
-        s.target = "";
-        this.resetList();
+        if (s.busy || !s.selected.size) return;
+        const assignments = new Map(s.assignments);
+        for (const company of s.selected) assignments.set(company, target);
+        return this.save(s.industries, s.classes, assignments, this.props.revision);
     }
 
     start(kind, old = "") {
         this.s.error = "";
-        this.s.edit = {kind, old, name:old, industry:kind === "classification" ? this.s.classes.get(old) || "" : "", newIndustry:""};
+        this.s.edit = {revision:this.props.revision, kind, old, name:old, industry:kind === "classification" ? this.s.classes.get(old) || "" : "", newIndustry:""};
     }
 
     back() {
@@ -113,64 +125,71 @@ export class WeeklyReview extends Component {
 
     applyEdit() {
         const s = this.s;
-        const {kind, old, name, industry, newIndustry} = s.edit;
+        if (s.busy || !s.edit || s.edit.revision !== this.props.revision) return;
+        const {kind, old, name, industry, newIndustry, revision} = s.edit;
+        const industries = [...s.industries];
+        const classes = new Map(s.classes);
+        const assignments = new Map(s.assignments);
         const isClass = kind === "classification";
         const value = name.trim();
         const invalid = (v, list, previous) => !v || v.length > 160 || reserved.has(v.toLowerCase()) ||
             list.some(item => item !== previous && item.toLowerCase() === v.toLowerCase());
-        if (invalid(value, isClass ? this.names : s.industries, old)) {
+        if (invalid(value, isClass ? this.names : industries, old)) {
             s.error = "Choose a unique name. Unclassified is reserved.";
             return;
         }
         if (isClass) {
             const group = industry || newIndustry.trim();
-            if (!industry && invalid(group, s.industries)) {
+            if (!industry && invalid(group, industries)) {
                 s.error = "Select an industry or enter a unique industry name.";
                 return;
             }
-            if (!industry) s.industries.push(group);
+            if (!industry) industries.push(group);
             if (old && old !== value) {
-                s.classes.delete(old);
-                for (const [company, key] of s.assignments) {
-                    if (key === old) s.assignments.set(company, value);
+                classes.delete(old);
+                for (const [company, key] of assignments) {
+                    if (key === old) assignments.set(company, value);
                 }
             }
-            s.classes.set(value, group);
-            if (!old && s.selected.size) this.assign(value);
+            classes.set(value, group);
+            if (!old) for (const company of s.selected) assignments.set(company, value);
         } else {
             if (old) {
-                s.industries.splice(s.industries.indexOf(old), 1);
-                for (const [key, group] of s.classes) {
-                    if (group === old) s.classes.set(key, value);
+                industries.splice(industries.indexOf(old), 1);
+                for (const [key, group] of classes) {
+                    if (group === old) classes.set(key, value);
                 }
             }
-            s.industries.push(value);
+            industries.push(value);
         }
-        s.dirty = true;
-        s.search = "";
-        this.back();
-        this.resetList();
+        return this.save(industries, classes, assignments, revision);
     }
 
     close() {
         const s = this.s;
         if (s.busy) return;
         if (s.edit) return this.back();
-        if (!s.dirty || window.confirm("Discard unsaved Apple Reporting changes?")) this.props.onClose();
+        this.props.onClose();
     }
 
-    async save() {
+    async save(industries, classes, assignments, revision) {
         const s = this.s;
-        if (s.busy || !s.dirty || s.edit) return;
+        if (s.busy) return;
         s.busy = true;
         s.error = "";
+        s.status = "";
         try {
-            await this.props.onSave({
-                industries:[...s.industries],
-                classifications:Object.fromEntries(s.classes),
-                assignments:Object.fromEntries(s.assignments),
-            });
-            this.props.onClose();
+            this.savedRevision = await this.props.onSave({
+                industries:[...industries],
+                classifications:Object.fromEntries(classes),
+                assignments:Object.fromEntries(assignments),
+            }, revision);
+            if (s.edit) s.search = "";
+            s.edit = null;
+            s.selected.clear();
+            s.target = "";
+            s.status = "Saved for everyone";
+            this.resetList();
         } catch (error) {
             s.error = error.data?.message || error.message || "Unable to save. Please try again.";
         } finally {
