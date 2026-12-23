@@ -12,6 +12,7 @@ class ProductTemplate(models.Model):
     )
 
     @api.depends("categ_id")
+    @api.depends_context("company")
     def _compute_survey_triggers(self):
         company = self.env.company
         category_ids = set()
