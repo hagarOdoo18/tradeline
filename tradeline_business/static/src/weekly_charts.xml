@@ -1,0 +1,85 @@
+<templates xml:space="preserve">
+<t t-name="tradeline_business.WeeklyCharts">
+  <div t-if="props.rows.length" class="graphs weeklyCharts" t-att-class="{'wkLarge': s.expanded}">
+    <section t-if="!s.expanded || s.expanded === 'trend'">
+      <t t-set="plot" t-value="trend"/>
+      <t t-set="active" t-value="plot.points.find(p => p.name === s.point) || plot.peak"/>
+      <header>
+        <h2 t-esc="plot.single ? 'By invoice date' : 'Weekly trend'"/>
+        <button t-on-click="() => this.expand('trend')" t-esc="s.expanded ? 'Restore' : 'Expand ↗'"/>
+      </header>
+      <small t-esc="plot.single ? 'Dates with matching lines' : 'Select a week to inspect its daily totals'"/>
+      <div class="trendRead">
+        <b t-esc="(s.point ? '' : 'Peak · ') + active.label"/>
+        <span t-esc="format(active.value)"/>
+      </div>
+      <div class="trendWrap">
+        <div class="scale"><span t-esc="format(plot.high,true)"/><span t-esc="format(plot.low,true)"/></div>
+        <div>
+          <svg class="trend" viewBox="0 0 500 130" preserveAspectRatio="none" role="group" aria-label="Excel allocation trend">
+            <path d="M8 10H492 M8 63H492 M8 117H492" stroke="#e5ebe7"/>
+            <line x1="8" x2="492" t-att-y1="plot.zero" t-att-y2="plot.zero" stroke="#bfcac3"/>
+            <defs><linearGradient id="wkAllocationFill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#00aa68" stop-opacity=".32"/>
+              <stop offset="100%" stop-color="#00aa68" stop-opacity=".02"/>
+            </linearGradient></defs>
+            <polygon t-if="plot.points.length > 1" t-att-points="'8,' + plot.zero + ' ' + plot.line + ' 492,' + plot.zero" fill="url(#wkAllocationFill)"/>
+            <polyline t-att-points="plot.line" stroke="#00804a" stroke-linejoin="round" stroke-width="3" fill="none"/>
+            <g t-foreach="plot.points" t-as="p" t-key="p.name" tabindex="0" t-att-role="plot.single ? 'img' : 'button'"
+                t-att-aria-label="p.label + ' · ' + format(p.value)"
+                t-on-mouseenter="() => s.point = p.name" t-on-mouseleave="() => s.point = ''"
+                t-on-focus="() => s.point = p.name" t-on-blur="() => s.point = ''"
+                t-on-click="() => plot.single ? s.point = p.name : this.select('week', p.name)"
+                t-on-keydown="ev => ev.key === 'Enter' &amp;&amp; !plot.single &amp;&amp; this.select('week',p.name)">
+              <circle t-att-cx="p.x" t-att-cy="p.y" t-att-r="active === p ? 5 : 3" fill="#007c48"/>
+              <rect t-att-x="p.x - plot.step/2" y="0" t-att-width="plot.step" height="130" fill="transparent"/>
+            </g>
+          </svg>
+          <div class="axis"><span t-foreach="plot.ticks" t-as="p" t-key="p.name" t-att-style="'left:' + p.x/5 + '%'" t-esc="p.tick"/></div>
+        </div>
+      </div>
+    </section>
+    <section t-if="!s.expanded || s.expanded === 'mix'">
+      <header>
+        <h2>Mix</h2>
+        <select aria-label="Mix by" t-on-change="ev => { s.dimension = ev.target.value; s.slice = 0; }">
+          <option value="family" t-att-selected="s.dimension === 'family'">Product family</option>
+          <option value="segment" t-att-selected="s.dimension === 'segment'">Segment</option>
+          <option value="type" t-att-selected="s.dimension === 'type'">ASIR type</option>
+          <option value="industry" t-att-selected="s.dimension === 'industry'">Industry</option>
+        </select>
+        <button t-on-click="() => this.expand('mix')" t-esc="s.expanded ? 'Restore' : 'Expand ↗'"/>
+      </header>
+      <t t-set="mix" t-value="distribution"/>
+      <t t-set="slice" t-value="mix.slices[s.slice] || mix.slices[0]"/>
+      <div class="mix" t-if="slice">
+        <div class="ring">
+          <div class="pie" t-att-style="'background:' + mix.fill"
+            t-on-pointermove="ev => s.slice = this.sliceAt(ev,mix.slices)" t-on-pointerleave="() => s.slice = 0"
+            t-on-click="ev => this.pick(ev, mix.slices)"/>
+          <div class="ringLabel"><b t-esc="slice.share"/><small t-esc="slice.name"/><small t-esc="format(slice.value,true)"/></div>
+        </div>
+        <div><button t-foreach="mix.slices" t-as="g" t-key="g_index"
+          t-att-title="g.name + ' · ' + format(g.value)" t-att-aria-disabled="g.other ? 'true' : 'false'"
+          t-on-mouseenter="() => s.slice = g_index" t-on-mouseleave="() => s.slice = 0"
+          t-on-focus="() => s.slice = g_index" t-on-blur="() => s.slice = 0"
+          t-on-click="() => !g.other &amp;&amp; this.select(s.dimension,g.name)">
+          <i t-att-style="'background:' + g.color"/><span t-esc="g.name"/><b t-esc="g.share"/>
+        </button></div>
+      </div>
+      <p t-else="">No positive totals.</p>
+      <small t-if="mix.excluded">Shares exclude negative groups.</small>
+    </section>
+    <section t-if="!s.expanded || s.expanded === 'industry'">
+      <header><h2>Top industries</h2><button t-on-click="() => this.expand('industry')" t-esc="s.expanded ? 'Restore' : 'Expand ↗'"/></header>
+      <t t-set="sectors" t-value="rank('industry')"/>
+      <t t-set="limit" t-value="Math.max(1, ...sectors.map(g => Math.abs(g.value)))"/>
+      <button class="sector" t-foreach="s.expanded ? sectors : sectors.slice(0,6)" t-as="g" t-key="g_index"
+        t-att-title="g.name + ' · ' + format(g.value)" t-on-click="() => this.select('industry',g.name)">
+        <b t-esc="g_index + 1"/><span t-esc="g.name || 'Unclassified'"/><b t-esc="format(g.value,!s.expanded)"/>
+        <i t-att-class="{'loss': g.value &lt; 0}" t-att-style="'--ratio:' + Math.abs(g.value)/limit"/>
+      </button>
+    </section>
+  </div>
+</t>
+</templates>

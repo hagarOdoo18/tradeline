@@ -1,0 +1,7 @@
+.tlb .weeklyCharts header select {font-size:12px;padding:4px 6px}
+.tlb .weeklyCharts .sector {min-height:25px}
+.tlb .weeklyCharts .mix button[aria-disabled=true] {cursor:default;text-decoration:none}
+.tlb .weeklyCharts.wkLarge {grid-template-columns:minmax(0,1fr)}
+.tlb .weeklyCharts.wkLarge .mix {grid-template-columns:min(42%,300px) minmax(0,1fr);max-width:760px;margin:12px auto;gap:6%}
+.tlb .weeklyCharts.wkLarge .trend {height:clamp(190px,25vw,330px)}
+.tlb .weeklyCharts.wkLarge button:is(.sector,.mix button) {font-size:14px;min-height:34px}

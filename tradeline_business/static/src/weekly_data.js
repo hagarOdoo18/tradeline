@@ -29,12 +29,21 @@ export function weekInfo(day) {
     return result;
 }
 
-export function prepareRows(rows) {
-    return rows.map(([day, code, company, invoice, sku, product, family, branch, units, amount, line, file]) => ({
-        day, code, company, invoice, sku, product, family, branch, units, amount, line, file,
-        ...weekInfo(day), type: types[code], segment: ["21","SMB"].includes(code) ? "SMB" : "Enterprise",
-        group: ["VO","1R","M8"].includes(code) ? "Education" : types[code],
-    })).sort((a,b) => a.day.localeCompare(b.day));
+export function prepareRows(rows, apple = true) {
+    return rows.map(([day, code, company, invoice, sku, product, category, branch, units, amount, line, file,
+        sourceWeek, industry, evidence, family]) => {
+        const calendar = weekInfo(day);
+        const week = sourceWeek || calendar.week;
+        const reporting = apple && week !== calendar.week
+            ? weekInfo(luxon.DateTime.fromISO(calendar.start, {zone:"utc"})
+                .plus({weeks:week-calendar.week}).toISODate()) : calendar;
+        return {
+            industry: industry || "Unclassified", evidence, category, sourceWeek:week, dateWeek:calendar.week,
+            day, code, company, invoice, sku, product, family:family || category, branch, units, amount, line, file,
+            ...reporting, year:calendar.year, month:calendar.month, quarter:calendar.quarter, type: types[code], segment: ["21","SMB"].includes(code) ? "SMB" : "Enterprise",
+            group: ["VO","1R","M8"].includes(code) ? "Education" : types[code],
+        };
+    }).sort((a,b) => a.start.localeCompare(b.start) || a.day.localeCompare(b.day));
 }
 
 export function summarize(rows, key) {
