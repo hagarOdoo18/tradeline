@@ -32,7 +32,7 @@
 .tlWeekly .wkGrid thead th {color:var(--muted);white-space:nowrap}
 .tlWeekly .wkGrid :is(th,td):nth-last-child(-n+2),
 .tlWeekly .wkGrid tr:has(.bars) td:nth-last-child(3),
-.tlWeekly .wkGrid th:first-child:nth-last-child(5) ~ th:nth-child(3) {text-align:right;white-space:nowrap}
+.tlWeekly .wkGrid .wkSummary th:first-child ~ th:nth-child(3) {text-align:right;white-space:nowrap}
 .tlWeekly .wkGrid tr:has(.bars) td:nth-child(3) {font-weight:600}
 .tlWeekly .wkGrid tr:hover td {background:#f4f9f6}
 .tlWeekly .wkGrid td button {border:0;padding:0;text-align:left;color:#006849;overflow-wrap:anywhere}
@@ -64,8 +64,8 @@
     .tlb.tlWeekly .wkGrid {padding:0}
     .tlWeekly .wkGrid :is(th,td) {font-size:12px;padding:9px 6px}
     .tlWeekly .wkGrid tr:has(.bars) td:first-child {min-width:135px}
-    .tlWeekly .wkGrid tr:not(:has(.bars)) td:nth-child(-n+4) {min-width:148px}
-    .tlWeekly .wkGrid .bars,.tlWeekly .wkGrid th:first-child:nth-last-child(5) + th {display:none}
+    .tlWeekly .wkGrid .wkDetail td:nth-child(-n+3) {min-width:148px}
+    .tlWeekly .wkGrid .bars,.tlWeekly .wkGrid .wkSummary th:first-child + th {display:none}
     .tlWeekly .wkGrid td small {font-size:11px}
 }
 

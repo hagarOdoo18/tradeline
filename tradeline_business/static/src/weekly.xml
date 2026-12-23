@@ -8,7 +8,7 @@
             <button t-if="r.total" t-on-click="exportRows">Export allocations CSV</button>
             <button t-on-click="reset">Reset filters</button>
         </header>
-        <p class="notice">Excel allocations include reassigned sales. Buyers and amounts may differ from invoices.</p>
+        <p class="notice">Reassigned Excel sales · Buyers and amounts may differ from invoices.</p>
         <section class="filters wkTools">
             <button t-if="history.length" class="primary" t-on-click="back">← Back</button>
             <button t-on-click="() => this.s.mode = 'all'"><i class="fa fa-tags"/> Manage classifications</button>
@@ -114,9 +114,9 @@
         </nav>
         <section t-if="!r.total">No allocation lines in this selection.</section>
         <section t-else="" class="wkGrid" t-ref="grid">
-            <table>
+            <table t-att-class="r.detail ? 'wkDetail' : 'wkSummary'">
                 <thead><tr>
-                    <t t-if="r.detail"><th>Date / reference</th><th>Allocated company</th><th>Product</th><th>Source</th></t>
+                    <t t-if="r.detail"><th>Date / reference</th><th>Allocated company</th><th>Product</th></t>
                     <t t-else=""><th t-esc="views[s.view]"/><th>Relative <t t-esc="s.metric === 'units' ? 'units' : 'EGP'"/></th></t>
                     <th>Allocated EGP</th><th>Net units</th><th t-if="!r.detail">Names</th>
                 </tr></thead>
@@ -125,9 +125,8 @@
                         <t t-if="r.detail">
                             <td><t t-esc="g.day"/><small t-esc="g.invoice"/><small>Excel W<t t-esc="g.sourceWeek"/> · Date W<t t-esc="g.dateWeek"/></small></td>
                             <td><bdi t-esc="g.company"/><small><t t-esc="g.code"/> · <t t-esc="g.type"/></small>
-                                <small t-att-class="g.status === 'Estimate' ? 'wkFlag' : ''" t-esc="g.industry + ' · ' + g.status"/><small t-if="g.classification !== g.industry" t-esc="g.classification"/><small t-if="g.evidence" t-esc="g.evidence"/></td>
+                                <small t-att-class="g.status === 'Estimate' ? 'wkFlag' : ''" t-esc="g.industry + (g.status === 'Other sources' || g.status === 'Unclassified' ? '' : ' · ' + g.status)"/><small t-if="g.classification !== g.industry" t-esc="g.classification"/></td>
                             <td><t t-esc="g.product"/><small t-esc="g.sku"/><small t-esc="g.category"/></td>
-                            <td><t t-esc="g.file"/><small>Row <t t-esc="g.line"/></small></td>
                         </t>
                         <t t-else="">
                             <td><button t-on-click="() => this.drill(g.name)"><bdi t-esc="s.view === 'start' ? g.first.label : g.name"/></button>
