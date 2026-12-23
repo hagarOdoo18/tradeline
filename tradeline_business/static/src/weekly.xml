@@ -1,6 +1,6 @@
 <templates xml:space="preserve">
 <t t-name="tradeline_business.Weekly">
-    <div class="tlb tlWeekly">
+    <div class="tlb tlWeekly" t-ref="main">
         <t t-set="r" t-value="report"/>
         <header>
             <h1><img src="/tradeline_business/static/description/weekly.svg" alt=""/>Apple Reporting</h1>
@@ -9,6 +9,24 @@
             <button t-on-click="reset">Reset filters</button>
         </header>
         <p class="notice">Excel allocations only · Companies and amounts may have been reassigned. These figures do not verify actual buyers or invoiced sales.</p>
+        <section class="filters wkTools">
+            <button t-if="history.length" class="primary" t-on-click="back">← Back</button>
+            <button t-on-click="() => this.s.mode = 'all'"><i class="fa fa-tags"/> Manage classifications</button>
+            <button t-on-click="() => this.s.mode = 'unclassified'">Unclassified (<t t-esc="unclassified"/>)</button>
+            <button t-on-click="() => this.s.mode = 'new'">+ New classification</button>
+            <button t-on-click="() => this.s.mode = 'edit'">Edit classifications &amp; industries</button>
+            <button t-on-click="() => this.change('grouped',!s.grouped)" t-att-aria-pressed="s.grouped">
+                <t t-esc="s.grouped ? 'Show original names' : 'Group by tax ID'"/>
+            </button>
+        </section>
+        <WeeklyReview t-if="s.mode" rows="rows" config="config" mode="s.mode" onSave.bind="saveReview" onClose="() => this.s.mode = ''"/>
+        <section t-if="rows.length" class="filters wkDates">
+            <label>From · earliest <t t-esc="min"/><input type="date" aria-label="From" t-model="s.from" t-att-min="min" t-att-max="max"/></label>
+            <label>To · latest <t t-esc="max"/><input type="date" aria-label="To" t-model="s.to" t-att-min="min" t-att-max="max"/></label>
+            <button t-on-click="setRange">Apply invoice dates</button>
+            <span t-if="s.dateError" role="alert" class="wkFlag" t-esc="s.dateError"/>
+            <span t-if="s.custom">Invoice dates · <t t-esc="s.appliedFrom"/> – <t t-esc="s.appliedTo"/></span>
+        </section>
         <section class="filters">
             <select aria-label="calendar" t-on-change="e => this.change('calendar',e.target.value)">
                 <option value="apple" t-att-selected="s.calendar === 'apple'">Apple fiscal</option>
@@ -26,7 +44,7 @@
             </t>
             <select aria-label="Industry status" t-on-change="e => this.change('status',e.target.value)">
                 <option value="" t-att-selected="!s.status">All industry sources</option>
-                <option t-foreach="['Estimate','Name-based','User assigned','Other sources','Unclassified']" t-as="status" t-key="status" t-att-value="status" t-att-selected="s.status === status" t-esc="status"/>
+                <option t-foreach="['Reviewed','Estimate','Name-based','User assigned','Other sources','Unclassified']" t-as="status" t-key="status" t-att-value="status" t-att-selected="s.status === status" t-esc="status"/>
             </select>
             <select t-if="s.week" aria-label="Compare week" t-on-change="e => this.change('compare',e.target.value)">
                 <option value="" t-att-selected="!s.compare">Compare with another week</option>
@@ -34,16 +52,27 @@
                     <t t-esc="w.label"/> · <t t-esc="w.start"/> – <t t-esc="w.end"/>
                 </option>
             </select>
+            <select aria-label="Chart measure" t-on-change="e => this.change('metric',e.target.value)">
+                <option value="amount" t-att-selected="s.metric === 'amount'">Chart by EGP</option>
+                <option value="units" t-att-selected="s.metric === 'units'">Chart by units</option>
+            </select>
             <input type="search" placeholder="Company, invoice, SKU, product or code" t-att-value="s.query" t-on-input="e => this.change('query',e.target.value)"/>
-            <t t-foreach="['company','product','branch']" t-as="key" t-key="key">
+            <t t-foreach="['account','product','branch','classification']" t-as="key" t-key="key">
                 <button t-if="s[key]" t-on-click="() => this.change(key,'')"><t t-esc="s[key]"/> ×</button>
             </t>
         </section>
+        <p t-if="rows.length">
+            <t t-if="s.calendar === 'apple'">Apple FY · Excel weeks, Sunday–Saturday. </t>
+            <t t-else="">Calendar year · invoice dates. </t>
+            <t t-if="s.grouped">Grouped by matching tax ID where available (<t t-esc="data.aliases.length"/> groups across the files). </t>
+            <t t-else="">Original Excel names. </t>
+            Only the available dates are included.
+        </p>
         <t t-if="r.total">
             <div class="wkStats">
                 <section>Allocated EGP<strong t-esc="egp(r.total.amount)"/><small><t t-esc="r.from"/> – <t t-esc="r.to"/></small></section>
                 <section>Net units<strong t-esc="num(r.total.units)"/><small><t t-esc="num(r.total.count)"/> Excel lines</small></section>
-                <section>Company names<strong t-esc="num(r.total.companies.size)"/><small>As supplied</small></section>
+                <section><t t-esc="s.grouped ? 'Companies' : 'Company names'"/><strong t-esc="num(r.total.companies.size)"/><small t-esc="s.grouped ? 'Grouped by tax ID' : 'As supplied'"/></section>
                 <section t-foreach="r.mix" t-as="m" t-key="m.name"><t t-esc="m.name"/> · EGP<strong t-esc="egp(m.amount)"/><small><t t-esc="num(m.units)"/> net units</small></section>
             </div>
         </t>
@@ -59,14 +88,11 @@
         <WeeklyCharts t-if="r.total" rows="r.rows" metric="s.metric" onFilter.bind="change"/>
         <p t-if="r.exceptions"><t t-esc="r.exceptions"/> lines have different Excel and invoice weeks. Grouped by <t t-esc="s.calendar === 'apple' ? 'Excel week' : 'invoice date'"/>.</p>
         <nav>
+            <button t-if="history.length" t-on-click="back" aria-label="Back to previous view">← Back</button>
             <button t-foreach="Object.keys(views)" t-as="key" t-key="key" t-att-class="s.view === key ? 'primary' : ''" t-on-click="() => this.change('view',key)" t-esc="views[key]"/>
-            <select aria-label="Chart measure" t-if="!r.detail" t-on-change="e => this.change('metric',e.target.value)">
-                <option value="amount" t-att-selected="s.metric === 'amount'">Chart by EGP</option>
-                <option value="units" t-att-selected="s.metric === 'units'">Chart by units</option>
-            </select>
         </nav>
         <section t-if="!r.total">No allocation lines in this selection.</section>
-        <section t-else="" class="wkGrid">
+        <section t-else="" class="wkGrid" t-ref="grid">
             <table>
                 <thead><tr>
                     <t t-if="r.detail"><th>Date / reference</th><th>Allocated company</th><th>Product</th><th>Source</th></t>
@@ -78,14 +104,15 @@
                         <t t-if="r.detail">
                             <td><t t-esc="g.day"/><small t-esc="g.invoice"/><small>Excel W<t t-esc="g.sourceWeek"/> · Date W<t t-esc="g.dateWeek"/></small></td>
                             <td><bdi t-esc="g.company"/><small><t t-esc="g.code"/> · <t t-esc="g.type"/></small>
-                                <small t-att-class="g.status === 'Estimate' ? 'wkFlag' : ''" t-esc="g.industry + ' · ' + g.status"/><small t-if="g.evidence" t-esc="g.evidence"/></td>
+                                <small t-att-class="g.status === 'Estimate' ? 'wkFlag' : ''" t-esc="g.industry + ' · ' + g.status"/><small t-if="g.classification !== g.industry" t-esc="g.classification"/><small t-if="g.evidence" t-esc="g.evidence"/></td>
                             <td><t t-esc="g.product"/><small t-esc="g.sku"/><small t-esc="g.category"/></td>
                             <td><t t-esc="g.file"/><small>Row <t t-esc="g.line"/></small></td>
                         </t>
                         <t t-else="">
                             <td><button t-on-click="() => this.drill(g.name)"><bdi t-esc="s.view === 'start' ? g.first.label : g.name"/></button>
                                 <small t-if="s.view === 'start'"><t t-esc="g.first.start"/> – <t t-esc="g.first.end"/></small>
-                                <small t-if="s.view === 'company'" t-att-class="g.first.status === 'Estimate' ? 'wkFlag' : ''" t-att-title="g.first.evidence" t-esc="g.first.industry + (g.first.status === 'Other sources' || g.first.status === 'Unclassified' ? '' : ' · ' + g.first.status)"/>
+                                <small t-if="s.view === 'company'" t-att-class="g.first.status === 'Estimate' ? 'wkFlag' : ''" t-att-title="g.first.evidence" t-esc="g.sectors.size > 1 ? 'Multiple industries · review source lines' : g.first.industry + (g.first.status === 'Other sources' || g.first.status === 'Unclassified' ? '' : ' · ' + g.first.status)"/>
+                                <small t-if="s.view === 'company' and g.names.size > 1" t-esc="[...g.names].join(' · ')"/>
                                 <small t-if="s.view === 'type'" t-esc="g.first.code === 'SMB' || g.first.code === '21' ? '21 / SMB' : g.first.code"/>
                             </td>
                             <td class="bars"><div><i t-att-class="g[s.metric] &lt; 0 ? 'refund' : ''" t-att-style="'width:' + Math.abs(g[s.metric])*100/r.max + '%'"/></div></td>

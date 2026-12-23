@@ -30,6 +30,24 @@ export class WeeklyCharts extends Component {
         this.s.expanded = this.s.expanded === key ? "" : key;
     }
 
+    navigate(event, point, daily) {
+        const key = event.key;
+        if (key === "Enter" || key === " ") {
+            event.preventDefault();
+            if (!daily) this.select("week", point.name);
+            return;
+        }
+        const group = event.currentTarget;
+        const target = {
+            ArrowLeft:group.previousElementSibling, ArrowRight:group.nextElementSibling,
+            Home:group.parentNode.querySelector("g"), End:group.parentNode.lastElementChild,
+        }[key];
+        if (target && target.localName === "g") {
+            event.preventDefault();
+            target.focus();
+        }
+    }
+
     get trend() {
         const {rows, metric} = this.props;
         const data = summarize(rows, "start").sort((a,b) => a.name.localeCompare(b.name));
@@ -41,7 +59,9 @@ export class WeeklyCharts extends Component {
         const step = 484 / Math.max(1, groups.length - 1);
         const points = groups.map((g,i) => ({
             name:g.name, value:g[metric], x:groups.length === 1 ? 250 : 8 + step*i, y:y(g[metric]),
-            label:single ? g.name : g.first.label, tick:single ? g.name.slice(5) : "W" + g.first.week,
+            label:single ? g.name : g.first.label,
+            range:single ? "" : g.first.start + " – " + g.first.end,
+            tick:single ? g.name.slice(5) : g.first.calendarView ? g.name.slice(5) : "W" + g.first.week,
         }));
         const ticks = points.filter((p,i) => i === points.length-1 || i % Math.ceil(points.length/5) === 0
             && points.length-1-i >= Math.max(1, points.length/9));

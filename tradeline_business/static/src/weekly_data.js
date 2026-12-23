@@ -31,6 +31,7 @@ export function weekInfo(day) {
 
 export function industryStatus(industry, evidence = "") {
     if (!industry || industry === "Unclassified") return "Unclassified";
+    if (/^Reviewed/.test(evidence)) return "Reviewed";
     if (/^(Estimate|Likely)|inferred|likely /i.test(evidence)) return "Estimate";
     if (/^User assigned/i.test(evidence)) return "User assigned";
     if (/activity (stated in |in )?company name/i.test(evidence)) return "Name-based";
@@ -63,7 +64,7 @@ export function summarize(rows, key) {
         const g = map.get(name);
         g.amount += r.amount;
         g.units += r.units;
-        g.companies.add(r.company);
+        g.companies.add(r.account ?? r.company);
         g.count++;
     }
     return [...map.values()];

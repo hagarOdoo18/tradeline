@@ -1,0 +1,99 @@
+<templates xml:space="preserve">
+<t t-name="tradeline_business.WeeklyReview">
+    <dialog class="industryDialog wkReview" t-ref="review" aria-labelledby="wkReviewTitle" t-on-cancel.prevent="close">
+        <div class="imHead">
+            <div>
+                <small>Apple Reporting · All Excel dates</small>
+                <h2 id="wkReviewTitle">
+                    <t t-if="s.edit"><t t-esc="s.edit.old ? 'Edit' : 'New'"/> <t t-esc="s.edit.kind"/></t>
+                    <t t-else="">Manage classifications</t>
+                </h2>
+            </div>
+            <button t-on-click="close" t-att-disabled="s.busy"><t t-esc="s.edit ? 'Back' : 'Close'"/></button>
+        </div>
+        <p t-if="s.error" role="alert" t-esc="s.error"/>
+        <t t-if="s.edit">
+            <t t-set="e" t-value="s.edit"/>
+            <label class="imName">Name<input maxlength="160" dir="auto" t-model="e.name"/></label>
+            <t t-if="e.kind === 'classification'">
+                <label class="imName">Group under industry
+                    <select t-model="e.industry">
+                        <option value="">+ New industry</option>
+                        <option t-foreach="s.industries" t-as="name" t-key="name" t-att-value="name" t-esc="name"/>
+                    </select>
+                </label>
+                <label t-if="!e.industry" class="imName">New industry name<input maxlength="160" dir="auto" t-model="e.newIndustry"/></label>
+            </t>
+            <p t-if="e.old">Changes apply to every company using this <t t-esc="e.kind"/> across all dates.</p>
+            <p t-elif="s.selected.size">The new classification will apply to <t t-esc="s.selected.size"/> selected companies.</p>
+            <div class="imFoot">
+                <small>Review your changes before saving.</small>
+                <button class="primary" t-on-click="applyEdit"><t t-esc="s.selected.size ? 'Create and assign' : 'Apply'"/></button>
+            </div>
+        </t>
+        <p t-elif="s.busy" role="status">Saving changes…</p>
+        <t t-else="">
+            <t t-set="v" t-value="view"/>
+            <div class="wrTabs">
+                <button t-foreach="['all','unclassified','classes','industries']" t-as="tab" t-key="tab"
+                        t-att-class="s.tab === tab ? 'primary' : ''" t-att-aria-pressed="s.tab === tab" t-on-click="() => this.switchTab(tab)">
+                    <t t-esc="['Companies','Unclassified','Classifications','Industries'][tab_index]"/>
+                    · <t t-esc="[companies.size,v.unclassified,s.classes.size,s.industries.length][tab_index]"/>
+                </button>
+            </div>
+            <div class="imTools">
+                <input type="search" t-model="s.search" t-on-input="resetList" aria-label="Search classifications"
+                    t-att-placeholder="v.companies ? 'Search company, classification, industry or status' : 'Search classifications and industries'"/>
+                <button t-if="s.tab === 'industries'" t-on-click="() => this.start('industry')">+ New industry</button>
+                <button t-else="" t-on-click="() => this.start('classification')">+ New classification</button>
+            </div>
+            <t t-if="v.companies">
+                <div class="wrTabs">
+                    <button t-on-click="() => this.selectMatches(v.matches)" t-att-disabled="!v.matches.length">Select all <t t-esc="v.matches.length"/></button>
+                    <button t-if="s.selected.size" t-on-click="() => s.selected.clear()">Clear selection</button>
+                    <small><t t-esc="s.selected.size"/> selected across searches</small>
+                </div>
+                <div class="imTools" t-if="s.selected.size">
+                    <select t-model="s.target" aria-label="Assign classification">
+                        <option value="">Choose classification</option>
+                        <option t-foreach="names" t-as="name" t-key="name" t-att-value="name"><t t-esc="name"/> · <t t-esc="s.classes.get(name)"/></option>
+                    </select>
+                    <button t-att-disabled="!s.target" t-on-click="() => this.assign(s.target)">Assign</button>
+                    <button t-on-click="() => this.assign('')">Unclassify</button>
+                </div>
+                <div class="imList" t-ref="list">
+                    <p t-if="!v.matches.length">No matching companies.</p>
+                    <div t-foreach="v.matches.slice(0,s.limit)" t-as="r" t-key="r.company" class="imRow" t-att-class="{picked:s.selected.has(r.company)}">
+                        <label>
+                            <input type="checkbox" t-att-checked="s.selected.has(r.company)" t-on-change="() => this.toggle(r.company)"/>
+                            <div>
+                                <bdi t-esc="r.company"/>
+                                <small><t t-esc="r.key || 'Unclassified'"/><t t-if="r.industry"> · <t t-esc="r.industry"/></t></small>
+                            </div>
+                        </label>
+                        <div class="wrEvidence">
+                            <small><t t-if="r.changed">Previous · </t><t t-esc="r.status"/></small>
+                            <a t-if="r.url" t-att-href="r.url" target="_blank" rel="noopener noreferrer">View source ↗</a>
+                            <small t-else="" t-esc="r.evidence || 'No source provided'"/>
+                        </div>
+                        <div class="wrAmount">EGP <t t-esc="amount(r.amount)"/><small><t t-esc="r.units"/> units</small></div>
+                    </div>
+                    <button t-if="v.matches.length > s.limit" t-on-click="() => s.limit += 75">Show more companies</button>
+                </div>
+            </t>
+            <div t-else="" class="imList" t-ref="list">
+                <p t-if="!v.entries.length">No matching entries.</p>
+                <button t-foreach="v.entries" t-as="item" t-key="item.name" class="imRow"
+                    t-on-click="() => this.start(s.tab === 'classes' ? 'classification' : 'industry',item.name)">
+                    <div><bdi t-esc="item.name"/><small t-esc="item.industry || item.items || 'No classifications yet'"/></div>
+                    <span><t t-esc="item.count"/> companies · Edit</span>
+                </button>
+            </div>
+            <div class="imFoot">
+                <small><t t-if="s.dirty">Unsaved changes. </t>Only Apple Reporting changes. Odoo contacts stay unchanged.</small>
+                <button t-on-click="save" t-att-disabled="!s.dirty" class="primary">Save changes</button>
+            </div>
+        </t>
+    </dialog>
+</t>
+</templates>

@@ -1,16 +1,84 @@
-.tlb.tlWeekly h1 img {width:44px;padding:0;border:0}
-.tlWeekly .notice {border-left:4px solid #b57824;padding:9px 12px;background:#fff8e9;color:#684715}
-.tlWeekly .filters input {flex:1 1 300px}
-.tlWeekly .wkStats {display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:10px;margin:12px 0}
-.tlWeekly .wkStats strong {display:block;font-size:clamp(18px,1.45vw,26px);letter-spacing:-.03em}
-.tlWeekly .wkStats section:first-child {background:#073d37;color:white}
-.tlWeekly .wkStats section:first-child small {color:#a5edbd}
-.tlWeekly .wkGrid {overflow:auto;margin:10px 0;max-height:62vh;padding-top:0}
-.tlWeekly table :is(th,td):nth-last-child(-n+3) {text-align:right}
-.tlWeekly td button {border:0;padding:0;text-align:left;color:#006849}
-.tlWeekly .bars {min-width:135px;width:32%}
+.tlb.tlWeekly {padding-top:16px}
+.tlb.tlWeekly > header {gap:8px 12px}
+.tlb.tlWeekly h1 {font-weight:600;gap:10px}
+.tlb.tlWeekly h1 img {width:42px;padding:0;border:0;mix-blend-mode:normal}
+.tlWeekly > header > span {color:var(--muted);font-size:13px}
+.tlWeekly > header > button:not(:last-child) {background:var(--green);color:white;border-color:var(--green)}
+.tlWeekly > header > button:not(:last-child):hover {background:#07592f}
+.tlb.tlWeekly > p {margin:8px 0;line-height:1.5}
+.tlb.tlWeekly .notice {border-left:3px solid #b57824;padding:8px 12px;background:#fff8e9;color:#684715}
+.tlb.tlWeekly .wkFlag {color:#8a4b08;font-weight:550}
+.tlb.tlWeekly .filters {gap:8px;margin:10px 0;padding:12px;align-items:center}
+.tlWeekly .filters > select {flex:1 1 132px;width:0;min-width:118px}
+.tlWeekly .filters > :is(input,select) {height:36px;padding:5px 9px;font-size:13px;text-overflow:ellipsis}
+.tlWeekly .filters select:is([aria-label=week],[aria-label="Compare week"]) {flex:2 1 260px}
+.tlWeekly .filters select:is([aria-label=industry],[aria-label="Industry status"]) {flex:1.5 1 162px}
+.tlWeekly .filters select:has(option:checked:not([value=""])) {border-color:#a6cabc;background-color:#f2faf6;color:#075c3c}
+.tlWeekly .filters select option {color:var(--ink);background:white}
+.tlWeekly .filters input {flex:2 1 265px}
+.tlWeekly .filters button {overflow-wrap:anywhere;color:var(--green);background:#f2faf6}
+.tlWeekly .wkStats {display:grid;grid-auto-columns:minmax(0,1fr);grid-auto-flow:column;gap:10px;margin:10px 0}
+.tlWeekly .wkStats section {padding:12px 14px;color:var(--muted);font-size:13px;font-weight:550}
+.tlWeekly .wkStats strong {display:block;font-size:clamp(18px,1.6vw,29px);letter-spacing:-.035em;color:var(--ink);font-weight:650}
+.tlWeekly .wkStats section:first-child {background:#073d37;color:white;border-color:#073d37}
+.tlWeekly .wkStats section:first-child strong {color:white}
+.tlWeekly .wkStats section:first-child small {color:#c5f2de}
+.tlWeekly .wkStats small {margin-top:1px}
+.tlb.tlWeekly nav {margin:0;padding:0 6px;gap:3px;background:white;border:1px solid var(--rule);border-radius:10px 10px 0 0;font-size:14px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
+.tlb.tlWeekly nav button {padding:13px 10px;background:transparent;font-weight:550}
+.tlb.tlWeekly nav .primary {color:var(--green);box-shadow:inset 0 -3px var(--green);font-weight:700}
+.tlb.tlWeekly nav select {margin-left:auto;flex-shrink:0;padding:5px 8px}
+.tlb.tlWeekly .wkGrid {overflow:auto;margin:0 0 10px;max-height:62vh;padding:0 8px 6px;border-radius:0 0 10px 10px;border-top:none;scrollbar-width:thin}
+.tlWeekly .wkGrid thead th {color:var(--muted);white-space:nowrap}
+.tlWeekly .wkGrid :is(th,td):nth-last-child(-n+2),
+.tlWeekly .wkGrid tr:has(.bars) td:nth-last-child(3),
+.tlWeekly .wkGrid th:first-child:nth-last-child(5) ~ th:nth-child(3) {text-align:right;white-space:nowrap}
+.tlWeekly .wkGrid tr:has(.bars) td:nth-child(3) {font-weight:600}
+.tlWeekly .wkGrid tr:hover td {background:#f4f9f6}
+.tlWeekly .wkGrid td button {border:0;padding:0;text-align:left;color:#006849;overflow-wrap:anywhere}
+.tlWeekly .wkGrid td button:hover {text-decoration:underline}
+.tlWeekly .wkGrid td small {margin-top:2px;overflow-wrap:anywhere}
+.tlWeekly .bars {min-width:115px;width:32%}
 .tlWeekly .bars div {background:#edf3ef;border-radius:4px}
-.tlWeekly .bars i {display:block;height:13px;background:#12805a;border-radius:4px}
+.tlWeekly .bars i {display:block;height:11px;background:#12805a;border-radius:4px}
 .tlWeekly .bars .refund {background:#b7463c}
-.tlWeekly footer {margin-bottom:12px}
-.tlb.tlWeekly .wkFlag {color:#8a4b08;font-weight:600}
+.tlWeekly footer {margin-bottom:12px;justify-content:center}
+@media (max-width:1080px) {
+    .tlWeekly .wkStats {grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-flow:row}
+    .tlWeekly .wkStats section:first-child {grid-column:1/-1;display:flex;gap:10px;align-items:center}
+    .tlWeekly .wkStats section:first-child small {margin-left:auto}
+    .tlWeekly .wkStats section {padding:9px}
+}
+@media (max-width:760px) {
+    .tlb.tlWeekly h1 {font-size:23px;width:100%}
+    .tlb.tlWeekly h1 img {width:34px}
+    .tlWeekly > header > span {width:100%}
+    .tlb.tlWeekly > header button {padding:8px;font-size:13px}
+    .tlb.tlWeekly .filters {padding:9px;gap:6px}
+    .tlb.tlWeekly .filters > select {flex:1 1 45%;min-width:0}
+    .tlb.tlWeekly .filters select:is([aria-label=week],[aria-label="Compare week"]) {flex-basis:100%}
+    .tlWeekly .wkStats {grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+    .tlWeekly .wkStats strong {font-size:clamp(14px,4.2vw,19px)}
+    .tlWeekly .wkStats section:first-child {display:block}
+    .tlWeekly .wkStats section:first-child strong {font-size:22px}
+    .tlb.tlWeekly .wkGrid {padding:0}
+    .tlWeekly .wkGrid :is(th,td) {font-size:12px;padding:9px 6px}
+    .tlWeekly .wkGrid tr:has(.bars) td:first-child {min-width:135px}
+    .tlWeekly .wkGrid tr:not(:has(.bars)) td:nth-child(-n+4) {min-width:148px}
+    .tlWeekly .wkGrid .bars,.tlWeekly .wkGrid th:first-child:nth-last-child(5) + th {display:none}
+    .tlWeekly .wkGrid td small {font-size:11px}
+}
+
+.tlb.tlWeekly .filters.wkTools {background:transparent;border:none;box-shadow:none;padding:0;gap:6px}
+.tlb.tlWeekly .wkTools > button {font-size:13px;padding:6px 10px;background:white}
+.tlb.tlWeekly .wkTools > button.primary {background:var(--green);color:white}
+.tlb.tlWeekly .wkDates {align-items:flex-end}
+.tlb.tlWeekly .wkDates > label {flex:1 1 140px;min-width:0;max-width:none;margin:0}
+.tlb.tlWeekly .wkDates > label :is(select,input) {padding:4px 7px;height:36px;font-size:13px;margin-top:3px}
+.tlb.tlWeekly .wkDates button {font-size:13px;min-height:36px;padding:5px 10px}
+.tlb.tlWeekly .wkDates > select[aria-label=year] {min-width:85px;flex-basis:85px}
+@media (max-width:760px) {
+    .tlb.tlWeekly .wkDates > label {flex-basis:45%}
+    .tlb.tlWeekly .wkTools {flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
+    .tlb.tlWeekly .wkTools > button {white-space:nowrap}
+}
