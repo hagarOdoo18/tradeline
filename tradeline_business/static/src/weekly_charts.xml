@@ -46,6 +46,8 @@
         <h2>Mix</h2>
         <select aria-label="Mix by" t-on-change="ev => { s.dimension = ev.target.value; s.slice = 0; }">
           <option value="family" t-att-selected="s.dimension === 'family'">Product family</option>
+          <option value="product" t-att-selected="s.dimension === 'product'">Product</option>
+          <option value="branch" t-att-selected="s.dimension === 'branch'">Branch</option>
           <option value="segment" t-att-selected="s.dimension === 'segment'">Segment</option>
           <option value="type" t-att-selected="s.dimension === 'type'">ASIR type</option>
           <option value="industry" t-att-selected="s.dimension === 'industry'">Industry</option>

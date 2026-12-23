@@ -9,7 +9,7 @@ import { prepareRows, summarize } from "./weekly_data";
 const unique = (rows, key) => [...new Set(rows.map(r => r[key]))];
 const model = "tradeline.weekly.allocation";
 const defaults = () => ({
-    from:"", to:"", mode:"", grouped:true, account:"", classification:"", dateError:"",
+    sort:"", sku:"", from:"", to:"", mode:"", grouped:true, account:"", classification:"", dateError:"",
     calendar:"apple", year:"", quarter:"", month:"", week:"", compare:"", segment:"", group:"",
     type:"", family:"", query:"", view:"start", page:0, metric:"amount", status:"", industry:"", company:"", product:"", branch:"",
 });
@@ -21,7 +21,7 @@ export class Weekly extends Component {
     setup() {
         this.s = useState(defaults());
         this.views = {start:"Weeks", segment:"Segments", group:"Customer mix", type:"ASIR types",
-            company:"Companies", classification:"Classifications", industry:"Industries", family:"Families", product:"Products", branch:"Branches", line:"Source lines"};
+            company:"Companies", classification:"Classifications", industry:"Industries", family:"Families", product:"Products", sku:"SKUs", branch:"Branches", line:"Source lines"};
         this.orm = useService("orm");
         this.history = useState([]);
         this.main = useRef("main");
@@ -102,6 +102,7 @@ export class Weekly extends Component {
             Object.assign(s,{custom:false,from:this.min,to:this.max,dateError:""});
         }
         if (key === "grouped") s.account = "";
+        if (key === "view") s.sort = "";
         s[key] = value;
         s.page = 0;
         if (key === "calendar") s.year = String(this.rows.at(-1)?.[value === "apple" ? "fy" : "year"] || "");
@@ -128,7 +129,10 @@ export class Weekly extends Component {
         const key = this.s.view;
         if (key === "start") this.change("week", name, false);
         else this.change(key === "company" ? "account" : key, name, false);
-        this.change("view", ["start","segment","group","type","industry","family"].includes(key) ? "company" : "line", false);
+        const next = {family:"product", product:"sku", sku:"branch", branch:"line",
+            segment:"group", group:"type", type:"company", start:"company",
+            industry:"classification", classification:"company"};
+        this.change("view", next[key] || "line", false);
     }
     num(n) { return n.toLocaleString("en-US"); }
     egp(n) { return money.format(n / 100); }
@@ -175,9 +179,10 @@ export class Weekly extends Component {
             if (s[filter]) rows = rows.filter(r => filter === "family" && s.family === "@core"
                 ? ["Mac","iPhone","iPad"].includes(r.family) : String(r[key]) === s[filter]);
         }
+        options.branch = unique(this.rows,"branch").sort();
         options.industry = unique(this.rows,"industry").sort();
         const query = s.query.trim().toLowerCase();
-        const matches = r => ["account","product","branch","industry","status","classification"].every(k => !s[k] || r[k] === s[k])
+        const matches = r => ["account","product","sku","branch","industry","status","classification"].every(k => !s[k] || r[k] === s[k])
             && (!query || [r.company,r.account,r.classification,r.invoice,r.sku,r.product,r.code].some(v => v.toLowerCase().includes(query)));
         rows = rows.filter(matches);
         const compareWeeks = s.week ? summarize(source,"start").filter(g => g.name !== s.week).map(g => g.first) : [];
@@ -187,7 +192,12 @@ export class Weekly extends Component {
         const prior = summarize(other,"all")[0];
         const total = summarize(rows,"all")[0];
         const detail = s.view === "line";
-        const groups = detail ? rows : summarize(rows,s.view === "company" ? "account" : s.view);
+        const groups = detail ? [...rows] : summarize(rows,s.view === "company" ? "account" : s.view);
+        if (s.view === "sku") {
+            const bySku = new Map(groups.map(g => [g.name,g]));
+            for (const g of groups) g.products = new Set();
+            for (const row of rows) bySku.get(row.sku).products.add(row.product);
+        }
         if (s.view === "company") {
             const byAccount = new Map(groups.map(g => [g.name,g]));
             for (const g of groups) { g.names = new Set(); g.sectors = new Set(); }
@@ -197,7 +207,14 @@ export class Weekly extends Component {
                 g.sectors.add(row.industry);
             }
         }
-        if (!detail && s.view !== "start") groups.sort((a,b) => b[s.metric]-a[s.metric]);
+        if (s.sort) {
+            const [field, direction] = s.sort.split("-");
+            const value = g => field === "names" ? g.companies.size : g[field];
+            const sign = direction === "asc" ? 1 : -1;
+            groups.sort((a,b) => sign * (typeof value(a) === "string"
+                ? value(a).localeCompare(value(b), undefined, {numeric:true})
+                : value(a) - value(b)));
+        } else if (!detail && s.view !== "start") groups.sort((a,b) => b[s.metric]-a[s.metric]);
         const max = groups.reduce((n,g) => Math.max(n,Math.abs(g[s.metric])),1);
         const size = 60;
         const estimates = new Set(rows.filter(r => r.status === "Estimate").map(r => r.company)).size;

@@ -4,11 +4,11 @@
         <t t-set="r" t-value="report"/>
         <header>
             <h1><img src="/tradeline_business/static/description/weekly.svg" alt=""/>Apple Reporting</h1>
-            <span t-if="rows.length">Excel coverage · <t t-esc="rows[0].day"/> – <t t-esc="rows.at(-1).day"/></span>
+            <span t-if="rows.length">Excel allocations · <t t-esc="rows[0].day"/> – <t t-esc="rows.at(-1).day"/></span>
             <button t-if="r.total" t-on-click="exportRows">Export allocations CSV</button>
             <button t-on-click="reset">Reset filters</button>
         </header>
-        <p class="notice">Excel allocations only · Companies and amounts may have been reassigned. These figures do not verify actual buyers or invoiced sales.</p>
+        <p class="notice">Excel allocations include reassigned sales. Buyers and amounts may differ from invoices.</p>
         <section class="filters wkTools">
             <button t-if="history.length" class="primary" t-on-click="back">← Back</button>
             <button t-on-click="() => this.s.mode = 'all'"><i class="fa fa-tags"/> Manage classifications</button>
@@ -32,9 +32,9 @@
                 <option value="apple" t-att-selected="s.calendar === 'apple'">Apple fiscal</option>
                 <option value="calendar" t-att-selected="s.calendar === 'calendar'">Calendar year</option>
             </select>
-            <t t-foreach="['year','quarter','month','week','segment','group','type','family','industry']" t-as="k" t-key="k">
+            <t t-foreach="['year','quarter','month','week','segment','group','type','family','industry','branch']" t-as="k" t-key="k">
                 <select t-att-aria-label="k" t-on-change="e => this.change(k,e.target.value)">
-                    <option value="" t-att-selected="!s[k]" t-esc="['All years','All quarters',s.calendar === 'apple' ? 'All periods' : 'All months','All weeks','All segments','All groups','All ASIR types','All families','All industries'][k_index]"/>
+                    <option value="" t-att-selected="!s[k]" t-esc="['All years','All quarters',s.calendar === 'apple' ? 'All periods' : 'All months','All weeks','All segments','All groups','All ASIR types','All families','All industries','All branches'][k_index]"/>
                     <option t-if="k === 'family'" value="@core" t-att-selected="s.family === '@core'">iPhone + iPad + Mac</option>
                     <t t-foreach="r.options[k]" t-as="v" t-key="k === 'week' ? v.start : v">
                         <option t-if="k === 'week'" t-att-value="v.start" t-att-selected="s.week === v.start"><t t-esc="v.label"/> · <t t-esc="v.start"/> – <t t-esc="v.end"/></option>
@@ -57,7 +57,7 @@
                 <option value="units" t-att-selected="s.metric === 'units'">Chart by units</option>
             </select>
             <input type="search" placeholder="Company, invoice, SKU, product or code" t-att-value="s.query" t-on-input="e => this.change('query',e.target.value)"/>
-            <t t-foreach="['account','product','branch','classification']" t-as="key" t-key="key">
+            <t t-foreach="['account','product','sku','branch','classification']" t-as="key" t-key="key">
                 <button t-if="s[key]" t-on-click="() => this.change(key,'')"><t t-esc="s[key]"/> ×</button>
             </t>
         </section>
@@ -87,6 +87,26 @@
         <p t-if="r.estimates" class="wkFlag"><t t-esc="r.estimates"/> company names have estimated industries in this selection. Filter by Estimate to review them.</p>
         <WeeklyCharts t-if="r.total" rows="r.rows" metric="s.metric" onFilter.bind="change"/>
         <p t-if="r.exceptions"><t t-esc="r.exceptions"/> lines have different Excel and invoice weeks. Grouped by <t t-esc="s.calendar === 'apple' ? 'Excel week' : 'invoice date'"/>.</p>
+        <section class="filters wkTools">
+            <label>Group by
+                <select aria-label="Group by" t-on-change="e => this.change('view',e.target.value)">
+                    <option t-foreach="Object.keys(views)" t-as="v" t-key="v" t-att-value="v" t-att-selected="s.view === v" t-esc="views[v]"/>
+                </select>
+            </label>
+            <label>Sort by
+                <select aria-label="Sort by" t-on-change="e => this.change('sort',e.target.value)">
+                    <option value="" t-att-selected="!s.sort">Default order</option>
+                    <t t-foreach="r.detail ? ['day','company','product','sku','amount','units'] : ['name','amount','units','names']" t-as="field" t-key="field">
+                        <t t-foreach="['desc','asc']" t-as="dir" t-key="dir">
+                            <option t-att-value="field + '-' + dir" t-att-selected="s.sort === field + '-' + dir">
+                                <t t-esc="({day:'Date', company:'Company', product:'Product', sku:'SKU', amount:'EGP', units:'Net units', names:'Companies', name:views[s.view]})[field]"/>
+                                <t t-esc="dir === 'asc' ? ' ↑' : ' ↓'"/>
+                            </option>
+                        </t>
+                    </t>
+                </select>
+            </label>
+        </section>
         <nav>
             <button t-if="history.length" t-on-click="back" aria-label="Back to previous view">← Back</button>
             <button t-foreach="Object.keys(views)" t-as="key" t-key="key" t-att-class="s.view === key ? 'primary' : ''" t-on-click="() => this.change('view',key)" t-esc="views[key]"/>
@@ -110,6 +130,7 @@
                         </t>
                         <t t-else="">
                             <td><button t-on-click="() => this.drill(g.name)"><bdi t-esc="s.view === 'start' ? g.first.label : g.name"/></button>
+                                <small t-if="s.view === 'sku'" t-esc="[...g.products].join(' · ')"/>
                                 <small t-if="s.view === 'start'"><t t-esc="g.first.start"/> – <t t-esc="g.first.end"/></small>
                                 <small t-if="s.view === 'company'" t-att-class="g.first.status === 'Estimate' ? 'wkFlag' : ''" t-att-title="g.first.evidence" t-esc="g.sectors.size > 1 ? 'Multiple industries · review source lines' : g.first.industry + (g.first.status === 'Other sources' || g.first.status === 'Unclassified' ? '' : ' · ' + g.first.status)"/>
                                 <small t-if="s.view === 'company' and g.names.size > 1" t-esc="[...g.names].join(' · ')"/>
@@ -126,8 +147,6 @@
             <t t-esc="s.page+1"/> / <t t-esc="r.pages"/> · <t t-esc="num(r.count)"/> results
             <button t-att-disabled="s.page+1 >= r.pages" t-on-click="() => s.page++">Next</button>
         </footer>
-        <p>Industry sources include TradeLine Business, public research and activities stated in company names. See Source lines for evidence.</p>
-        <p>Apple weeks follow Excel. Calendar filters use invoice dates. Weeks run Sunday to Saturday. Totals include only dates in the selection and supplied files. Government and education count toward Enterprise.</p>
     </div>
 </t>
 </templates>
