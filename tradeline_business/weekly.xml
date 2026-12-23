@@ -1,0 +1,9 @@
+<odoo>
+    <record id="weekly_dashboard" model="ir.actions.client">
+        <field name="name">TradeLine Allocations</field>
+        <field name="tag">tradeline_business.weekly</field>
+    </record>
+    <menuitem id="weekly_root" name="TradeLine Allocations" sequence="7"
+        groups="base.group_system" action="weekly_dashboard"
+        web_icon="tradeline_business,static/description/weekly.svg"/>
+</odoo>
