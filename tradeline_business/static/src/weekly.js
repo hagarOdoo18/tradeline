@@ -8,7 +8,7 @@ import { prepareRows, summarize } from "./weekly_data";
 const unique = (rows, key) => [...new Set(rows.map(r => r[key]))];
 const defaults = () => ({
     calendar:"apple", year:"", quarter:"", month:"", week:"", compare:"", segment:"", group:"",
-    type:"", family:"", query:"", view:"start", page:0, metric:"amount", industry:"", company:"", product:"", branch:"",
+    type:"", family:"", query:"", view:"start", page:0, metric:"amount", status:"", industry:"", company:"", product:"", branch:"",
 });
 const money = new Intl.NumberFormat("en-US", {minimumFractionDigits:2, maximumFractionDigits:2});
 
@@ -53,11 +53,11 @@ export class Weekly extends Component {
     exportRows() {
         const {rows} = this.report;
         const cells = [["Source basis","Grouping","FY","Excel week","Invoice week","Invoice date",
-            "Allocated company","ASIR","Industry","Industry source","Product family","SKU","Product",
+            "Allocated company","ASIR","Industry","Industry status","Industry source","Product family","SKU","Product",
             "Branch","Reference","Net units","Allocated EGP","Workbook","Row"]];
         for (const r of rows) {
             cells.push(["Excel allocation, actual buyer unverified", this.s.calendar === "apple" ? "Excel week" : "Invoice date",
-                r.fy,r.sourceWeek,r.dateWeek,r.day,r.company,r.code,r.industry,r.evidence,r.family,r.sku,
+                r.fy,r.sourceWeek,r.dateWeek,r.day,r.company,r.code,r.industry,r.status,r.evidence,r.family,r.sku,
                 r.product,r.branch,r.invoice,r.units,Number((r.amount/100).toFixed(2)),r.file,r.line]);
         }
         const quote = v => {
@@ -93,7 +93,7 @@ export class Weekly extends Component {
         }
         options.industry = unique(this.rows,"industry").sort();
         const query = s.query.trim().toLowerCase();
-        const matches = r => ["company","product","branch","industry"].every(k => !s[k] || r[k] === s[k])
+        const matches = r => ["company","product","branch","industry","status"].every(k => !s[k] || r[k] === s[k])
             && (!query || [r.company,r.invoice,r.sku,r.product,r.code].some(v => v.toLowerCase().includes(query)));
         rows = rows.filter(matches);
         const compareWeeks = s.week ? summarize(source,"start").filter(g => g.name !== s.week).map(g => g.first) : [];
@@ -107,7 +107,8 @@ export class Weekly extends Component {
         if (!detail && s.view !== "start") groups.sort((a,b) => b[s.metric]-a[s.metric]);
         const max = groups.reduce((n,g) => Math.max(n,Math.abs(g[s.metric])),1);
         const size = 60;
-        return { rows, compareWeeks, prior, exceptions:rows.filter(r => r.dateWeek !== r.sourceWeek).length, options, total, detail, max, count:groups.length, pages:Math.ceil(groups.length/size),
+        const estimates = new Set(rows.filter(r => r.status === "Estimate").map(r => r.company)).size;
+        return { rows, estimates, compareWeeks, prior, exceptions:rows.filter(r => r.dateWeek !== r.sourceWeek).length, options, total, detail, max, count:groups.length, pages:Math.ceil(groups.length/size),
             items:groups.slice(s.page*size,(s.page+1)*size), mix:summarize(rows,"segment"),
             from:apple ? rows[0]?.start : rows[0]?.day, to:apple ? rows.at(-1)?.end : rows.at(-1)?.day };
     }

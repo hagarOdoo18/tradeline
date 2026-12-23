@@ -29,6 +29,14 @@ export function weekInfo(day) {
     return result;
 }
 
+export function industryStatus(industry, evidence = "") {
+    if (!industry || industry === "Unclassified") return "Unclassified";
+    if (/^(Estimate|Likely)|inferred|likely /i.test(evidence)) return "Estimate";
+    if (/^User assigned/i.test(evidence)) return "User assigned";
+    if (/activity (stated in |in )?company name/i.test(evidence)) return "Name-based";
+    return "Other sources";
+}
+
 export function prepareRows(rows, apple = true) {
     return rows.map(([day, code, company, invoice, sku, product, category, branch, units, amount, line, file,
         sourceWeek, industry, evidence, family]) => {
@@ -38,6 +46,7 @@ export function prepareRows(rows, apple = true) {
             ? weekInfo(luxon.DateTime.fromISO(calendar.start, {zone:"utc"})
                 .plus({weeks:week-calendar.week}).toISODate()) : calendar;
         return {
+            status: industryStatus(industry, evidence),
             industry: industry || "Unclassified", evidence, category, sourceWeek:week, dateWeek:calendar.week,
             day, code, company, invoice, sku, product, family:family || category, branch, units, amount, line, file,
             ...reporting, year:calendar.year, month:calendar.month, quarter:calendar.quarter, type: types[code], segment: ["21","SMB"].includes(code) ? "SMB" : "Enterprise",
