@@ -77,6 +77,8 @@ class Business extends Component {
         this.canvas = useState({key:"", full:false, scale:100, error:""});
         this.columnTip = useRef("columnTip");
         this.guide = useState({index:-1, steps:[]});
+        this.industryWindow = useRef("industryWindow");
+        this.manager = useState({});
         this.tagWindow = useRef("tagWindow");
         this.tagGuide = useState({active:false, search:""});
         this.splitSorts = [["net","Highest current"],["prior","Highest prior"],["delta","Biggest change"],["up","Largest increase"],["down","Largest decrease"]];
@@ -285,7 +287,7 @@ class Business extends Component {
                 start: previous.dates[0], end: previous.dates[1]});
             if (Date.now() - previous.loaded < (previous.data.asOf ? 900000 : 300000)) {
                 try {
-                    if (await this.orm.call("tradeline.business.dashboard", "can_resume", [previous.data.scope])) {
+                    if (await this.orm.call("tradeline.business.dashboard", "can_resume", [previous.data.scope, previous.data.mappingRevision || 0])) {
                         this.applyData(previous.data, previous.dates, previous.loaded, previous.prior, previous.priorDates);
                         if (route?.id === previous.trailId || (!route && previous.trail.length)) {
                             this.trail = previous.trail;
@@ -388,7 +390,7 @@ class Business extends Component {
             const loaded = data.asOf ? luxon.DateTime.fromSQL(data.asOf, {zone:"utc"}).toMillis() : Date.now();
             const prior = priorDates && await this.orm.call("tradeline.business.dashboard", "report", priorDates);
             if (prior && (JSON.stringify(prior.scope) !== JSON.stringify(data.scope) ||
-                          prior.currency !== data.currency || prior.digits !== data.digits)) {
+                          prior.mappingRevision !== data.mappingRevision || prior.currency !== data.currency || prior.digits !== data.digits)) {
                 throw new Error("Company access changed between periods");
             }
             if (this.dates && this.dates.join() !== dates.join()) {
@@ -468,6 +470,109 @@ class Business extends Component {
     toggleHelp() {
         if (this.guide.index >= 0) this.guideStep(-1);
         this.s.help = !this.s.help;
+    }
+
+    async openIndustries() {
+        const m = this.manager;
+        Object.assign(m, {busy:"Loading contact tags…", error:"", catalog:null, edit:null, preview:null, search:""});
+        this.industryWindow.el.showModal();
+        try {
+            const catalog = await this.orm.call("tradeline.business.dashboard", "industry_manager", []);
+            if (catalog.revision !== this.data.mappingRevision || catalog.company !== this.data.scope[1] ||
+                this.data.incomplete || this.data.asOf || this.s.resumed) {
+                await this.refresh();
+            }
+            if (this.s.failure || this.data.incomplete || catalog.revision !== this.data.mappingRevision ||
+                catalog.company !== this.data.scope[1]) throw new Error();
+            const tags = new Map(catalog.industries.map(i => [i.key, []]));
+            for (const t of catalog.tags) tags.get(t.owner)?.push(t.label);
+            for (const i of catalog.industries) i.tags = tags.get(i.key);
+            m.catalog = catalog;
+        } catch {
+            m.error = "Refresh the dashboard and try again. If archive data is incomplete, select a complete 2026 period first.";
+        } finally {
+            m.busy = "";
+        }
+    }
+
+    startIndustryDraft(row) {
+        const m = this.manager;
+        m.edit = row ? {key:row.key, label:row.label, original:row.label,
+            selected:m.catalog.tags.filter(t => t.owner === row.key).map(t => t.key)} :
+            {key:"", label:"", original:"", selected:[]};
+        Object.assign(m, {search:"", error:"", filter:"all", preview:null});
+    }
+
+    industryRows() {
+        const {catalog, edit, search, filter} = this.manager;
+        const query = search.trim().toLowerCase();
+        if (!edit) return catalog.industries.filter(i => [i.label,...i.tags].some(v => v.toLowerCase().includes(query)));
+        const names = new Map(catalog.industries.map(i => [i.key,i.label]));
+        const selected = new Set(edit.selected);
+        return catalog.tags.map(t => ({...t, checked:selected.has(t.key), from:names.get(t.owner)}))
+            .filter(t => (filter === "all" || (filter === "selected" ? t.checked : !t.owner)) &&
+                [t.label,t.from || ""].some(v => v.toLowerCase().includes(query)))
+            .sort((a,b) => Number(b.owner === edit.key && !!edit.key) - Number(a.owner === edit.key && !!edit.key));
+    }
+
+    backIndustry() {
+        const m = this.manager;
+        if (m.preview) m.preview = null;
+        else Object.assign(m, {edit:null, search:""});
+        m.error = "";
+    }
+
+    toggleIndustryTag(tag) {
+        const e = this.manager.edit;
+        e.selected = tag.checked ? e.selected.filter(k => k !== tag.key) : [...e.selected, tag.key];
+    }
+
+    async submitIndustry() {
+        const m = this.manager;
+        if (m.busy) return;
+        const {key, label, selected} = m.edit;
+        const draft = {key, label, selected:[...selected], revision:m.catalog.revision, company:m.catalog.company};
+        const save = !!m.preview;
+        m.busy = save ? "Saving and refreshing the dashboard…" : "Checking invoices and company classifications…";
+        m.error = "";
+        try {
+            const model = "tradeline.business.dashboard";
+            if (save) {
+                await this.orm.call(model, "save_industry", [draft, m.preview.token]);
+                delete this.s.f.pins.industry;
+                await this.refresh();
+                this.industryWindow.el.close();
+                this.notify.add(this.s.failure ? "Saved. Refresh the dashboard to load your changes." :
+                    "Industry saved for " + this.data.company, {type:this.s.failure ? "warning" : "success"});
+                return;
+            }
+            const result = await this.orm.call(model, "preview_industry", [draft, ...this.dates]);
+            const before = this.data.customers, after = result.customers;
+            const totals = new Map();
+            for (const d of this.data.docs) {
+                const sum = totals.get(d.customer) || {net:0,units:0};
+                for (const item of d.items) { sum.net += item.net; sum.units += item.qty; }
+                totals.set(d.customer, sum);
+            }
+            const rows = [];
+            let delta = 0, units = 0;
+            for (const id of new Set([...Object.keys(before), ...Object.keys(after)])) {
+                const a = before[id], b = after[id], old = totals.get(id);
+                const diff = (b?.net || 0) - (old?.net || 0);
+                const qty = (b?.units || 0) - (old?.units || 0);
+                if (a && b && a.industry === b.industry && a.saved === b.saved && !qty && Math.abs(diff) < 0.005) continue;
+                delta += diff;
+                units += qty;
+                rows.push({id, name:(b || a).name, prior:a?.industry, next:b?.industry,
+                    oldTag:a?.saved, newTag:b?.saved, net:b?.net ?? old?.net ?? 0});
+            }
+            rows.sort((a,b) => Math.abs(b.net) - Math.abs(a.net));
+            m.preview = {rows, delta, units, moves:result.moves, token:result.token, limit:50};
+        } catch (err) {
+            m.error = err.data?.message || "Could not confirm the change. Refresh and try again.";
+        } finally {
+            m.busy = "";
+        }
     }
 
     openGuide() {

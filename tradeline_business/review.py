@@ -3,7 +3,7 @@ from odoo.exceptions import AccessError, ValidationError
 
 
 from .dashboard import archive_key, archive_scope
-from .industry import apply_tags, canonical, classify, compare, SECTORS, tag_sector
+from .industry import apply_tags, canonical, classify, compare
 
 
 class IndustryReview(models.Model):
@@ -53,7 +53,8 @@ class ReviewService(models.AbstractModel):
                 result.setdefault(entry.archive_key, entry)
         return result
 
-    def _annotate_reviews(self, customers):
+    def _annotate_reviews(self, customers, rules=None):
+        rules = rules or self._industries()
         decisions = self._decisions({c["partner"] for c in customers.values() if c["partner"]})
         archive = self._archive_decisions([key for key, c in customers.items() if not c["partner"]])
         for key, c in customers.items():
@@ -61,33 +62,35 @@ class ReviewService(models.AbstractModel):
                 partner = self.env["res.partner"].with_context(lang="en_US").browse(c["partner"])
                 c["tagSnapshot"] = self._tag_snapshot(partner) if partner else []
             c["tags"] = [name for _, name in c["tagSnapshot"]]
-            c["industryTags"] = [dict(name=name, sector=tag_sector(name))
-                                 for name in c["tags"] if tag_sector(name)]
+            c["industryTags"] = [dict(name=name, sector=rules.resolve(name))
+                                 for name in c["tags"] if rules.resolve(name)]
             decision = decisions.get(c["partner"]) if c["partner"] else archive.get(key)
             c["decision"] = decision.id if decision else 0
             if not decision:
-                apply_tags(c)
+                c["industry"] = rules.names.get(c["industry"], c["industry"])
+                apply_tags(c, rules.resolve)
                 continue
             c["audit"] = dict(by=decision.reviewer_id.name, date=fields.Datetime.to_string(decision.create_date),
                               previous=decision.previous or "", chosen=decision.chosen)
             if decision.customer_name == c["name"]:
                 comparison = compare(decision.chosen, c.get("saved", decision.chosen))
-                c.update(status="Verified", confidence="", industry=canonical(decision.chosen), origin="Administrator",
+                c.update(status="Verified", confidence="", industry=rules.names.get(canonical(decision.chosen), decision.chosen), origin="Administrator",
                          comparison=comparison, review=bool(c["partner"] and comparison != "Match"))
-            apply_tags(c)
+            c["industry"] = rules.names.get(c["industry"], c["industry"])
+            apply_tags(c, rules.resolve)
 
     def _tag_snapshot(self, partner):
         return sorted([[tag.id, tag.name] for tag in partner.category_id if tag.active])
 
     def _sector_tags(self):
         categories = self.env["res.partner.category"].with_context(lang="en_US", active_test=True)
-        return categories.search([("parent_id", "=", False), ("name", "in", SECTORS)])
+        return categories.search([("parent_id", "=", False), ("name", "in", list(self._industries().names.values()))])
 
     @api.model
     def review_choices(self, partner_id):
         self._check_reviewer()
         if not partner_id:
-            return [dict(id="local:" + sector, name=sector, local=True) for sector in SECTORS]
+            return [dict(id="local:" + sector, name=sector, local=True) for sector in sorted(self._industries().names.values())]
         partner = self.env["res.partner"].browse(int(partner_id)).exists()
         if not partner:
             raise ValidationError(_("Customer no longer exists. Refresh the report."))
@@ -96,13 +99,13 @@ class ReviewService(models.AbstractModel):
             return []
         existing = set(self._sector_tags().mapped("name"))
         return [dict(id="local:" + sector, name=sector, local=sector not in existing)
-                for sector in SECTORS]
+                for sector in sorted(self._industries().names.values())]
 
     @api.model
     def review_archive(self, invoice_id, choice, prior_decision, expected_name):
         """Only save a local decision, deriving the archive identity from an accessible invoice."""
         self._check_reviewer()
-        if choice not in {"local:" + sector for sector in SECTORS}:
+        if choice not in {"local:" + sector for sector in sorted(self._industries().names.values())}:
             raise ValidationError(_("Choose a Tradeline industry."))
         company = self.env.company
         domain = [
@@ -123,7 +126,7 @@ class ReviewService(models.AbstractModel):
             raise ValidationError(_("Another review was saved. Refresh the report."))
         self.env["tradeline.business.review"].sudo().create(dict(
             company_id=company.id, archive_key=key, reviewer_id=self.env.uid,
-            customer_name=expected_name, previous=latest.chosen if latest else False, chosen=choice[6:]))
+            customer_name=expected_name, previous=latest.chosen if latest else False, chosen=self._industries().key(choice[6:])))
         result = dict(partner=False, name=expected_name, saved="")
         self._annotate_reviews({key: result})
         return result
@@ -132,7 +135,7 @@ class ReviewService(models.AbstractModel):
     def review_industry(self, partner_id, choice, expected, prior_decision, expected_name,
                         sync=False, create_sector=False):
         self._check_reviewer()
-        if choice not in ["local:" + sector for sector in SECTORS] or not isinstance(expected, list):
+        if choice not in ["local:" + sector for sector in sorted(self._industries().names.values())] or not isinstance(expected, list):
             raise ValidationError(_("Refresh the dashboard and choose a Tradeline industry."))
         sector = choice[6:]
         partner = self.env["res.partner"].with_context(active_test=True, lang="en_US").browse(int(partner_id)).exists()
@@ -147,12 +150,15 @@ class ReviewService(models.AbstractModel):
         if (self._tag_snapshot(partner) != expected or partner.name != expected_name
                 or (latest.id if latest else 0) != prior_decision):
             raise ValidationError(_("Customer tags or review changed. Refresh the report."))
-        current = partner.category_id.filtered(lambda tag: tag.active and tag_sector(tag.name))
+        rules = self._industries()
+        current = partner.category_id.filtered(lambda tag: tag.active and rules.resolve(tag.name))
         previous = " | ".join(current.mapped("name"))
         if sync:
-            keep = current.filtered(lambda tag: tag_sector(tag.name) == sector)
+            keep = current.filtered(lambda tag: rules.resolve(tag.name) == sector)
             commands = [Command.unlink(tag.id) for tag in current - keep]
             if not keep:
+                if rules.resolve(sector) != sector:
+                    raise ValidationError(_("Assign a matching Odoo tag in Manage Industries & Tags or save for TradeLine only."))
                 matches = self._sector_tags().filtered(lambda tag: tag.name == sector)
                 if len(matches) > 1:
                     raise ValidationError(_("Duplicate industry tags exist. Review them in Contacts."))
@@ -165,7 +171,7 @@ class ReviewService(models.AbstractModel):
                 partner.write({"category_id": commands})
         self.env["tradeline.business.review"].sudo().create(dict(
             company_id=self.env.company.id, partner_id=partner.id, reviewer_id=self.env.uid,
-            customer_name=partner.name, previous=previous, chosen=sector, tags_only=sync))
+            customer_name=partner.name, previous=previous, chosen=rules.key(sector), tags_only=sync))
         updated = dict(partner=partner.id, name=partner.name, **classify(partner.name, True, ""))
         self._annotate_reviews({partner.id: updated})
         return updated

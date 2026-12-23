@@ -332,13 +332,13 @@ def tag_sector(name):
     return TAG_SECTORS.get(normalize(name))
 
 
-def tag_industry(tags):
-    return " | ".join(sorted({tag_sector(label) for label in tags} - {None}))
+def tag_industry(tags, resolve=tag_sector):
+    return " | ".join(sorted({resolve(label) for label in tags} - {None}))
 
 
-def apply_tags(c):
+def apply_tags(c, resolve=tag_sector):
     """Compare with active contact tags only, after administrator decisions."""
-    c["saved"] = sector = tag_industry(c.get("tags", []))
+    c["saved"] = sector = tag_industry(c.get("tags", []), resolve)
     if not sector:
         c["comparison"] = "Missing in Odoo"
         if c.get("partner"):

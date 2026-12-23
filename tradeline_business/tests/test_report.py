@@ -9,6 +9,8 @@ class BusinessReportTest(TransactionCase):
         self.admin = self.env.ref("base.user_admin")
         self.admin.groups_id = [Command.link(self.env.ref("account.group_account_readonly").id)]
         self.service = self.env["tradeline.business.dashboard"].with_user(self.admin)
+        # Each test starts with the built-in taxonomy, even after an interactive QA run.
+        self.env["ir.config_parameter"].sudo().set_param(self.service._mapping_key(), False)
 
     def test_sources(self):
         self.env.company.name = "Tradeline QA"
@@ -441,3 +443,53 @@ class BusinessReportTest(TransactionCase):
             self.assertEqual(len(mails), 2)
             self.assertEqual(len(mails.attachment_ids), 4)
             self.assertTrue(all(m.state == "outgoing" for m in mails))
+
+    def test_manage_industries(self):
+        from odoo.exceptions import AccessError, ValidationError
+        service = self.service
+        tags = self.env["res.partner.category"].create([
+            dict(name="Computer services"), dict(name="QA telecom group"), dict(name="Supplier (QA)")])
+        self.env["res.partner.category"].create(dict(name="Protected child", parent_id=tags[-1].id))
+        partner = self.env["res.partner"].create(dict(
+            name="River School", is_company=True, category_id=[Command.set(tags.ids)]))
+        vendor = self.env["res.partner"].create({"name": "ABM"})
+        product = self.env["product.product"].create({"name": "iPhone 16", "vendor_id": vendor.id})
+        move = self.env["account.move"].create(dict(
+            move_type="out_invoice", partner_id=partner.id, invoice_date="2026-01-02",
+            invoice_line_ids=[Command.create(dict(product_id=product.id, quantity=2,
+                                                  price_unit=90, tax_ids=[Command.clear()]))]))
+        move.action_post()
+        dates = ["2026-01-02"] * 2
+        catalog = service.industry_manager()
+        key = f"p{partner.id}"
+        draft = dict(company=catalog["company"], revision=catalog["revision"], key="",
+                     label="QA networks", selected=["computer services", "qa telecom group"])
+        with self.assertRaises(AccessError):
+            service.with_user(self.env.ref("base.public_user")).industry_manager()
+        for invalid in [dict(label="Technology"), dict(company=-1), dict(selected=["supplier qa"]), dict(selected=["protected child"])]:
+            with self.assertRaises(ValidationError):
+                service.preview_industry(dict(draft, **invalid), *dates)
+        preview = service.preview_industry(draft, *dates)
+        self.assertEqual(len(preview["moves"]), 2)
+        self.assertEqual(preview["customers"][key]["saved"], draft["label"])
+        self.assertEqual(preview["customers"][key]["net"], 180)
+        self.assertEqual(service.report(*dates)["customers"][key]["saved"], "Technology")
+        with self.assertRaises(ValidationError):
+            service.save_industry(dict(draft, label="Another name"), preview["token"])
+        revision = service.save_industry(draft, preview["token"])
+        with self.assertRaises(ValidationError):
+            service.save_industry(draft, preview["token"])
+        self.assertFalse(service.can_resume(service._report_scope(), draft["revision"]))
+        customer = service.report(*dates)["customers"][key]
+        self.assertEqual(customer["saved"], draft["label"])
+        self.assertTrue(customer["supplier"])
+        service.review_industry(partner.id, "local:QA networks", customer["tagSnapshot"], 0, partner.name)
+        draft.update(key=draft["label"], label="QA mobile", revision=revision, selected=["qa telecom group"])
+        preview = service.preview_industry(draft, *dates)
+        self.assertEqual(len(preview["moves"]), 1)
+        service.save_industry(draft, preview["token"])
+        customer = service.report(*dates)["customers"][key]
+        self.assertEqual(customer["industry"], "QA mobile")
+        self.assertEqual(customer["saved"], "QA mobile")
+        self.assertEqual(customer["status"], "Verified")
+        self.assertEqual(set(partner.category_id.ids), set(tags.ids))

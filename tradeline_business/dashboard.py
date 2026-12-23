@@ -46,7 +46,7 @@ def tax_key(value):
     return "tax:" + sha256(text.encode()).hexdigest()
 
 
-def consolidate(customers, docs):
+def consolidate(customers, docs, resolve=tag_sector):
     """Group for reporting only. Keep each source record available for its own review."""
     groups = defaultdict(list)
     keys = {}
@@ -78,7 +78,7 @@ def consolidate(customers, docs):
         if main["status"] == "Tagged":
             # A tag copied into an empty industry must never corroborate itself.
             group.update(industry="Unclassified", hints="", status="Unknown", origin="Needs research")
-        apply_tags(group)
+        apply_tags(group, resolve)
         group["review"] |= any(c["review"] for c in members) or len(sectors) > 1
         result[key] = group
     return result
@@ -100,11 +100,11 @@ def archive_vendor(line):
     return label or (str(vendor_id) if vendor_id else "")
 
 
-def classification_guide(customers):
+def classification_guide(customers, resolve=tag_sector):
     """Use only labels already visible on the reported accounts, including merged members."""
     groups = defaultdict(list)
     for name in sorted({" ".join(name.split()) for c in customers.values() for name in c["tags"]}, key=str.casefold):
-        groups[tag_sector(name) or ""].append(name)
+        groups[resolve(name) or ""].append(name)
     # Lead with a real many-to-one example and keep unmapped labels separate.
     return [dict(sector=sector, tags=groups[sector])
             for sector in sorted(groups, key=lambda s: (not s, -len(groups[s]), s))]
@@ -136,14 +136,19 @@ class BusinessDashboard(models.AbstractModel):
                 sorted(branches.ids) if branches else []]
 
     @api.model
-    def can_resume(self, scope):
+    def can_resume(self, scope, revision=None):
         self._check_reviewer()
+        if revision is not None and revision != self._industries().revision:
+            return False
         return scope == self._report_scope() and all(self.env[name].has_access("read") for name in (
             "account.move", "account.move.line", "legacy.invoice", "legacy.invoice.line", "res.partner"))
 
     @api.model
     def report(self, start, end):
         self._check_reviewer()
+        return self._build_report(start, end, self._industries())
+
+    def _build_report(self, start, end, rules):
         start, end = fields.Date.to_date(start), fields.Date.to_date(end)
         if not start or not end or not date(2025, 1, 1) <= start <= end <= fields.Date.context_today(self):
             raise ValidationError(_("Select dates between January 2025 and today."))
@@ -171,7 +176,7 @@ class BusinessDashboard(models.AbstractModel):
                 incomplete = True
                 notes.append("2025 unavailable. No operating company mapping.")
             else:
-                excluded, numeric_vendors = self._collect(model, domain, True, customers, docs, excluded_keys)
+                excluded, numeric_vendors = self._collect(model, domain, True, customers, docs, excluded_keys, rules.resolve)
                 if numeric_vendors:
                     notes.append(f"2025 device totals may be understated. {numeric_vendors:,} archived device lines "
                                  "have numeric vendor codes that could not be verified as ABM.")
@@ -189,7 +194,7 @@ class BusinessDashboard(models.AbstractModel):
             ]
             if branches:
                 domain.append(("branch_id", "in", branches.ids))
-            self._collect(self.env["account.move"], domain, False, customers, docs)
+            self._collect(self.env["account.move"], domain, False, customers, docs, resolve=rules.resolve)
         if incomplete:
             notes.append("Exclusive purchase patterns are paused because archive coverage is incomplete.")
         active = {doc["customer"] for doc in docs}
@@ -199,11 +204,12 @@ class BusinessDashboard(models.AbstractModel):
             customer["aliases"] = sorted(customer["aliases"])
             customer.update(classify(customer["name"], True, customer["saved"], customer["aliases"],
                                      account_key=key if company.name.strip().casefold() == "tradeline" else None))
-        self._annotate_reviews(customers)
-        customers = consolidate(customers, docs)
+        self._annotate_reviews(customers, rules)
+        customers = consolidate(customers, docs, rules.resolve)
         self._apply_supplier_directory(customers)
         return dict(scope=self._report_scope(), incomplete=incomplete, customers=customers, docs=docs, notes=notes, company=company.name,
-                    currency=currency.name, digits=currency.decimal_places, tagGuide=classification_guide(customers))
+                    currency=currency.name, digits=currency.decimal_places, mappingRevision=rules.revision,
+                    tagGuide=classification_guide(customers, rules.resolve))
 
     def _apply_supplier_directory(self, customers):
         """Find supplier evidence even when a matching billing record had no sales."""
@@ -238,7 +244,7 @@ class BusinessDashboard(models.AbstractModel):
                 customers[key].setdefault("supplierLinks", []).append(
                     dict(name=row["name"], partner=row["id"], tags=tags))
 
-    def _collect(self, model, domain, old, customers, docs, excluded_keys=None):
+    def _collect(self, model, domain, old, customers, docs, excluded_keys=None, resolve=tag_sector):
         excluded = numeric_vendors = 0
         # Qualify accounts separately in each source. A legacy name or tax number
         # must not turn a retail invoice into a business sale in a combined range.
@@ -295,7 +301,7 @@ class BusinessDashboard(models.AbstractModel):
             signals = {tid for tid, label in labels.items() if business_tag(label)} | supplier_ids
             snapshots = {r["id"]: sorted([[t, labels[t]] for t in r["category_id"] if t in labels])
                          for r in roots if r["category_id"]}
-            sectors = {pid: tag_industry(label for _, label in values) for pid, values in snapshots.items()}
+            sectors = {pid: tag_industry((label for _, label in values), resolve) for pid, values in snapshots.items()}
             roots_by_id = {r["id"]: r for r in roots}
             parents = {key: roots_by_id.get(value) for key, value in mapping.items()}
             selected = {}
