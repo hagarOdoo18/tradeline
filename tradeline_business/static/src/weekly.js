@@ -2,24 +2,28 @@
 import { Component, onWillStart, useState } from "@odoo/owl";
 import { registry } from "@web/core/registry";
 import { useService } from "@web/core/utils/hooks";
+import { WeeklyCharts } from "./weekly_charts";
 import { prepareRows, summarize } from "./weekly_data";
 
 const unique = (rows, key) => [...new Set(rows.map(r => r[key]))];
 const defaults = () => ({
     calendar:"apple", year:"", quarter:"", month:"", week:"", segment:"", group:"",
-    type:"", family:"", query:"", view:"start", page:0, metric:"amount", company:"", product:"", branch:"",
+    type:"", family:"", query:"", view:"start", page:0, metric:"amount", industry:"", company:"", product:"", branch:"",
 });
 const money = new Intl.NumberFormat("en-US", {minimumFractionDigits:2, maximumFractionDigits:2});
 
 export class Weekly extends Component {
+    static components = { WeeklyCharts };
     static template = "tradeline_business.Weekly";
     setup() {
         this.s = useState(defaults());
-        this.views = {start:"Weeks", segment:"Segments", group:"Enterprise & SMB mix", type:"ASIR types",
-            company:"Companies", family:"Categories", product:"Products", branch:"Branches", line:"Source lines"};
+        this.views = {start:"Weeks", segment:"Segments", group:"Customer mix", type:"ASIR types",
+            company:"Companies", industry:"Industries", family:"Families", product:"Products", branch:"Branches", line:"Source lines"};
         const orm = useService("orm");
         onWillStart(async () => {
-            this.rows = prepareRows(await orm.call("tradeline.weekly.allocation", "weekly_rows", []));
+            const data = await orm.call("tradeline.weekly.allocation", "weekly_rows", []);
+            this.rows = prepareRows(data, false);
+            this.appleRows = prepareRows(data);
             this.reset();
         });
     }
@@ -41,24 +45,29 @@ export class Weekly extends Component {
         const key = this.s.view;
         if (key === "start") this.change("week", name);
         else this.change(key, name);
-        this.change("view", ["start","segment","group","type","family"].includes(key) ? "company" : "line");
+        this.change("view", ["start","segment","group","type","industry","family"].includes(key) ? "company" : "line");
     }
     num(n) { return n.toLocaleString("en-US"); }
     egp(n) { return money.format(n / 100); }
     get report() {
         const s = this.s, apple = s.calendar === "apple";
         const options = {};
-        let rows = this.rows;
+        let rows = apple ? this.appleRows : this.rows;
         for (const [filter,key] of [["year",apple?"fy":"year"],["quarter",apple?"q":"quarter"],
             ["month",apple?"p":"month"],["week","start"],["segment","segment"],["group","group"],
             ["type","type"],["family","family"]]) {
             options[filter] = unique(rows,key);
+            if (s[filter] && !options[filter].some(v => String(v) === s[filter])
+                    && !["week","year"].includes(filter) && s[filter] !== "@core") {
+                options[filter].push(s[filter]);
+            }
             if (filter === "week") options.week = summarize(rows,"start").map(g => g.first);
             if (s[filter]) rows = rows.filter(r => filter === "family" && s.family === "@core"
                 ? ["Mac","iPhone","iPad"].includes(r.family) : String(r[key]) === s[filter]);
         }
+        options.industry = unique(this.rows,"industry").sort();
         const query = s.query.trim().toLowerCase();
-        rows = rows.filter(r => ["company","product","branch"].every(k => !s[k] || r[k] === s[k])
+        rows = rows.filter(r => ["company","product","branch","industry"].every(k => !s[k] || r[k] === s[k])
             && (!query || [r.company,r.invoice,r.sku,r.product,r.code].some(v => v.toLowerCase().includes(query))));
         const total = summarize(rows,"all")[0];
         const detail = s.view === "line";
@@ -66,9 +75,9 @@ export class Weekly extends Component {
         if (!detail && s.view !== "start") groups.sort((a,b) => b[s.metric]-a[s.metric]);
         const max = groups.reduce((n,g) => Math.max(n,Math.abs(g[s.metric])),1);
         const size = 60;
-        return { options, total, detail, max, count:groups.length, pages:Math.ceil(groups.length/size),
+        return { rows, exceptions:rows.filter(r => r.dateWeek !== r.sourceWeek).length, options, total, detail, max, count:groups.length, pages:Math.ceil(groups.length/size),
             items:groups.slice(s.page*size,(s.page+1)*size), mix:summarize(rows,"segment"),
-            from:rows[0]?.day, to:rows.at(-1)?.day };
+            from:apple ? rows[0]?.start : rows[0]?.day, to:apple ? rows.at(-1)?.end : rows.at(-1)?.day };
     }
 }
 registry.category("actions").add("tradeline_business.weekly", Weekly);

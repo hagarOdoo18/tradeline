@@ -32,9 +32,10 @@ class WeeklyAllocation(models.Model):
             raise ValidationError("An allocation snapshot is required.")
         seen = set()
         for row in rows:
-            if (not isinstance(row, list) or len(row) != 12
-                    or not all(isinstance(row[i], str) for i in (*range(8), 11))
-                    or not all(type(row[i]) is int for i in (8, 9, 10))
+            if (not isinstance(row, list) or len(row) != 16
+                    or not all(isinstance(row[i], str) for i in (*range(8), 11, 13, 14, 15))
+                    or not all(type(row[i]) is int for i in (8, 9, 10, 12))
+                    or not 1 <= row[12] <= 53
                     or row[1] not in ("SMB", "21", "2L", "QW", "VO", "1R", "M8")
                     or not row[2].strip() or not row[11] or row[10] < 2
                     or (row[11], row[10]) in seen):

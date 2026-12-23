@@ -3,7 +3,7 @@
     <div class="tlb tlWeekly">
         <t t-set="r" t-value="report"/>
         <header>
-            <h1><img src="/tradeline_business/static/description/weekly.svg" alt=""/>TradeLine Allocations</h1>
+            <h1><img src="/tradeline_business/static/description/weekly.svg" alt=""/>Apple Reporting</h1>
             <span t-if="rows.length">Excel coverage · <t t-esc="rows[0].day"/> – <t t-esc="rows.at(-1).day"/></span>
             <button t-on-click="reset">Reset filters</button>
         </header>
@@ -13,9 +13,9 @@
                 <option value="apple" t-att-selected="s.calendar === 'apple'">Apple fiscal</option>
                 <option value="calendar" t-att-selected="s.calendar === 'calendar'">Calendar year</option>
             </select>
-            <t t-foreach="['year','quarter','month','week','segment','group','type','family']" t-as="k" t-key="k">
+            <t t-foreach="['year','quarter','month','week','segment','group','type','family','industry']" t-as="k" t-key="k">
                 <select t-att-aria-label="k" t-on-change="e => this.change(k,e.target.value)">
-                    <option value="" t-att-selected="!s[k]" t-esc="['All years','All quarters',s.calendar === 'apple' ? 'All periods' : 'All months','All weeks','All segments','All groups','All ASIR types','All categories'][k_index]"/>
+                    <option value="" t-att-selected="!s[k]" t-esc="['All years','All quarters',s.calendar === 'apple' ? 'All periods' : 'All months','All weeks','All segments','All groups','All ASIR types','All families','All industries'][k_index]"/>
                     <option t-if="k === 'family'" value="@core" t-att-selected="s.family === '@core'">iPhone + iPad + Mac</option>
                     <t t-foreach="r.options[k]" t-as="v" t-key="k === 'week' ? v.start : v">
                         <option t-if="k === 'week'" t-att-value="v.start" t-att-selected="s.week === v.start"><t t-esc="v.label"/> · <t t-esc="v.start"/> – <t t-esc="v.end"/></option>
@@ -36,6 +36,8 @@
                 <section t-foreach="r.mix" t-as="m" t-key="m.name"><t t-esc="m.name"/> · EGP<strong t-esc="egp(m.amount)"/><small><t t-esc="num(m.units)"/> net units</small></section>
             </div>
         </t>
+        <WeeklyCharts t-if="r.total" rows="r.rows" metric="s.metric" onFilter.bind="change"/>
+        <p t-if="r.exceptions"><t t-esc="r.exceptions"/> lines have different Excel and invoice weeks. Grouped by <t t-esc="s.calendar === 'apple' ? 'Excel week' : 'invoice date'"/>.</p>
         <nav>
             <button t-foreach="Object.keys(views)" t-as="key" t-key="key" t-att-class="s.view === key ? 'primary' : ''" t-on-click="() => this.change('view',key)" t-esc="views[key]"/>
             <select aria-label="Chart measure" t-if="!r.detail" t-on-change="e => this.change('metric',e.target.value)">
@@ -54,14 +56,15 @@
                 <tbody>
                     <tr t-foreach="r.items" t-as="g" t-key="g_index">
                         <t t-if="r.detail">
-                            <td><t t-esc="g.day"/><small t-esc="g.invoice"/></td>
+                            <td><t t-esc="g.day"/><small t-esc="g.invoice"/><small>Excel W<t t-esc="g.sourceWeek"/> · Date W<t t-esc="g.dateWeek"/></small></td>
                             <td><bdi t-esc="g.company"/><small><t t-esc="g.code"/> · <t t-esc="g.type"/></small></td>
-                            <td><t t-esc="g.product"/><small t-esc="g.sku"/></td>
+                            <td><t t-esc="g.product"/><small t-esc="g.sku"/><small t-esc="g.category"/></td>
                             <td><t t-esc="g.file"/><small>Row <t t-esc="g.line"/></small></td>
                         </t>
                         <t t-else="">
                             <td><button t-on-click="() => this.drill(g.name)"><bdi t-esc="s.view === 'start' ? g.first.label : g.name"/></button>
                                 <small t-if="s.view === 'start'"><t t-esc="g.first.start"/> – <t t-esc="g.first.end"/></small>
+                                <small t-if="s.view === 'company'" t-att-title="g.first.evidence" t-esc="g.first.industry"/>
                                 <small t-if="s.view === 'type'" t-esc="g.first.code === 'SMB' || g.first.code === '21' ? '21 / SMB' : g.first.code"/>
                             </td>
                             <td class="bars"><div><i t-att-class="g[s.metric] &lt; 0 ? 'refund' : ''" t-att-style="'width:' + Math.abs(g[s.metric])*100/r.max + '%'"/></div></td>
@@ -75,7 +78,7 @@
             <t t-esc="s.page+1"/> / <t t-esc="r.pages"/> · <t t-esc="num(r.count)"/> results
             <button t-att-disabled="s.page+1 >= r.pages" t-on-click="() => s.page++">Next</button>
         </footer>
-        <p>Weeks run Sunday to Saturday. Totals include only dates in the selection and supplied files. Government and education count toward Enterprise.</p>
+        <p>Apple weeks follow Excel. Calendar filters use invoice dates. Weeks run Sunday to Saturday. Totals include only dates in the selection and supplied files. Government and education count toward Enterprise.</p>
     </div>
 </t>
 </templates>

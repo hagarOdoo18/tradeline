@@ -1,0 +1,89 @@
+/** @odoo-module **/
+import { Component, useState } from "@odoo/owl";
+import { summarize } from "./weekly_data";
+
+const colors = ["#007c48", "#54c992", "#506c9b", "#ecad50", "#9673c0", "#b8c2ca"];
+const compact = new Intl.NumberFormat("en-US", {notation:"compact", maximumFractionDigits:1});
+const money = new Intl.NumberFormat("en-US", {minimumFractionDigits:2, maximumFractionDigits:2});
+
+export class WeeklyCharts extends Component {
+    static template = "tradeline_business.WeeklyCharts";
+    static props = {rows:Array, metric:String, onFilter:{type:Function, optional:true}};
+
+    setup() {
+        this.s = useState({dimension:"family", point:"", slice:0, expanded:""});
+    }
+
+    format(value, short = false) {
+        const egp = this.props.metric === "amount";
+        if (short) return compact.format(egp ? value/100 : value);
+        return egp ? money.format(value/100) + " EGP" : value.toLocaleString("en-US") + " units";
+    }
+
+    select(key, value) {
+        this.s.point = "";
+        this.s.slice = 0;
+        this.props.onFilter?.(key, value);
+    }
+
+    expand(key) {
+        this.s.expanded = this.s.expanded === key ? "" : key;
+    }
+
+    get trend() {
+        const {rows, metric} = this.props;
+        const data = summarize(rows, "start").sort((a,b) => a.name.localeCompare(b.name));
+        const single = data.length === 1;
+        const groups = single ? summarize(rows, "day").sort((a,b) => a.name.localeCompare(b.name)) : data;
+        const high = Math.max(0, ...groups.map(g => g[metric]));
+        const low = Math.min(0, ...groups.map(g => g[metric]));
+        const y = value => 117 - 107*(value-low)/(high-low || 1);
+        const step = 484 / Math.max(1, groups.length - 1);
+        const points = groups.map((g,i) => ({
+            name:g.name, value:g[metric], x:groups.length === 1 ? 250 : 8 + step*i, y:y(g[metric]),
+            label:single ? g.name : g.first.label, tick:single ? g.name.slice(5) : "W" + g.first.week,
+        }));
+        const ticks = points.filter((p,i) => i === points.length-1 || i % Math.ceil(points.length/5) === 0
+            && points.length-1-i >= Math.max(1, points.length/9));
+        const peak = points.reduce((a,b) => !a || a.value < b.value ? b : a, null);
+        return {high,low,step,points,ticks,peak,single,zero:y(0),line:points.map(p => p.x + "," + p.y).join(" ")};
+    }
+
+    rank(key) {
+        const {metric, rows} = this.props;
+        return summarize(rows,key).sort((a,b) => b[metric]-a[metric])
+            .map(g => ({name:g.name, value:g[metric]}));
+    }
+
+    get distribution() {
+        const groups = this.rank(this.s.dimension);
+        const positive = groups.filter(g => g.value > 0);
+        const total = positive.reduce((n,g) => n+g.value,0);
+        const slices = positive.slice(0,6);
+        if (positive.length > 6) {
+            slices[5] = {name:"Remaining", other:true, value:positive.slice(5).reduce((n,g) => n+g.value,0)};
+        }
+        let end = 0;
+        const stops = slices.map((g,i) => {
+            const start = end;
+            g.color = colors[i];
+            g.share = (100*g.value/total).toFixed(1) + "%";
+            end += 100*g.value/total;
+            g.end = end;
+            return g.color + " " + start + "% " + end + "%";
+        });
+        return {slices, fill:"conic-gradient(" + stops.join(",") + ")", excluded:groups.some(g => g.value < 0)};
+    }
+
+    pick(event, slices) {
+        const group = slices[this.sliceAt(event, slices)];
+        if (!group.other) this.select(this.s.dimension, group.name);
+    }
+
+    sliceAt(event, slices) {
+        const box = event.currentTarget.getBoundingClientRect();
+        const angle = Math.atan2(event.clientX-box.left-box.width/2, box.top+box.height/2-event.clientY);
+        const share = (angle/(2*Math.PI)+1)%1*100;
+        return Math.max(0,slices.findIndex(g => share < g.end));
+    }
+}

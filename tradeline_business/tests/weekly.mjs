@@ -25,3 +25,7 @@ const rows = prepareRows(["21","SMB","VO","1R","M8","QW","2L"].map((code,i)=>
 assert.deepEqual(summarize(rows,"segment").map(g=>[g.name,g.units,g.amount]),
     [["SMB",1,100],["Enterprise",-5,-500]]);
 assert.equal(summarize(rows,"group").find(g=>g.name==="Education").count,3);
+const mismatch = [["2026-10-12","2L","Example","INV","SKU","Product","Mac","Store",1,100,2,"test.xlsx",2,"Technology","Test","Mac"]];
+assert.equal(prepareRows(mismatch,true)[0].week,2);
+assert.equal(prepareRows(mismatch,false)[0].week,3);
+assert.equal(prepareRows(mismatch,true)[0].dateWeek,3);

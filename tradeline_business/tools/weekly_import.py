@@ -51,14 +51,26 @@ def extract(path, newer):
         if code not in ("21", "SMB", "2L", "QW", "VO", "1R", "M8") or not name or int(units) != units:
             raise ValueError((path, number, code, units))
         cents = int((Decimal(str(total))*100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
-        yield [d.isoformat(), code, *[str(v or "") for v in (name, invoice, sku, product, family, branch)], int(units), cents, number, Path(path).name]
+        week = int(str(row[20 if newer else 10]).strip().upper().removeprefix("WK"))
+        if not 1 <= week <= 53:
+            raise ValueError(f"Invalid week on line {number}")
+        yield [d.isoformat(), code, *[str(v or "") for v in (name, invoice, sku, product, family, branch)], int(units), cents, number, Path(path).name, week]
     book.close()
     print(counts)
 
 
 if __name__ == "__main__":
-    old, new, output = sys.argv[1:]
+    old, new, output = sys.argv[1:4]
     records = [*extract(old, False), *extract(new, True)]
+    # Optional locally reviewed lookups, never shipped with the module.
+    industries, families = [
+        json.loads(Path(arg).read_text(encoding="utf8")) if arg else {}
+        for arg in (sys.argv[4:] + [None, None])[:2]
+    ]
+    aliases = {"Apple Watch": "Watch", "Airpods": "AirPods", "Accessories": "Accessories / services"}
+    for row in records:
+        row.extend(industries.get(row[2], ["", ""]))
+        row.append(families.get(row[4], aliases.get(row[6], row[6])))
     print(len(records), min(r[0] for r in records), max(r[0] for r in records),
           sum(r[8] for r in records), sum(r[9] for r in records), Counter(r[6] for r in records))
     Path(output).write_text(json.dumps(records, ensure_ascii=False), encoding="utf8")
