@@ -1,5 +1,13 @@
 /** @odoo-module **/
 
+// Search aliases only. They never merge accounts or change classification.
+export function comparisonName(name) {
+    let text = name.toLowerCase();
+    if (text.includes("تو بي لتكنولوجيا المعلومات")) text += " 2b";
+    if (text.includes("دريم تيلكوم")) text += " dream telecom";
+    return text;
+}
+
 // Resolve each source line once, before profiles, ranking, comparisons and exports.
 // Boolean decisions apply to whole records. A positive integer is the absolute
 // quantity retained on one source line, including on a credit.
@@ -43,10 +51,7 @@ export function resolveScope(data, suppliers, rules, inspect = false) {
             if (!group) {
                 const tags = [...(customer.tags || []), ...(customer.supplierLinks || []).map(x => x.name)];
                 group = entry(ck, customer.name, [customer.industry, customer.supplier ? "Supplier" : "", ...tags].filter(Boolean).join(" · "), "", why);
-                group.search = [customer.name, ...(customer.aliases || []), group.subtitle].join(" ").toLowerCase();
-                // Search aliases only. They never merge accounts or change classification.
-                if (group.search.includes("تو بي لتكنولوجيا المعلومات")) group.search += " 2b";
-                if (group.search.includes("دريم تيلكوم")) group.search += " dream telecom";
+                group.search = comparisonName([customer.name, ...(customer.aliases || []), group.subtitle].join(" "));
                 companies.set(ck, group);
             }
             bill = entry(dk, doc.number, [customer.name, doc.date, doc.source, doc.refund ? "Credit" : "", doc.excludedLines ? doc.excludedLines + " non-ABM lines outside scope" : ""].filter(Boolean).join(" · "), ck,

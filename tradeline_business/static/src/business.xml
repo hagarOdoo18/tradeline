@@ -265,13 +265,36 @@
       <i class="fa fa-columns" aria-hidden="true"/> Side by side
     </button>
   </div>
-  <dialog t-ref="splitWindow" class="splitWindow" t-on-keydown="splitKey" t-on-close="() => split.active = false" aria-labelledby="tlbSplitTitle">
+  <dialog t-ref="splitWindow" class="splitWindow" t-on-cancel.prevent="splitCancel" t-on-close="() => split.active = false" aria-labelledby="tlbSplitTitle">
     <t t-if="comparing and split.active">
       <t t-set="view" t-value="renderSplit()"/>
-      <header><h2 id="tlbSplitTitle">Side by side</h2>
+      <t t-set="qty" t-value="split.measure === 'units'"/>
+      <t t-set="detail" t-value="split.detail"/>
+      <header><h2 id="tlbSplitTitle" t-esc="detail ? 'Invoice breakdown' : 'Side by side'"/>
+        <button t-if="!detail" t-on-click="exportSplit" t-att-disabled="!view.count" title="Download all matching rows from both periods"><i class="fa fa-download"/> CSV</button>
         <button t-on-click="() => this.splitWindow.el.close()" aria-label="Close comparison">Close</button>
       </header>
       <p><t t-esc="data.company"/> · Net sales before tax in <t t-esc="data.currency"/> · ABM devices · <t t-esc="scopeLabel()"/></p>
+      <t t-if="detail">
+        <div class="splitTrail"><button t-on-click="splitBack">← Back to results</button><bdi t-esc="detail.label"/></div>
+        <div class="splitBills" t-key="detail.page">
+          <div t-foreach="[detail.now, detail.then]" t-as="side" t-key="side_index">
+            <div class="billDates"><b t-esc="side_index ? 'Prior' : 'Current'"/> · <t t-esc="side.length"/> documents
+              <small t-esc="comparisonRange(side_index ? priorDates : dates)"/></div>
+            <p t-if="side.length &lt;= detail.page * 15" t-esc="side.length ? 'No more documents' : 'No matching documents'"/>
+            <div class="billRow" t-foreach="side.slice(detail.page * 15, detail.page * 15 + 15)" t-as="bill" t-key="bill.key">
+              <b t-esc="bill.label"/><small><t t-esc="bill.doc.date"/> · <t t-esc="bill.doc.refund ? 'Credit' : 'Invoice'"/></small>
+              <bdi t-esc="bill.customer.name"/>
+              <div><b t-esc="money(bill.net)"/> <t t-esc="data.currency"/> · <t t-esc="money(bill.units)"/> units</div>
+            </div>
+          </div>
+        </div>
+        <footer><span>Matching lines only · Newest first · Page <t t-esc="detail.page + 1"/> of <t t-esc="detail.pages"/></span>
+          <button t-att-disabled="!detail.page" t-on-click="() => detail.page--">Previous</button>
+          <button t-att-disabled="detail.page + 1 >= detail.pages" t-on-click="() => detail.page++">Next</button>
+        </footer>
+      </t>
+      <t t-else="">
       <div class="splitTools">
         <label>Group by
           <select t-on-change="ev => this.updateSplit('by', ev.target.value)">
@@ -280,42 +303,59 @@
         </label>
         <label>Sort by
           <select t-on-change="ev => this.updateSplit('sort', ev.target.value)">
-            <option value="net">Current sales</option><option value="prior">Prior sales</option>
-            <option value="delta">Biggest sales change</option><option value="units">Biggest unit change</option>
+            <option t-foreach="splitSorts" t-as="opt" t-key="opt[0]" t-att-selected="opt[0] === split.sort" t-att-value="opt[0]" t-esc="opt[1]"/>
           </select>
         </label>
-        <input type="search" placeholder="Find a row in either period" aria-label="Find a comparison row" t-att-value="split.search" t-on-input="ev => this.updateSplit('search', ev.target.value)"/>
+        <div class="splitMeasure" role="group" aria-label="Compare by">
+          <button t-att-aria-pressed="qty ? 'false' : 'true'" t-on-click="() => this.updateSplit('measure','net')">Net sales</button>
+          <button t-att-aria-pressed="qty ? 'true' : 'false'" t-on-click="() => this.updateSplit('measure','units')">Units</button>
+        </div>
+        <input type="search" placeholder="Search both periods" aria-label="Find a comparison row" t-att-value="split.search" t-on-input="ev => this.updateSplit('search', ev.target.value)"/>
       </div>
+      <div class="splitFilters" role="group" aria-label="Filter comparison rows">
+        <button t-foreach="splitStatuses" t-as="item" t-key="item[0]" t-att-aria-pressed="split.status === item[0] ? 'true' : 'false'" t-on-click="() => this.updateSplit('status',item[0])">
+          <t t-esc="item[1]"/> <span t-esc="money(view.counts[item[0]])"/>
+        </button>
+      </div>
+      <details class="splitGuide"><summary>How are changes and shares calculated?</summary>
+        <p>Change uses the selected measure, current minus prior. A missing period counts as zero for the difference. Percentages require a positive prior value. Increased, decreased and unchanged compare rows present in both periods.</p>
+        <p>Matching totals include every matching page. Sales share always uses the full filtered dashboard total for that period. Search and these tabs only narrow this window. Select a row name to inspect invoices and credits.</p>
+      </details>
       <div class="splitScroll" tabindex="0" role="region" aria-label="Comparison results">
         <div class="splitRow splitDates">
-          <strong t-esc="panelNames[split.by]"/>
-          <b>Current<small t-esc="dates.join(' – ')"/></b>
-          <b>Prior<small t-esc="priorDates.join(' – ')"/></b>
-          <b>Change<small>Current minus prior</small></b>
+          <strong><t t-esc="panelNames[split.by]"/><small>Select a name for invoices</small></strong>
+          <b>Current<small t-esc="comparisonRange(dates)"/></b>
+          <b>Prior<small t-esc="comparisonRange(priorDates)"/></b>
+          <b t-esc="qty ? 'Unit change' : 'Sales change'"/>
         </div>
-        <div class="splitRow" t-foreach="[view.total, ...view.rows]" t-as="r" t-key="r_index === 0 ? 'total' : 'row-' + r.key" t-att-class="{splitTotal: r_index === 0}">
-          <strong><bdi t-esc="r.label"/>
+        <div class="splitRow" t-foreach="view.count ? [view.total, ...view.rows] : []" t-as="r" t-key="r_index === 0 ? 'total' : 'row-' + r.key" t-att-class="{splitTotal: r_index === 0}">
+          <strong>
+            <button t-if="r_index" class="splitDrill" t-on-click="() => this.splitInvoices(r)"><bdi t-esc="r.label"/> <i class="fa fa-angle-right" aria-hidden="true"/></button>
+            <bdi t-else="" t-esc="r.label"/>
             <small t-if="!r.now">Prior only</small><small t-elif="!r.then">Current only</small>
             <small t-elif="r.then.label and r.then.label !== r.label" t-esc="r.then.label"/>
           </strong>
           <div t-foreach="[r.now, r.then]" t-as="v" t-key="v_index">
             <t t-if="v">
-              <b t-esc="money(v.net)"/>
-              <small><t t-esc="money(v.units)"/> units · <t t-esc="v.share == null ? '—' : v.share.toFixed(1) + '%'"/> share</small>
+              <b t-esc="money(v[split.measure])"/>
+              <small><t t-esc="qty ? money(v.net) + ' ' + data.currency : money(v.units) + ' units'"/> · <t t-esc="v.share == null ? '—' : v.share.toFixed(1) + '%'"/> sales share</small>
             </t>
             <small t-else="">No sales</small>
           </div>
           <div>
-            <b t-att-class="{gain:r.delta > 0, loss:r.delta &lt; 0}"><t t-esc="r.delta > 0 ? '+' : ''"/><t t-esc="money(r.delta)"/></b>
-            <small><t t-esc="r.units > 0 ? '+' : ''"/><t t-esc="money(r.units)"/> units · <t t-esc="r.percent"/></small>
+            <b t-att-class="{gain:r.value > 0, loss:r.value &lt; 0}"><t t-esc="r.value > 0 ? '+' : ''"/><t t-esc="money(r.value)"/></b>
+            <small t-if="r.percent == null">No positive baseline</small>
+            <small t-else=""><t t-esc="(r.percent > 0 ? '+' : '') + r.percent.toFixed(1) + '%'"/> · <t t-esc="qty ? 'units' : 'sales'"/></small>
+            <span t-if="r_index and view.maximum" class="splitMeter" aria-hidden="true"><i t-att-class="r.value &lt; 0 ? 'negative' : ''" t-att-style="'width:' + Math.abs(r.value) * 50 / view.maximum + '%'"/></span>
           </div>
         </div>
-        <p t-if="!view.count">No matching rows in either period.</p>
+        <div class="splitEmpty" t-if="!view.count">No matching rows. <button t-on-click="() => this.updateSplit('by',split.by)">Clear search and filters</button></div>
       </div>
       <footer><span aria-live="polite"><t t-esc="view.count"/> rows · Page <t t-esc="split.page + 1"/> of <t t-esc="view.pages"/></span>
         <button t-att-disabled="split.page === 0" t-on-click="() => this.updateSplit('page', split.page - 1)">Previous</button>
         <button t-att-disabled="split.page + 1 >= view.pages" t-on-click="() => this.updateSplit('page', split.page + 1)">Next</button>
       </footer>
+      </t>
     </t>
   </dialog>
   <div class="metrics">
