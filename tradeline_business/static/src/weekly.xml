@@ -7,7 +7,6 @@
             <span t-if="rows.length">Coverage · <t t-esc="rows[0].day"/> – <t t-esc="rows.at(-1).day"/></span>
             <button t-if="r.total" t-on-click="exportRows">Export CSV</button>
             <button t-on-click="reset">Reset filters</button>
-            <span class="wkBasis">Sales reassigned between companies · Buyers and amounts may differ from invoices.</span>
         </header>
         <section class="filters wkTools">
             <button t-if="history.length" class="primary" t-on-click="back">← Back</button>
