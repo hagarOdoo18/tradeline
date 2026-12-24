@@ -77,50 +77,72 @@ class SaleOrder(models.Model):
             [('branch_id', '=', branch.id)], limit=1)
 
     def _shopify_notify_branch(self):
-        """Tell the branch the Shopify order was created at.
+        """Tell the branch (and any configured extra users) a Shopify order
+        was created.
 
-        Recipient = _shopify_branch_user() (same rule as the import). The
-        user gets:
-          * an Odoo inbox notification linked to the order,
-          * a sticky pop-up on screen if logged in,
-          * the email (only queued - leaves with the mail cron).
-        Bus pop-ups and mails go out only after the transaction commits,
-        so an order rolled back later notifies nobody. Never raises - a
-        notification problem must not undo an imported order."""
+        Per-instance settings on shopify.configuration drive this:
+          * order_notify_enabled       - master on/off,
+          * order_notify_branch_user   - include the branch user (the rule
+            _shopify_branch_user() applies, same as the import),
+          * order_notify_extra_user_ids - users always notified,
+          * order_notify_inapp         - Odoo inbox message + live pop-up,
+          * order_notify_email         - queued "New Order for Branch" mail.
+        Each recipient gets the enabled channels. Bus pop-ups and mails go
+        out only after the transaction commits, so an order rolled back
+        later notifies nobody. Never raises - a notification problem must
+        not undo an imported order. An order with no instance keeps the
+        historical behaviour (branch user, both channels)."""
         template = self.env.ref(
             'shopify_odoo_connector.mail_template_shopify_branch_order_v1',
             raise_if_not_found=False)
         for order in self.sudo():
+            config = order.shopify_instance_id
+            if config and not config.order_notify_enabled:
+                continue
             branch = order.branch_id or order.warehouse_id.branch_id
-            user = order._shopify_branch_user()
-            if not user:
-                order._shopify_log_branch_notify(
-                    'branch notification not sent - branch "%s" has no '
-                    'user.' % (branch.name or '-'))
+            notify_branch_user = (not config) or config.order_notify_branch_user
+            do_inapp = (not config) or config.order_notify_inapp
+            do_email = (not config) or config.order_notify_email
+
+            recipients = order.env['res.users'].sudo().browse(2)
+            if notify_branch_user:
+                branch_user = order._shopify_branch_user()
+                if branch_user:
+                    recipients |= branch_user
+                else:
+                    order._shopify_log_branch_notify(
+                        'branch notification not sent - branch "%s" has no '
+                        'user.' % (branch.name or '-'))
+            if config:
+                recipients |= config.order_notify_extra_user_ids
+            if not recipients:
                 continue
-            order._shopify_notify_branch_in_app(user, branch)
-            if not template:
-                continue
-            if not user.email:
-                order._shopify_log_branch_notify(
-                    'branch email not sent - user "%s" of branch "%s" has '
-                    'no email.' % (user.name, branch.name or '-'))
-                continue
-            try:
-                with self.env.cr.savepoint():
-                    template.send_mail(
-                        order.id, force_send=False,
-                        email_values={'recipient_ids': [
-                            (6, 0, user.partner_id.ids)]})
-                    order.message_post(
-                        body='Shopify order notification queued to branch '
-                             '%s (%s).' % (branch.name, user.email),
-                        subtype_xmlid='mail.mt_note')
-            except Exception as error:
-                _logger.exception('Shopify branch mail failed for %s',
-                                  order.name)
-                order._shopify_log_branch_notify(
-                    'branch email failed - %s' % error)
+
+            for user in recipients:
+                if do_inapp:
+                    order._shopify_notify_branch_in_app(user, branch)
+                if not do_email or not template:
+                    continue
+                if not user.email:
+                    order._shopify_log_branch_notify(
+                        'order email not sent - user "%s" has no email.'
+                        % user.name)
+                    continue
+                try:
+                    with order.env.cr.savepoint():
+                        template.send_mail(
+                            order.id, force_send=False,
+                            email_values={'recipient_ids': [
+                                (6, 0, user.partner_id.ids)]})
+                        order.message_post(
+                            body='Shopify order notification queued to '
+                                 '%s (%s).' % (user.name, user.email),
+                            subtype_xmlid='mail.mt_note')
+                except Exception as error:
+                    _logger.exception('Shopify order mail failed for %s',
+                                      order.name)
+                    order._shopify_log_branch_notify(
+                        'order email failed - %s' % error)
 
     def _shopify_log_branch_notify(self, message):
         self.ensure_one()
@@ -163,6 +185,43 @@ class SaleOrder(models.Model):
                               'for %s', self.name)
             self._shopify_log_branch_notify(
                 'branch in-app notification failed - %s' % error)
+        self._shopify_log_mobile_push(user)
+
+    def _shopify_log_mobile_push(self, user):
+        """Record whether the mobile-app push can reach this recipient.
+
+        The inbox message sent above already triggers the Odoo Cloud
+        Notification (OCN) push to the user's Odoo mobile app - there is no
+        separate send. This only writes a trail so the push outcome is
+        visible: whether OCN is enabled on the database, and whether the
+        user has signed in to the mobile app (which is what sets
+        res.partner.ocn_token). Controlled per instance by
+        order_notify_mobile_push; defaults on when the order has no instance.
+        Never raises."""
+        self.ensure_one()
+        config = self.shopify_instance_id
+        if config and not config.order_notify_mobile_push:
+            return
+        try:
+            icp = self.env['ir.config_parameter'].sudo()
+            if not (icp.get_param('odoo_ocn.project_id') and
+                    icp.get_param('mail_mobile.enable_ocn')):
+                self._shopify_log_branch_notify(
+                    'mobile push not available - Odoo Cloud Notifications '
+                    'is not enabled on this database.')
+                return
+            if user.partner_id.ocn_token:
+                self.sudo().message_post(
+                    body='Mobile push sent to the Odoo app of %s.'
+                         % user.name,
+                    subtype_xmlid='mail.mt_note')
+            else:
+                self._shopify_log_branch_notify(
+                    'mobile push not delivered - user "%s" has not signed '
+                    'in to the Odoo mobile app on any device.' % user.name)
+        except Exception as error:
+            _logger.exception('Shopify mobile-push check failed for %s',
+                              self.name)
 
     # ------------------------------------------------------------------
     # Delivery + invoice right after a Shopify order is imported

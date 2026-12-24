@@ -118,6 +118,47 @@ class ShopifyConfiguration(models.Model):
         help='The scheduled confirmed-order sync only pulls Shopify '
              'orders created within the last N hours. Set to 0 to '
              'disable the time filter and pull every open order.')
+    order_auto_deliver_invoice = fields.Boolean(
+        string='Auto Deliver & Invoice', default=True,
+        help="When an imported Shopify order's storable products all "
+             "match a min-qty rule of type 'Invoice', automatically "
+             'validate the delivery and create and post the invoice. '
+             'Turn off to stop every imported order at the confirmed '
+             'sale order for this instance, whatever the min-qty rules '
+             'say.')
+    order_notify_enabled = fields.Boolean(
+        string='Notify on New Order', default=True,
+        help='Send a notification to the branch user and any extra '
+             'recipients each time an order is created from Shopify. '
+             'Turn off to silence all new-order notifications for this '
+             'instance.')
+    order_notify_inapp = fields.Boolean(
+        string='Notify In-App', default=True,
+        help='Post an Odoo inbox message and a live on-screen pop-up to '
+             'each recipient. The inbox message also triggers the Odoo '
+             'mobile-app push (see Mobile Push below).')
+    order_notify_email = fields.Boolean(
+        string='Notify by Email', default=True,
+        help='Queue the "New Order for Branch" email to each recipient '
+             '(leaves with the outgoing-mail scheduler).')
+    order_notify_branch_user = fields.Boolean(
+        string='Notify Branch User', default=True,
+        help="Include the order's branch user as a recipient (the "
+             'historical rule). Turn off to notify only the extra '
+             'recipients below.')
+    order_notify_mobile_push = fields.Boolean(
+        string='Track Mobile Push', default=True,
+        help='The in-app inbox notification already pushes to the Odoo '
+             'mobile app through Odoo Cloud Notifications (OCN). Enable '
+             'this to record, per order, whether each recipient has the '
+             'mobile app registered so you can see if the push could be '
+             'delivered. Requires OCN enabled on the database and the '
+             'recipient signed in to the Odoo mobile app.')
+    order_notify_extra_user_ids = fields.Many2many(
+        'res.users', 'shopify_config_order_notify_user_rel',
+        'config_id', 'user_id', string='Extra Notification Recipients',
+        help='Additional users notified for every Shopify order, on top '
+             'of the branch user.')
     state = fields.Selection([('new', 'Not Connected'),
                               ('sync', 'Connected'), ],
                              string='Status', readonly=True, index=True,

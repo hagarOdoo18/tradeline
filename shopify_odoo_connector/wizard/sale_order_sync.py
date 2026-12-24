@@ -865,7 +865,8 @@ class SaleOrderSync(models.TransientModel):
                         'shopify.min.qty']._resolve_document_type(
                         instance, storable_products,
                         warehouse=so.warehouse_id)
-                    if doc_type == 'invoice':
+                    if doc_type == 'invoice' and \
+                            instance.order_auto_deliver_invoice:
                         # validate the delivery and create + post the
                         # invoice.  Never raises: a step that fails is
                         # logged and the order stays imported and confirmed.

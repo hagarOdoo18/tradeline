@@ -92,6 +92,8 @@
                             <field name="warehouse_id"/>
                             <field name="default_sale_tax_id"/>
                             <field name="confirmed_order_sync_hours"/>
+                            <field name="order_auto_deliver_invoice"
+                                   widget="boolean_toggle"/>
                         </group>
                         <group string="Token Status">
                             <field name="access_token" readonly="1"
@@ -124,6 +126,32 @@
                             <group>
                                 <field name="export_order"
                                        widget="boolean_toggle"/>
+                            </group>
+                        </page>
+                        <page string="Notifications" name="notifications">
+                            <group>
+                                <group string="New Order Notification">
+                                    <field name="order_notify_enabled"
+                                           widget="boolean_toggle"/>
+                                    <field name="order_notify_inapp"
+                                           widget="boolean_toggle"
+                                           invisible="not order_notify_enabled"/>
+                                    <field name="order_notify_email"
+                                           widget="boolean_toggle"
+                                           invisible="not order_notify_enabled"/>
+                                    <field name="order_notify_branch_user"
+                                           widget="boolean_toggle"
+                                           invisible="not order_notify_enabled"/>
+                                    <field name="order_notify_mobile_push"
+                                           widget="boolean_toggle"
+                                           invisible="not order_notify_enabled or not order_notify_inapp"/>
+                                </group>
+                                <group string="Recipients">
+                                    <field name="order_notify_extra_user_ids"
+                                           widget="many2many_tags"
+                                           invisible="not order_notify_enabled"
+                                           options="{'no_create': True}"/>
+                                </group>
                             </group>
                         </page>
                         <page string="Webhooks">
