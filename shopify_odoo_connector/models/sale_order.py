@@ -156,9 +156,12 @@ class SaleOrder(models.Model):
     def _shopify_notify_branch_in_app(self, user, branch):
         """Odoo inbox notification + live pop-up for the branch user."""
         self.ensure_one()
+        order_ref = self.name
+        if self.reference_number:
+            order_ref = '%s / %s' % (self.name, self.reference_number)
         title = 'New Shopify order %s' % (self.reference_number or self.name)
         text = '%s - %s - %s %s (branch %s)' % (
-            self.name, self.partner_id.name or '',
+            order_ref, self.partner_id.name or '',
             self.amount_total, self.currency_id.symbol or '',
             branch.name or '-')
         try:
