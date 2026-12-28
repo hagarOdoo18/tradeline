@@ -104,9 +104,10 @@ class Business extends Component {
         this.productGroups = {family:"Family", category:"Category", rep:"Sales rep", industry:"Industry", branch:"Branch"};
         this.panelKeys = ["rep", "industry"];
         this.panelNames = dimensions;
-        this.metrics = {net: "Net sales", breadth: "Industries reached", accounts: "Accounts",
-            count: "Invoices", units: "Net quantity", credits: "Credits", last: "Last sale", label: "Name", share: "Market share"};
-        this.s = useState({...periodState(this.today), opportunities: false, member: 0, start: "2025-01-01", end: this.today, busy: true, failure: false, input: "", f: defaults(),
+        this.metrics = {net: "Untaxed Amount", units: "Product Quantity", lines: "Count",
+            breadth: "Industries reached", accounts: "Accounts", count: "Invoices",
+            credits: "Credits", last: "Last sale", label: "Name", share: "Market share"};
+        this.s = useState({...periodState(this.today), opportunities: false, member: 0, busy: true, failure: false, input: "", f: defaults(),
             trendZoom: null, trendSeries: "both", trendDrag: null,
             editor: "", choices: [], selection: "", saving: false,
             history: [], stacked: true, sorts: {rep: "breadth", industry: "net"}, limits: {rep: 8, industry: 8},
@@ -179,7 +180,7 @@ class Business extends Component {
         const amount = this.cached.total.net;
         const share = grouped
             ? "Each product and each " + this.productGroups[f.groupBy].toLowerCase() + " subtotal uses the same denominator. Products contribute to their subtotal, so count only one level."
-            : "Each " + subject.toLowerCase() + " contributes its own net sales.";
+            : "Each " + subject.toLowerCase() + " contributes its own Untaxed Amount.";
         const columns = [];
         const add = (label, text, css = "", sort = "") => columns.push({label, text, css, sort});
         add("#", "");
@@ -195,19 +196,18 @@ class Business extends Component {
             category: "Product category recorded on the matching lines.",
             branch: "Branch on the document, or the source team for an archived invoice.",
         })[dim]);
-        add(summary ? "Net sales" : "Net sales · " + unit,
-            "Sales before tax, less credits, for matching invoice lines. Device lines must have ABM as their vendor.", "numeric", summary ? "" : "net");
-        add("Market share", share + " Divide row net sales by " + this.money(amount) + " " + unit +
+        add(this.metrics.net, "Amount before tax in " + unit + " for matching ABM lines, less credits.", "numeric", summary ? "" : "net");
+        add("Market share", share + " Divide the row’s Untaxed Amount by " + this.money(amount) + " " + unit +
             ", the total across all pages after dates, filters and search. Credits can make shares negative. A dash means the total is zero or negative.", "numeric");
         if (this.comparing && !inv) {
-            add("Prior sales · " + unit, "Net sales for the same row and filters from " + this.priorDates.join(" to ") +
+            add("Prior Untaxed Amount", "Untaxed Amount for the same row and filters from " + this.priorDates.join(" to ") +
                 ". Days and months align by position in each period. Rows with no match show zero.", "numeric");
-            add("Change", "Current net sales minus prior net sales, divided by prior net sales. A dash means prior sales were zero or negative.", "numeric");
+            add("Change", "Change in Untaxed Amount divided by the prior amount. A dash means the prior amount was zero or negative.", "numeric");
         }
         const accounts = () => add(summary ? "Companies" : "Accounts", "Distinct companies contributing invoices or credits. Records grouped under a shared tax ID count once.", "numeric");
         const reach = () => add("Industries", "Distinct classified industries reached on invoices, including suggestions. Credits and unclassified companies do not add reach.");
-        const leader = () => add("Leading rep", "The rep with the most net sales for this row after filters. Unassigned sales can lead.");
-        const family = () => add("Top family", "The product family with the highest net sales for this row after credits.");
+        const leader = () => add("Leading rep", "The rep with the highest Untaxed Amount for this row after filters. Unassigned sales can lead.");
+        const family = () => add("Top family", "The product family with the highest Untaxed Amount for this row after credits.");
         const docs = () => add("Invoices / credits", "Number of distinct invoices and credit notes. Each document counts once per row, even when several lines match.", "numeric");
         const industry = () => add("TradeLine classification", "Industry used for dashboard rankings. A classification can come from a review, a suggestion or a recognized Odoo tag. Correct TradeLine updates this classification only.", "companyClass");
         if (summary) {
@@ -219,7 +219,8 @@ class Business extends Component {
             industry();
             add("Odoo tags", "Active contact tags across linked billing records. Exclude suppliers removes the whole account if any member carries a supplier or reseller tag, including a child tag.", "companyTags");
         }
-        add("Net qty", "Units sold less units credited on matching lines. Quantities use invoice units and can include accessories and services.", "numeric", summary ? "" : "units");
+        add(this.metrics.units, "Quantity sold less credits in the product’s unit of measure. The 2025 archive uses invoice units.", "numeric", summary ? "" : "units");
+        add(this.metrics.lines, "Number of matching invoice and credit lines. One document can contribute several lines.", "numeric", summary ? "" : "lines");
         if (summary) docs();
         add(inv ? "Date" : "Last sale", inv ? "Date of this invoice or credit." : "Latest matching invoice date. Credits do not move this date. A dash means only credits matched.", "numeric", summary ? "" : "last");
         if (summary) return columns;
@@ -234,7 +235,7 @@ class Business extends Component {
         }
         if (inv) add("Company / rep", "Billing account and the sales rep attributed to this document, with the source of that attribution.");
         if (!grouped) {
-            if (dim === "product") add("Net / unit", "Net sales divided by net quantity. Shown only when quantity is positive.", "numeric");
+            if (dim === "product") add("Untaxed Amount / unit", "Untaxed Amount divided by Product Quantity. Shown only when quantity is positive.", "numeric");
             if (!inv) docs();
             if (!inv && !co) accounts();
             if (dim === "rep" && !exploring) reach();
@@ -290,7 +291,9 @@ class Business extends Component {
                 start: previous.dates[0], end: previous.dates[1]});
             if (Date.now() - previous.loaded < (previous.data.asOf ? 900000 : 300000)) {
                 try {
-                    if (await this.orm.call("tradeline.business.dashboard", "can_resume", [previous.data.scope, previous.data.mappingRevision || 0])) {
+                    const signatures = [previous.data.reportSignature, previous.prior?.reportSignature].filter(Boolean);
+                    if (await this.orm.call("tradeline.business.dashboard", "can_resume",
+                        [previous.data.scope, previous.data.mappingRevision || 0, signatures])) {
                         this.applyData(previous.data, previous.dates, previous.loaded, previous.prior, previous.priorDates);
                         if (route?.id === previous.trailId || (!route && previous.trail.length)) {
                             this.trail = previous.trail;
@@ -343,7 +346,7 @@ class Business extends Component {
         this.dates = dates;
         this.loaded = loaded;
         this.asOf = luxon.DateTime.fromMillis(loaded).toFormat("HH:mm");
-        this.format = new Intl.NumberFormat("en-US", {maximumFractionDigits: data.digits});
+        this.format = new Intl.NumberFormat("en-US", {minimumFractionDigits:2, maximumFractionDigits:2});
         this.s.revision++;
     }
 
@@ -351,11 +354,11 @@ class Business extends Component {
         return Boolean(this.prior && !this.prior.incomplete && !this.data.incomplete);
     }
 
-    comparisonText(current, prior) {
+    comparisonText(current, prior, count = false) {
         const diff = current - prior;
         const sign = diff > 0 ? "+" : "";
         const percent = prior > 0 ? sign + (100 * diff / prior).toFixed(1) + "% · " : "";
-        return percent + sign + this.money(diff) + " vs prior";
+        return percent + sign + (count ? this.whole(diff) : this.money(diff)) + " vs prior";
     }
 
     search(ev) {
@@ -603,8 +606,8 @@ class Business extends Component {
         const steps = [
             [".periodBar > .dateFields", "Choose your dates", "Edit From and To and select Apply. For a quick range, choose a calendar or Apple fiscal year and a quarter."],
             [".supplierFilter", "Check who counts", "Exclude suppliers removes accounts tagged as suppliers or resellers, including billing records with a shared tax ID. A retail or technology tag alone keeps the account visible."],
-            [".comparisonOptions", "Compare two periods", "Choose Last year, Previous period or Custom dates. Once loaded, open Side by side. Choose sales or units, isolate changes or rows in one period, then select a name to see its invoices and credits."],
-            [".metrics", "Read the totals", "Net sales exclude tax and include credits. Device sales require ABM. Each market share uses the net sales total after your filters."],
+            [".comparisonOptions", "Compare two periods", "Choose Last year, Previous period or Custom dates. Open Side by side to compare Untaxed Amount, Product Quantity and Count. Select a name to see its invoices and credits."],
+            [".metrics", "Read the totals", "Vendor = ABM and Customer Type = Company apply to every line. Credits reduce Untaxed Amount and Product Quantity. Count includes both invoice and credit lines."],
             [".graphs", "Explore a change", "Select a date on the line to inspect invoices, a slice to explore a product family or an industry to see its companies."],
             [".board", "Check a company", "Open Companies to compare TradeLine classification with Odoo tags. Expand the company to see which billing record supplied a tag."],
             [".filters", "Find the right rows", "Use search and filters to narrow the report. In Products, group by family for subtotals. Use the question marks for definitions."],
@@ -769,12 +772,13 @@ class Business extends Component {
 
     splitEntry(key, label, now, then) {
         const delta = ((now?.cents || 0) - (then?.cents || 0)) / (10 ** this.data.digits);
-        const units = Math.round(((now?.units || 0) - (then?.units || 0)) * 1000) / 1000;
-        const value = this.split.measure === "units" ? units : delta;
+        const units = (now?.units || 0) - (then?.units || 0);
+        const lines = (now?.lines || 0) - (then?.lines || 0);
+        const value = {net:delta, units, lines}[this.split.measure];
         const prior = then?.[this.split.measure];
         const percent = prior > 0 ? value / prior * 100 : null;
         const status = !then ? "current" : !now ? "prior" : value > 0 ? "up" : value < 0 ? "down" : "same";
-        return {key, label, now, then, delta, units, value, percent, status};
+        return {key, label, now, then, delta, units, lines, value, percent, status};
     }
 
     get sideBySide() {
@@ -814,9 +818,10 @@ class Business extends Component {
         rows.sort((a, b) => score(b) - score(a) || a.label.localeCompare(b.label));
         const sum = side => {
             const cents = rows.reduce((n,r) => n + (r[side]?.cents || 0), 0);
-            const units = Math.round(rows.reduce((n,r) => n + (r[side]?.units || 0), 0) * 1000) / 1000;
+            const units = rows.reduce((n,r) => n + (r[side]?.units || 0), 0);
+            const lines = rows.reduce((n,r) => n + (r[side]?.lines || 0), 0);
             const base = this.splitTotal[side].cents;
-            return {cents, units, net:cents / (10 ** this.data.digits), share:base > 0 ? cents / base * 100 : null};
+            return {cents, units, lines, net:cents / (10 ** this.data.digits), share:base > 0 ? cents / base * 100 : null};
         };
         const total = needle || status !== "all" ?
             this.splitEntry("", "Matching total", sum("now"), sum("then")) : this.splitTotal;
@@ -858,13 +863,16 @@ class Business extends Component {
     exportSplit() {
         const view = this.sideBySide;
         const currency = this.data.currency;
-        const records = [[dimensions[this.split.by], "Prior label", "Period presence", "Current " + currency,
-            "Prior " + currency, "Change " + currency, "Current units", "Prior units", "Unit change",
+        const records = [[dimensions[this.split.by], "Prior label", "Period presence", "Current Untaxed Amount " + currency,
+            "Prior Untaxed Amount " + currency, "Untaxed Amount change " + currency,
+            "Current Product Quantity", "Prior Product Quantity", "Product Quantity change",
+            "Current Count", "Prior Count", "Count change",
             "Current sales share (%)", "Prior sales share (%)", "Current from", "Current to",
             "Prior from", "Prior to", "Inclusion rules"]];
         for (const r of view.matches) {
             records.push([r.label,r.then?.label,!r.now ? "Prior only" : !r.then ? "Current only" : "Both",
-                r.now?.net,r.then?.net,r.delta,r.now?.units,r.then?.units,r.units,r.now?.share,r.then?.share,
+                r.now?.net,r.then?.net,r.delta,r.now?.units,r.then?.units,r.units,
+                r.now?.lines,r.then?.lines,r.lines,r.now?.share,r.then?.share,
                 ...this.dates,...this.priorDates,this.scopeLabel()]);
         }
         this.saveCsv(records, "comparison-" + this.split.by);
@@ -1480,6 +1488,10 @@ class Business extends Component {
         return this.format.format(n);
     }
 
+    whole(n) {
+        return n.toLocaleString("en-US");
+    }
+
     async excel() {
         const s = this.s;
         if (s.exporting) return;
@@ -1500,7 +1512,7 @@ class Business extends Component {
                 ...["family", "industry"].filter(dim => f.legend[dim]).map(dim =>
                     this.panelNames[dim] + (f.legend[dim].include ? " included " : " excluded ") + f.legend[dim].keys.join(", ")),
                 f.groupBy && "Grouped by " + this.productGroups[f.groupBy],
-                this.comparing && "Prior sales " + this.priorDates.join(" to "),
+                this.comparing && "Prior Untaxed Amount " + this.priorDates.join(" to "),
                 f.source, f.flag, f.query, f.differences ? "Reconciliation differences" : "",
                 ...this.pins.map(p => dimensions[p.key] + " / " + p.label)].filter(Boolean).join(" · ");
             const payload = {
@@ -1536,18 +1548,18 @@ class Business extends Component {
 
     exportRows() {
         const dim = this.s.f.dimension;
-        const records = [["Rank", dimensions[dim], "Net " + this.data.currency, "Invoices",
-            "Credits", "Net quantity", "Accounts", "Industries", "Leading family", "Latest purchase",
+        const records = [["Rank", dimensions[dim], "Untaxed Amount", "Currency", "Product Quantity", "Count",
+            "Invoices", "Credits", "Accounts", "Industries", "Leading family", "Latest purchase",
             "Odoo industry (tags)", "Suggested industry", "Status", "Customer ID",
-            "Invoice source", "Invoice ID", "Leading rep by net sales", "Start", "End", "Tradeline industry", "Classified by", "Tag comparison", "Public source", "Confidence", "Evidence", "Odoo tags",
-            "Market share (%)", "Group", "Group net sales", "Inclusion rules"]];
-        if (this.comparing && dim !== "invoice") records[0].push("Prior sales", "Change (%)", "Prior start", "Prior end");
+            "Invoice source", "Invoice ID", "Leading rep by Untaxed Amount", "Start", "End", "Tradeline industry", "Classified by", "Tag comparison", "Public source", "Confidence", "Evidence", "Odoo tags",
+            "Market share (%)", "Group", "Group Untaxed Amount", "Inclusion rules"]];
+        if (this.comparing && dim !== "invoice") records[0].push("Prior Untaxed Amount", "Change (%)", "Prior start", "Prior end");
         if (dim === "invoice") records[0].push("Rep source", "Unverified archive salesperson");
-        if (dim === "product") records[0].push("SKU", "Categories", "Net sales per net unit");
+        if (dim === "product") records[0].push("SKU", "Categories", "Untaxed Amount per unit");
         for (const r of this.report.rows) {
             const c = ["company", "invoice"].includes(dim) ? r.customer : null;
             const doc = dim === "invoice" ? r.doc : null;
-            records.push([r.rank, r.label, r.net, r.count, r.credits, r.units, r.accounts, r.breadth,
+            records.push([r.rank, r.label, r.net, this.data.currency, r.units, r.lines, r.count, r.credits, r.accounts, r.breadth,
                 r.top, r.last, c?.saved, c?.hints, c?.status,
                 c && r.doc.customer, doc?.source, doc?.id, doc?.keys.rep || r.leadingRep, ...this.dates, c?.industry, c?.origin, c?.comparison, c?.reference, c?.confidence, c?.evidence, c?.tags?.join(" | "),
                 r.share, r.groupKey, r.group?.net, this.scopeLabel()]);

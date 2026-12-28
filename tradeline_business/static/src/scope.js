@@ -127,9 +127,12 @@ export const scopeControls = {
         this.changed();
     },
 
-    scopeLabel() {
+    reportFilters: "Vendor = ABM · Customer Type = Company",
+
+    scopeLabel(includeFilters = true) {
         const count = Object.keys(this.rules).length;
-        return (this.s.f.excludeSuppliers ? "Suppliers excluded by default" : "Suppliers included by default") +
+        return (includeFilters ? this.reportFilters + " · " : "") +
+            (this.s.f.excludeSuppliers ? "Suppliers excluded by default" : "Suppliers included by default") +
             (count ? " · " + count + " manual decisions" : "");
     },
 

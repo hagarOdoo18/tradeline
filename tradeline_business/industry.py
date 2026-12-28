@@ -193,21 +193,7 @@ for brand, (category, url) in REFERENCES.items():
 BRAND = pattern(BRANDS)
 SPECIFIC = pattern(RULES)
 GENERAL = pattern(BROAD)
-LEGAL_TERMS, LEGAL_RE = pattern({"company": LEGAL})
-# Most retail names have no possible starting word. Skip the large regexes for them.
-STARTS = frozenset(term.split()[0] for words in (LEGAL_TERMS, BRAND[0], SPECIFIC[0], GENERAL[0])
-                   for term in words)
-
-
-def has_signal(name, alias):
-    for raw in (name, alias):
-        if raw:
-            text = normalize(raw)
-            if STARTS.isdisjoint(text.split()):
-                continue
-            if LEGAL_RE.search(text) or BRAND[1].search(text) or SPECIFIC[1].search(text) or GENERAL[1].search(text):
-                return True
-    return False
+_, LEGAL_RE = pattern({"company": LEGAL})
 
 
 SECTORS = sorted(set(RULES) | set(BROAD) | set(BRANDS) | {entry[0] for entry in ACCOUNT_RESEARCH.values()})
@@ -361,12 +347,3 @@ def apply_tags(c, resolve=tag_sector):
 
 def supplier_tag(name):
     return bool(re.search(r"\b(?:suppliers?|resellers?|مورد|موردين|الموردين|الموردون)\b", normalize(name)))
-
-
-def business_tag(name):
-    return bool(supplier_tag(name) or re.search(r"\b(?:b2b|smb|corporate|business|enterprise)\b", normalize(name)))
-
-
-def researched(key, name):
-    digest = sha256((key + "\0" + normalize(name)).encode()).hexdigest()
-    return digest in ACCOUNT_RESEARCH or digest in REVIEW_NOTES or digest in IDENTITY_NEEDED

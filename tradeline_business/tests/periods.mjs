@@ -8,9 +8,9 @@ const lib = process.env.ODOO_ROOT + "/addons/web/static/lib/luxon/luxon.js";
 globalThis.luxon = vm.runInNewContext(fs.readFileSync(lib, "utf8") + "\nluxon");
 
 function dashboard(today) {
+    const s = periodState(today);
     return {
-        ...periodControls, today, dates: ["2025-01-01", today],
-        s: {...periodState(today), start: "2025-01-01", end: today},
+        ...periodControls, today, dates: [s.start, s.end], s,
         refresh(opening) {
             this.opening = opening;
             this.dates = [this.s.start, this.s.end];
@@ -44,7 +44,13 @@ for (const calendar of ["apple", "calendar"]) {
 }
 
 const app = dashboard("2026-12-19");
+assert.deepEqual(app.dates, ["2026-01-01", "2026-12-19"]);
+assert.equal(app.s.quarter, 0);
+assert.equal(app.periodOptions().fiscal, true);
+assert.equal(app.periodOptions().quarters[0].label, "Year to date");
 app.chooseComparison("year");
+assert.deepEqual(app.priorDates, ["2025-01-01", "2025-12-19"]);
+app.pickRange("all");
 assert.equal(app.periodOptions().valid, false); // archive boundary
 app.pickFiscal("calendar", 2026, 0);
 assert.deepEqual(app.dates, ["2026-01-01", "2026-12-19"]);
@@ -93,7 +99,17 @@ app.pickRange("all");
 assert.equal(app.opening, true);
 assert.equal(app.priorDates, null);
 assert.deepEqual(app.dates, ["2025-01-01", "2026-12-19"]);
+app.pickRange("live");
+assert.deepEqual(app.dates, ["2026-01-01", "2026-12-19"]);
+assert.equal(app.s.quarter, 0);
+assert.equal(app.s.calendar, "calendar");
 const leap = dashboard("2028-02-29");
+assert.deepEqual(leap.dates, ["2026-01-01", "2028-02-29"]);
+assert.equal(leap.s.quarter, "live");
+assert.equal(leap.periodOptions().fiscal, false);
+leap.pickRange("all");
+leap.pickRange("live");
+assert.deepEqual(leap.dates, ["2026-01-01", "2028-02-29"]);
 leap.pickFiscal("calendar", 2028, 1);
 leap.chooseComparison("year");
 assert.deepEqual(leap.priorDates, ["2027-01-01", "2027-02-28"]);

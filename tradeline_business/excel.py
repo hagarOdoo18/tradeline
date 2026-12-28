@@ -9,25 +9,25 @@ from odoo import http
 from odoo.http import content_disposition, request
 
 
-PERFORMANCE = ["Market share", "Prior sales", "Change"]
-RANK = ["Rank", "Name", "Net sales", "Invoices", "Credits", "Net qty", "Accounts",
+PERFORMANCE = ["Market share", "Prior Untaxed Amount", "Change"]
+RANK = ["Rank", "Name", "Untaxed Amount", "Invoices", "Credits", "Product Quantity", "Accounts",
         "Industries", "Top family", "Last sale", "Leading rep"] + PERFORMANCE
 TABLES = {
-    "ranking": ("Rankings", RANK + ["Net iPhones", "iPhone orders", "Group", "Group net sales"]),
-    "customers": ("Companies", ["Company", "Industry", "Net sales", "Leading rep", "Next step",
+    "ranking": ("Rankings", RANK + ["Net iPhones", "iPhone orders", "Group", "Group Untaxed Amount"]),
+    "customers": ("Companies", ["Company", "Industry", "Untaxed Amount", "Leading rep", "Next step",
                                 "Net iPhones", "iPhone orders", "Last iPhone", "Purchases",
                                 "Odoo industry (tags)", "Suggested industry", "Status",
                                 "Evidence", "Customer ID", "Reviewed by", "Reviewed at (UTC)",
                                 "Previous industry", "Verified industry", "Classified by", "Comparison",
                                 "Public source", "Confidence", "Odoo tags"] + PERFORMANCE),
     "reps": ("Sales reps", RANK),
-    "months": ("Months", ["Month", "Net sales"]),
-    "sectors": ("Industries", ["Industry", "Net sales"]),
-    "families": ("Families", ["Product family", "Net sales"]),
-    "mix": ("Product mix", ["Positive families", "Net sales"]),
+    "months": ("Months", ["Month", "Untaxed Amount"]),
+    "sectors": ("Industries", ["Industry", "Untaxed Amount"]),
+    "families": ("Families", ["Product family", "Untaxed Amount"]),
+    "mix": ("Product mix", ["Positive families", "Untaxed Amount"]),
     "lines": ("Invoice lines", ["Date", "Document", "Source", "Type", "Company", "Industry",
                                 "Sales rep", "Branch", "Product", "SKU", "Family", "Raw family",
-                                "Category", "Basis", "Net qty", "Net sales", "Document ID",
+                                "Category", "Basis", "Product Quantity", "Untaxed Amount", "Document ID",
                                 "Line ID", "Customer ID"]),
 }
 GREEN = "#007C48"
@@ -57,8 +57,8 @@ def workbook(data):
     book = xlsxwriter.Workbook(buffer, {"strings_to_formulas": False, "strings_to_urls": False,
                                         "constant_memory": len(data["lines"]) > 30000})
     digits = max(0, min(int(data["digits"]), 6))
-    number = "#,##0" + ("." + "0" * digits if digits else "")
-    number += ";[Red](" + number + ");0"
+    # Match Invoice Analysis visually but retain full precision for the variance.
+    number = "#,##0.00;[Red](#,##0.00);0.00"
     title = book.add_format(dict(bold=True, font_size=17, font_color=INK, bottom=2, bottom_color=GREEN))
     sub = book.add_format(dict(font_color="#51635D", font_size=10))
     heading = book.add_format(dict(bg_color=INK, font_color="white", bold=True, valign="vcenter"))
@@ -68,7 +68,7 @@ def workbook(data):
            for fmt in (number, "#,##0")]
     styles = [{kind: book.add_format(dict(bg_color=color, font_color=INK, num_format=fmt,
                                           valign="vcenter"))
-               for kind, fmt in (("money", number), ("plain", "General"), ("qty", "#,##0.###"),
+               for kind, fmt in (("money", number), ("plain", "General"), ("qty", number),
                                 ("percent", "0.0%;[Red](0.0%);0.0%"))}
               for color in ("#FFFFFF", "#F1F6F4")]
     context = f"{data['company']}   /   {data['period']}   /   {data['currency']} before tax"
@@ -91,7 +91,7 @@ def workbook(data):
     main.set_column(1, 7, 22)
     main.write_string(3, 1, data["scope"], sub)
     main.set_row(5, 23)
-    main.write_row(5, 1, ["Net sales", "Companies", "Invoices", "Credits", "iPhone to Mac",
+    main.write_row(5, 1, ["Untaxed Amount", "Companies", "Invoices", "Credits", "iPhone to Mac",
                          "Needs review", "Line variance"], heading)
     main.set_row(6, 28)
     for i, value in enumerate(data["metrics"]):
@@ -99,6 +99,12 @@ def workbook(data):
     last_line = len(data["lines"]) + 5
     main.write_formula(6, 7, f"=ROUND(B7-SUM('Invoice lines'!Q6:Q{last_line}),{digits})", big[0],
                        round(data["metrics"][0] - sum(r[15] for r in data["lines"]), digits))
+    main.write(8, 1, "Product Quantity", heading)
+    main.write_formula(8, 2, f"=SUM('Invoice lines'!P6:P{last_line})", big[0],
+                       sum(r[14] or 0 for r in data["lines"]))
+    main.write(8, 3, "Count", heading)
+    main.write_formula(8, 4, f"=COUNT('Invoice lines'!S6:S{last_line})", big[1], len(data["lines"]))
+    main.set_row(8, 24)
     main.set_row(7, 32)
     main.merge_range(7, 1, 7, 7, data["notes"] or
                      "Line variance should be zero. Sales follow the selected filters. Buying patterns use the full loaded period.", alert)
@@ -106,7 +112,7 @@ def workbook(data):
     daily = bool(data["months"] and len(str(data["months"][0][0])) == 10)
     tables = dict(TABLES)
     if daily:
-        tables["months"] = ("Days", ["Date", "Net sales"])
+        tables["months"] = ("Days", ["Date", "Untaxed Amount"])
     for key, (name, headers) in tables.items():
         rows = data[key]
         if len(rows) > 1048571:
@@ -125,10 +131,10 @@ def workbook(data):
         for col, label in enumerate(headers, 1):
             width = max([len(label) + 6, 16] + [len(str(r[col-1])) + 3 for r in rows[:300] if col <= len(r)])
             ws.set_column(col, col, min(width, 54))
-        kinds = ["money" if h in ("Net sales", "Prior sales", "Group net sales") else
-                 "percent" if h in ("Market share", "Change") else "qty" if h == "Net qty" else "plain"
+        kinds = ["money" if h in ("Untaxed Amount", "Prior Untaxed Amount", "Group Untaxed Amount") else
+                 "percent" if h in ("Market share", "Change") else "qty" if h == "Product Quantity" else "plain"
                  for h in headers]
-        sales_col = headers.index("Net sales")
+        sales_col = headers.index("Untaxed Amount")
         total = data["metrics"][0]
         for index, row in enumerate(rows, 5):
             ws.set_row(index, 19)
@@ -147,7 +153,7 @@ def workbook(data):
                     ws.conditional_format(5, status_col, 4 + len(rows), status_col, {
                         "type": "cell", "criteria": "==", "value": f'"{status}"', "format": amber,
                     })
-            col = headers.index("Net sales") + 1
+            col = headers.index("Untaxed Amount") + 1
             if key != "lines":
                 ws.conditional_format(5, col, 4 + len(rows), col,
                                       {"type": "data_bar", "bar_color": "#94DEB7"})
@@ -160,7 +166,7 @@ def workbook(data):
             return
         graph = book.add_chart({"type": kind})
         options = {"categories": [name, 5, 1, count + 4, 1],
-                   "values": [name, 5, 2, count + 4, 2], "name": "Net sales"}
+                   "values": [name, 5, 2, count + 4, 2], "name": "Untaxed Amount"}
         if kind == "line":
             options.update(line={"color": GREEN, "width": 2.5},
                            marker={"type": "circle", "size": 4, "fill": {"color": GREEN}})
@@ -178,10 +184,10 @@ def workbook(data):
         graph.set_size({"width": 530, "height": 274})
         main.insert_chart(cell, graph, {"x_offset": 74 if cell.startswith("E") else 0})
 
-    chart("months", "line", "Daily net sales" if daily else "Monthly net sales", "B10")
+    chart("months", "line", "Daily Untaxed Amount" if daily else "Monthly Untaxed Amount", "B10")
     chart("mix", "pie", "Product mix · positive family sales", "E10")
-    chart("sectors", "bar", "Top industries by net sales", "B25", 8)
-    chart("families", "bar", "Top families by net sales", "E25", 8)
+    chart("sectors", "bar", "Top industries by Untaxed Amount", "B25", 8)
+    chart("families", "bar", "Top families by Untaxed Amount", "E25", 8)
     main.print_area("B2:H40")
     main.fit_to_pages(1, 1)
     book.close()

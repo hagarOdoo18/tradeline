@@ -74,7 +74,8 @@
 @media(max-width:760px) {
   .tlb .splitWindow[open] {height:96dvh}
   .tlb .splitWindow .splitTools {grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
-  .tlb .splitTools input {grid-column:auto;padding:8px;font-size:13px}
+  .tlb .splitMeasure,.tlb .splitTools input {grid-column:1/-1}
+  .tlb .splitTools input {padding:8px;font-size:13px}
   .tlb .splitMeasure button,.tlb .splitFilters button {font-size:12px;padding:6px 3px}
   .tlb .splitMeasure button {flex:1 1 auto}
   .tlb .splitFilters {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px}

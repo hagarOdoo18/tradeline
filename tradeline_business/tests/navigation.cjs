@@ -4,6 +4,7 @@ const fs=require("fs"), {JSDOM}=require("jsdom"),assert=require("node:assert/str
 const {window:w}=new JSDOM("",{pretendToBeVisual:true,runScripts:"outside-only",url:"https://example.org/odoo/action-1"});
 const read=f=>fs.readFileSync(f,"utf8");
 for(const lib of ["owl/owl","luxon/luxon"])w.eval(read(process.env.ODOO_ROOT+"/addons/web/static/lib/"+lib+".js"));
+w.luxon.Settings.now=()=>Date.parse("2026-12-29T12:00:00Z");
 const path=__dirname+"/../static/src/";
 w.HTMLElement.prototype.scrollTo=w.HTMLElement.prototype.scrollIntoView=()=>{};
 w.HTMLDialogElement.prototype.showModal??=function(){this.open=true};
@@ -18,6 +19,29 @@ const click=async s=>{find(s).dispatchEvent(new w.MouseEvent("click",{bubbles:tr
 (async()=>{
 const app=new w.owl.App(w.B,{templates:read(path+"business.xml")});
 const vm=await app.mount(w.document.body);await settle();
+assert.equal(vm.dates.join(),"2026-01-01,2026-12-29");
+assert.equal(find('.periods button[aria-pressed="true"]').textContent,"Year to date");
+assert.match(find(".sub").textContent,/Vendor = ABM · Customer Type = Company/);
+const measureValues=()=>Array.from(w.document.querySelectorAll(".metrics strong"),x=>x.textContent).slice(0,3);
+assert.deepEqual(measureValues(),["5.00","1.00","1"]);
+const precision=structuredClone(w.data);
+precision.digits=3;
+precision.docs[0].items.push({line:5,family:"Mac",product:"Mini",net:1.235,qty:2.12345});
+vm.applyData(precision,vm.dates,Date.now());await settle();
+assert.deepEqual(measureValues(),["6.24","3.12","2"]);
+for(const [i,label] of ["Untaxed Amount","Product Quantity","Count"].entries()) {
+    assert.ok(find(".metrics button:nth-child("+(i+1)+")").textContent.includes(label));
+    assert.equal(find('.resultTable td[data-label="'+label+'"]').textContent,measureValues()[i]);
+}
+const captureCsv=vm.saveCsv;
+let reportExport;
+vm.saveCsv=records=>{reportExport=records};
+vm.exportRows();
+vm.saveCsv=captureCsv;
+assert.deepEqual([...reportExport[0].slice(2,8)],["Untaxed Amount","Currency","Product Quantity","Count","Invoices","Credits"]);
+assert.deepEqual([...reportExport[1].slice(2,8)],[6.235,"EGP",3.12345,2,1,0]);
+assert.match(reportExport[1].at(-1),/Vendor = ABM · Customer Type = Company/);
+console.log("Invoice Analysis defaults, labels, count, precision and CSV passed");
 // A reseller tag on another billing record affects the whole tax identity.
 const current=structuredClone(w.data);
 const school={...current.customers.a,partner:41,tags:["Schools"],supplier:false};
@@ -73,6 +97,7 @@ vm.applyData(many,vm.dates,Date.now(),structuredClone(many),vm.dates);await sett
 assert.equal(vm.report.total.net,28);
 await click('.mix input[aria-label="Include Remaining families"]');
 assert.equal(vm.report.total.net,25);
+assert.deepEqual(measureValues(),["25.00","5.00","5"]);
 assert.equal(vm.baseline.total.net,25);
 const familyOptions='.legendOptions[data-dimension="family"]';
 await click(familyOptions+' summary');
@@ -193,7 +218,7 @@ await click(".steps button");
 console.log("Sales rep to industry, customer, product, invoice and reset passed.");
 vm.s.start="2026-02-01";vm.s.end="2026-02-28";
 await vm.refresh();await settle();
-assert.equal(find(".graphs h2").textContent,"Daily sales");
+assert.equal(find(".graphs h2").textContent,"Daily Untaxed Amount");
 assert.equal(w.document.querySelectorAll(".trend g").length,28);
 assert.equal(w.document.querySelectorAll('.trend g[tabindex="0"]').length,1);
 await click('.trendTools [aria-label="Zoom in"]');
@@ -305,16 +330,16 @@ await click(".splitOpen");
 assert.ok(find(".splitWindow").open);
 const splitRows=()=>[...w.document.querySelectorAll(".splitRow:not(.splitDates,.splitTotal)")];
 const splitAmounts=row=>[...row.querySelectorAll("div>b")].map(b=>b.textContent);
-assert.deepEqual(splitAmounts(find(".splitTotal")),["12","8","+4"]);
+assert.deepEqual(splitAmounts(find(".splitTotal")),["12.00","8.00","+4.00"]);
 assert.equal(splitRows().length,2);
 assert.match(splitRows()[0].textContent,/Mac\s*Current only/);
 assert.match(splitRows()[1].textContent,/iPad\s*Prior only/);
 const search=find(".splitTools input");
 search.value="IPAD";search.dispatchEvent(new w.Event("input",{bubbles:true}));await settle();
 assert.equal(splitRows().length,1);
-assert.deepEqual(splitAmounts(splitRows()[0]),["8","-8"]);
+assert.deepEqual(splitAmounts(splitRows()[0]),["8.00","-8.00"]);
 assert.match(find(".splitTotal").textContent,/Matching total/);
-assert.deepEqual(splitAmounts(find(".splitTotal")),["0","8","-8"]);
+assert.deepEqual(splitAmounts(find(".splitTotal")),["0.00","8.00","-8.00"]);
 await click(".splitDrill");
 assert.equal(w.document.querySelectorAll(".billRow").length,1);
 assert.match(find(".billRow").textContent,/INV1/);
@@ -323,6 +348,9 @@ find(".splitWindow").dispatchEvent(new w.Event("cancel",{cancelable:true}));awai
 assert.equal(find(".splitTools input").value,"IPAD");
 await click(".splitMeasure button:last-child");
 assert.deepEqual(splitAmounts(find(".splitTotal")),["0","1","-1"]);
+assert.equal(find(".splitDates b:last-child").textContent,"Count change");
+await click(".splitMeasure button:nth-child(2)");
+assert.deepEqual(splitAmounts(find(".splitTotal")),["0.00","1.00","-1.00"]);
 await click(".splitFilters button:nth-child(2)");
 assert.equal(splitRows().length,0);
 await click(".splitEmpty button");
@@ -335,11 +363,13 @@ vm.exportSplit();
 vm.saveCsv=originalSaveCsv;
 assert.equal(comparisonExport.length,3);
 assert.deepEqual([...comparisonExport[2].slice(2,9)],["Prior only",undefined,8,-8,undefined,1,-1]);
+assert.deepEqual([...comparisonExport[0].slice(9,12)],["Current Count","Prior Count","Count change"]);
+assert.deepEqual([...comparisonExport[2].slice(9,12)],[undefined,1,-1]);
 const group=find(".splitTools select");
 group.value="company";group.dispatchEvent(new w.Event("change",{bubbles:true}));await settle();
 assert.equal(splitRows().length,1);
 assert.match(splitRows()[0].textContent,/Demo School/);
-assert.deepEqual(splitAmounts(splitRows()[0]),["12","8","+4"]);
+assert.deepEqual(splitAmounts(splitRows()[0]),["12.00","8.00","+4.00"]);
 await click(".splitFilters button:nth-child(4)");
 assert.equal(splitRows().length,1);
 await click(".splitDrill");
@@ -428,6 +458,7 @@ quantity.value="25";quantity.dispatchEvent(new w.Event("input",{bubbles:true}));
 await click(".scopeEdit .primary");
 await click(".scopeFoot .primary");
 assert.equal(vm.report.total.units,25);
+assert.deepEqual(measureValues(),["250.00","25.00","1"]);
 assert.equal(vm.report.total.net,250);
 assert.equal(vm.chart.families[0].value,250);
 assert.equal(vm.currentScope.totals.partial,1);
@@ -459,5 +490,20 @@ vm.tagStep(1);
 assert.equal(batch.tags.length,0);
 assert.equal(batch.chosen.length,2);
 console.log("Contact limits, selection, suggestions and back navigation passed");
+let resumeArgs;
+vm.orm.call=async (model,method,args)=>{
+    if(method==="can_resume") {resumeArgs=args; return true}
+    throw new Error("Unexpected RPC "+method);
+};
+const previous={scope:vm.scope,view:vm.captureView().view,dates:vm.dates,priorDates:vm.dates,loaded:Date.now(),
+    data:{...w.data,scope:[1],mappingRevision:3,reportSignature:["2026-02-01","2026-02-28","current"]},
+    prior:{...w.data,reportSignature:["2026-01-01","2026-01-31","prior"]},trail:[],scroll:0};
+await vm.startReport(previous,null);
+assert.deepEqual(JSON.parse(JSON.stringify(resumeArgs)),[[1],3,[previous.data.reportSignature,previous.prior.reportSignature]]);
+previous.prior=null;
+previous.priorDates=null;
+await vm.startReport(previous,null);
+assert.deepEqual(JSON.parse(JSON.stringify(resumeArgs)),[[1],3,[previous.data.reportSignature]]);
+console.log("Resuming checks the Invoice Analysis signature for each loaded report");
 w.close()
 })().catch(e=>{console.error(e);w.close();process.exitCode=1});
