@@ -2,6 +2,7 @@ from collections import defaultdict
 from datetime import date
 from functools import lru_cache
 from hashlib import sha256
+import json
 import re
 import unicodedata
 
@@ -9,8 +10,8 @@ from odoo import api, fields, models, _
 from odoo.exceptions import ValidationError
 from odoo.osv import expression
 
-from .industry import apply_tags, business_tag, classify, has_signal, researched, supplier_tag, tag_industry, tag_sector
-from .products import family_for, requires_abm
+from .industry import apply_tags, classify, supplier_tag, tag_industry, tag_sector
+from .products import family_for
 
 
 def archive_scope(company):
@@ -136,12 +137,54 @@ class BusinessDashboard(models.AbstractModel):
                 sorted(branches.ids) if branches else []]
 
     @api.model
-    def can_resume(self, scope, revision=None):
+    def can_resume(self, scope, revision=None, signatures=None):
         self._check_reviewer()
         if revision is not None and revision != self._industries().revision:
             return False
-        return scope == self._report_scope() and all(self.env[name].has_access("read") for name in (
-            "account.move", "account.move.line", "legacy.invoice", "legacy.invoice.line", "res.partner"))
+        if scope != self._report_scope() or not all(self.env[name].has_access("read") for name in (
+                "account.invoice.report", "account.move", "account.move.line", "legacy.invoice",
+                "legacy.invoice.line", "res.partner")):
+            return False
+        if signatures:
+            if not isinstance(signatures, list) or len(signatures) > 2:
+                return False
+            for cached in signatures:
+                if not isinstance(cached, list) or len(cached) != 3:
+                    return False
+                start, end = map(fields.Date.to_date, cached[:2])
+                if not start or not end or not date(2026, 1, 1) <= start <= end <= fields.Date.context_today(self):
+                    return False
+                _, current = self._invoice_analysis(start, end)
+                if current != cached:
+                    return False
+        return True
+
+    def _invoice_analysis(self, start, end):
+        """Read the pivot's signed measures and use its move-line IDs as the inclusion list."""
+        # Resolve the exact contact in this database. A name search on the
+        # many2one itself would also include similarly named vendors.
+        vendors = self.env["res.partner"].with_context(active_test=False).search([("name", "=", "ABM")])
+        if len(vendors) > 1:
+            raise ValidationError(_("More than one vendor is named ABM. Check the vendor records."))
+        domain = [
+            ("company_id", "=", self.env.company.id), ("state", "=", "posted"),
+            ("move_type", "in", ["out_invoice", "out_refund"]),
+            ("invoice_date", ">=", start), ("invoice_date", "<=", end),
+            ("move_id.company_type", "=", "company"), ("vendor_id", "in", vendors.ids),
+        ]
+        branches = getattr(self.env.user, "branch_ids", False)
+        if branches:
+            domain.append(("branch_id", "in", branches.ids))
+        # The custom SQL report joins this field without declaring it in
+        # Odoo's _depends. Include vendor changes made in this transaction.
+        self.env["product.product"].flush_model(["vendor_id"])
+        rows = self.env["account.invoice.report"].search_read(
+            domain, ["move_id", "price_subtotal", "quantity", "invoice_date", "move_type",
+                     "partner_id", "product_id", "sales_rep_id", "branch_id"], order="id", load=None)
+        # A valid snapshot must still represent the same lines, dates, amounts,
+        # quantities and attribution when a user opens or returns to the report.
+        digest = sha256(json.dumps(rows, default=str, separators=(",", ":"), sort_keys=True).encode()).hexdigest()
+        return {row["id"]: row for row in rows}, [start.isoformat(), end.isoformat(), digest]
 
     @api.model
     def report(self, start, end):
@@ -157,13 +200,14 @@ class BusinessDashboard(models.AbstractModel):
         branches = getattr(self.env.user, "branch_ids", False)
         customers, docs, notes = {}, [], []
         incomplete = False
+        report_signature = None
         excluded_keys = set()
         if start.year == 2025:
             model = self.env["legacy.invoice"]
             domain = [
                 ("company_id", "=", company.id), ("active", "=", True),
                 ("invoice_type", "in", ["out_invoice", "out_refund"]),
-                ("state", "in", ["open", "paid"]),
+                ("state", "in", ["open", "paid"]), ("source_partner_type", "=", "company"),
                 ("invoice_date", ">=", start), ("invoice_date", "<=", min(end, date(2025, 12, 31))),
             ] + archive_scope(company.name)
             if branches:
@@ -178,7 +222,7 @@ class BusinessDashboard(models.AbstractModel):
             else:
                 excluded, numeric_vendors = self._collect(model, domain, True, customers, docs, excluded_keys, rules.resolve)
                 if numeric_vendors:
-                    notes.append(f"2025 device totals may be understated. {numeric_vendors:,} archived device lines "
+                    notes.append(f"2025 totals may be understated. {numeric_vendors:,} archived lines "
                                  "have numeric vendor codes that could not be verified as ABM.")
                 if excluded:
                     notes.append(f"Excluded {excluded} archive documents outside {currency.name}. "
@@ -187,14 +231,15 @@ class BusinessDashboard(models.AbstractModel):
                     incomplete = True
                     notes.append("No matching archived business invoices in the selected period.")
         if end.year >= 2026:
-            domain = [
-                ("company_id", "=", company.id), ("state", "=", "posted"),
-                ("move_type", "in", ["out_invoice", "out_refund"]),
-                ("invoice_date", ">=", max(start, date(2026, 1, 1))), ("invoice_date", "<=", end),
-            ]
-            if branches:
-                domain.append(("branch_id", "in", branches.ids))
-            self._collect(self.env["account.move"], domain, False, customers, docs, resolve=rules.resolve)
+            analysis, report_signature = self._invoice_analysis(max(start, date(2026, 1, 1)), end)
+            moves = {row["move_id"] for row in analysis.values()}
+            if moves:
+                self._collect(self.env["account.move"], [("id", "in", list(moves))], False, customers, docs,
+                              resolve=rules.resolve, analysis=analysis)
+                included = sum(len(d["items"]) for d in docs if d["source"] == "Odoo")
+                if included != len(analysis):
+                    incomplete = True
+                    notes.append("Some Invoice Analysis lines are unavailable. Check invoice and contact access.")
         if incomplete:
             notes.append("Exclusive purchase patterns are paused because archive coverage is incomplete.")
         active = {doc["customer"] for doc in docs}
@@ -208,7 +253,7 @@ class BusinessDashboard(models.AbstractModel):
         customers = consolidate(customers, docs, rules.resolve)
         self._apply_supplier_directory(customers)
         return dict(scope=self._report_scope(), incomplete=incomplete, customers=customers, docs=docs, notes=notes, company=company.name,
-                    currency=currency.name, digits=currency.decimal_places, mappingRevision=rules.revision,
+                    currency=currency.name, digits=currency.decimal_places, mappingRevision=rules.revision, reportSignature=report_signature,
                     tagGuide=classification_guide(customers, rules.resolve))
 
     def _apply_supplier_directory(self, customers):
@@ -244,22 +289,15 @@ class BusinessDashboard(models.AbstractModel):
                 customers[key].setdefault("supplierLinks", []).append(
                     dict(name=row["name"], partner=row["id"], tags=tags))
 
-    def _collect(self, model, domain, old, customers, docs, excluded_keys=None, resolve=tag_sector):
+    def _collect(self, model, domain, old, customers, docs, excluded_keys=None, resolve=tag_sector, analysis=None):
         excluded = numeric_vendors = 0
-        # Qualify accounts separately in each source. A legacy name or tax number
-        # must not turn a retail invoice into a business sale in a combined range.
-        qualified = set()
         currency = self.env.company.currency_id
         partners = self.env["res.partner"].with_context(active_test=False)
         keys = ["partner_id", "source_partner_name", "source_partner_tax_id",
                 "source_db", "source_partner_id", "currency_id", "source_currency_name"] if old else ["commercial_partner_id"]
-        eligible = lru_cache(maxsize=32768)(has_signal)
-        known = lru_cache(maxsize=32768)(researched)
-        local_research = self.env.company.name.strip().casefold() == "tradeline"
         identity = lru_cache(maxsize=32768)(tax_key)
-        reviews = self.env["tradeline.business.review"].sudo().search([("company_id", "=", self.env.company.id), ("tags_only", "=", False)])
-        reviewed = {f"p{r.partner_id.id}" if r.partner_id else r.archive_key for r in reviews}
-        # Inspect narrow header projections before loading any retail invoice lines.
+        # The source domain determines eligibility. Names, tags, reviews and
+        # tax IDs can classify and group the selected accounts only.
         for rows in batches(model, domain, keys):
             field = keys[0]
             ids = {r[field] for r in rows if r[field]}
@@ -298,7 +336,6 @@ class BusinessDashboard(models.AbstractModel):
                         supplier_ids.add(tag.id)
                         break
                     parent = parent.parent_id
-            signals = {tid for tid, label in labels.items() if business_tag(label)} | supplier_ids
             snapshots = {r["id"]: sorted([[t, labels[t]] for t in r["category_id"] if t in labels])
                          for r in roots if r["category_id"]}
             sectors = {pid: tag_industry((label for _, label in values), resolve) for pid, values in snapshots.items()}
@@ -317,11 +354,6 @@ class BusinessDashboard(models.AbstractModel):
                 key = f"p{pid}" if partner else archive_key(
                     row["source_db"], row["source_partner_id"], row["id"])
                 tax = identity((partner or {}).get("vat")) or identity(row.get("source_partner_tax_id"))
-                if key not in qualified and not (
-                        saved or tax or key in reviewed or any(t in signals for t, _ in tags)
-                        or eligible(name, alias) or (local_research and known(key, name))):
-                    continue
-                qualified.add(key)
                 if key not in customers:
                     customers[key] = dict(
                         name=name, partner=pid, saved=saved,
@@ -337,7 +369,7 @@ class BusinessDashboard(models.AbstractModel):
                     customer["aliases"].add(alias)
                 selected[row["id"]] = key
             if selected:
-                numeric_vendors += self._documents(model.browse(list(selected)), selected, old, docs)
+                numeric_vendors += self._documents(model.browse(list(selected)), selected, old, docs, analysis)
             # Release prefetched fields between batches on large retail ledgers.
             model.browse([r["id"] for r in rows]).invalidate_recordset()
             partners.browse(list(roots_by_id)).invalidate_recordset()
@@ -399,7 +431,7 @@ class BusinessDashboard(models.AbstractModel):
             return "", "", 0, "Conflicting rep records"
         return n, c, i, " + ".join(sorted({row[3] for row in candidates}))
 
-    def _documents(self, records, selected, old, docs):
+    def _documents(self, records, selected, old, docs, analysis):
         currency = self.env.company.currency_id
         lines = defaultdict(list)
         if old:
@@ -413,10 +445,10 @@ class BusinessDashboard(models.AbstractModel):
             "source_sales_rep_code", "source_sales_rep_id", "source_team_name"
         ] if old else ["name", "move_type", "amount_untaxed_signed", "sales_rep_id"] +
             (["branch_id"] if "branch_id" in records._fields else [])))
-        items.fetch(["product_id", "quantity", "name"] + ([
-            "invoice_id", "source_db", "source_vendor_id", "source_vendor_name", "product_name", "item_code", "source_family_name",
+        items.fetch(["product_id", "name", "item_code"] + ([
+            "invoice_id", "source_db", "source_vendor_id", "source_vendor_name", "product_name", "quantity", "source_family_name",
             "source_sub_category_name", "product_category_id", "price_subtotal"
-        ] if old else ["move_id", "family_id", "categ_id", "balance", "item_code"]))
+        ] if old else ["move_id", "family_id", "categ_id"]))
         if old:
             # An archived invoice can point to a current variant owned by a
             # different company. Look up fallbacks with ordinary record rules.
@@ -445,11 +477,16 @@ class BusinessDashboard(models.AbstractModel):
                 elif names:
                     hint = "Multiple salespeople"
             products = []
-            excluded_net = 0
             excluded_lines = 0
             for line in lines[record.id]:
                 if old:
                     product = visible_products.get(line.product_id.id, product_model)
+                    vendor = archive_vendor(line) or product.vendor_id.name or ""
+                    if vendor.strip().casefold() != "abm":
+                        if vendor.strip().isdecimal():
+                            numeric_vendors += 1
+                        excluded_lines += 1
+                        continue
                     # product_name and product_category_id are stored computations
                     # from the linked variant. Use only original invoice fields
                     # when the current variant is outside this company.
@@ -458,37 +495,29 @@ class BusinessDashboard(models.AbstractModel):
                     family = line.source_family_name or product.family_id.name
                     category = (line.source_sub_category_name or
                                 (not restricted and line.product_category_id.display_name) or product.categ_id.display_name)
-                    net = line.price_subtotal * sign
+                    net = currency.round(line.price_subtotal * sign)
+                    quantity = line.quantity * sign
                 else:
+                    row = analysis.get(line.id)
+                    if not row:
+                        excluded_lines += 1
+                        continue
                     product = line.product_id
                     name = product.display_name or line.name
                     family = line.family_id.name or product.family_id.name
                     category = line.categ_id.display_name or product.categ_id.display_name
-                    net = -line.balance
+                    net, quantity = row["price_subtotal"], row["quantity"]
                 name, family, category = name or "Unnamed line", family or "", category or ""
                 bucket, basis = family_for(name, family, category)
-                device = requires_abm(bucket, basis, name, family, category)
-                if device:
-                    vendor = (archive_vendor(line) if old else "") or product.vendor_id.name or ""
-                    if vendor.strip().casefold() != "abm":
-                        if old and vendor.strip().isdecimal():
-                            numeric_vendors += 1
-                        excluded_net += currency.round(net)
-                        excluded_lines += 1
-                        continue
-                products.append(dict(product=name, vendor="ABM" if device else "", raw=family, category=category, family=bucket,
-                                     basis=basis, net=currency.round(net), qty=line.quantity * sign,
+                products.append(dict(product=name, vendor="ABM", raw=family, category=category, family=bucket,
+                                     basis=basis, net=net, qty=quantity,
                                      line=line.id, itemCode=(line.item_code or (not old and product.barcode) or ""),
                                      sku=(line.item_code if old else product.default_code) or ""))
-            if excluded_lines and not products:
+            if not products:
                 continue
-            # Reconcile against the original header only after subtracting out-of-scope lines.
-            delta = currency.round(total - excluded_net - sum(p["net"] for p in products))
-            mismatch = not products or not currency.is_zero(delta)
-            if mismatch:
-                products.append(dict(product="Unallocated invoice difference", family="Unresolved",
-                                     basis="Header less visible lines", category="", raw="", sku="",
-                                     net=delta, qty=0, line=0))
+            # Keep the original header for drill-down only. A header difference
+            # is never a vendor-tagged line and cannot change the pivot measures.
+            mismatch = not excluded_lines and not currency.is_zero(total - sum(p["net"] for p in products))
             docs.append(dict(id=record.id, source=source, customer=selected[record.id], excludedLines=excluded_lines,
                              number=(record.number if old else record.name) or str(record.id),
                              date=fields.Date.to_string(record.invoice_date), refund=refund,

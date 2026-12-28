@@ -22,11 +22,13 @@ class BusinessSnapshot(models.Model):
 class BusinessStartup(models.AbstractModel):
     _inherit = "tradeline.business.dashboard"
 
-    def _signature(self, today):
+    def _signature(self, today, report_signature=None):
         # A manual decision, access change or different language invalidates the snapshot.
         review = self.env["tradeline.business.review"].sudo().search(
             [("company_id", "=", self.env.company.id)], order="id desc", limit=1)
-        return json.dumps([9, self._industries().revision, today.isoformat(), self._report_scope(), self.env.lang,
+        if report_signature is None:
+            _, report_signature = self._invoice_analysis(date(2026, 1, 1), today)
+        return json.dumps([10, report_signature, self._industries().revision, today.isoformat(), self._report_scope(), self.env.lang,
                            sorted(self.env.user.groups_id.ids), review.id or 0])
 
     def _snapshot_row(self):
@@ -45,10 +47,10 @@ class BusinessStartup(models.AbstractModel):
             return
         today = fields.Date.context_today(service)
         prepared = fields.Datetime.now()
-        signature = service._signature(today)
-        data = service.report(date(2025, 1, 1), today)
+        data = service.report(date(2026, 1, 1), today)
         if data["incomplete"]:
             return
+        signature = service._signature(today, data.get("reportSignature"))
         vals = dict(company_id=service.env.company.id, signature=signature, prepared=prepared,
                     payload=base64.b64encode(zlib.compress(json.dumps(
                         data, ensure_ascii=False, separators=(",", ":")).encode(), 7)))
@@ -62,7 +64,7 @@ class BusinessStartup(models.AbstractModel):
     def open_report(self, start, end, packed=False):
         self._check_reviewer()
         today = fields.Date.context_today(self)
-        if (start == "2025-01-01" and end == today.isoformat()
+        if (start == "2026-01-01" and end == today.isoformat()
                 and self.can_resume(self._report_scope())):
             row = self._snapshot_row()
             if (row and row.prepared >= fields.Datetime.now() - timedelta(minutes=15)

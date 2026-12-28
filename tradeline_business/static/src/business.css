@@ -85,7 +85,7 @@
 }
 
 /* One summary strip. Reserve more space for currency totals. */
-.tlb .metrics {display:grid;grid-template-columns:minmax(0,1.2fr) repeat(3,minmax(0,1fr));padding:12px 0;margin-bottom:12px}
+.tlb .metrics {display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1.2fr) repeat(4,minmax(0,1fr));padding:12px 0;margin-bottom:12px}
 .tlb .metrics button {
     min-width:0;border:none;border-radius:0;position:relative;padding:4px var(--gutter) 4px calc(42px + var(--gutter));
     font-size:clamp(14px,1.1vw,17px);font-weight:650;text-align:left;display:flex;flex-direction:column;align-items:flex-start
@@ -94,9 +94,15 @@
 .tlb .metrics button:last-child {border-radius:0 10px 10px 0}
 .tlb .metrics button+button {border-left:1px solid var(--rule)}
 .tlb .metrics button:hover {background:#f7fcf9}
-.tlb .metrics strong {display:block;max-width:100%;font-size:clamp(21px,2.1vw,34px);line-height:1.24;letter-spacing:-.035em;margin:4px 0;overflow-wrap:anywhere}
+.tlb .metrics strong {display:block;max-width:100%;font-size:clamp(21px,1.7vw,34px);line-height:1.24;letter-spacing:-.035em;margin:4px 0;overflow-wrap:anywhere}
 .tlb .metrics small {font-size:clamp(12px,.92vw,14px);max-width:100%;overflow-wrap:anywhere}
 .tlb .statIcon {position:absolute;top:7px;left:var(--gutter);color:var(--green);font-size:28px}
+@media(min-width:941px) and (max-width:1499px) {
+    .tlb .metrics {grid-template-columns:1.25fr 1fr 1fr;padding:0}
+    .tlb .metrics button {padding-block:10px}
+    .tlb .metrics button:nth-child(4) {border-left:none}
+    .tlb .metrics button:nth-child(n+4) {border-top:1px solid var(--rule)}
+}
 @media(max-width:1100px) {
     .tlb .metrics button {padding:10px var(--gutter)}
     .tlb .metrics {padding:0}
@@ -107,7 +113,7 @@
     .tlb .metrics button {padding:12px}
     .tlb .metrics button:first-child {border-radius:10px 0 0 0}
     .tlb .metrics button:nth-child(2) {border-radius:0 10px 0 0}
-    .tlb .metrics button:nth-child(3) {border-radius:0 0 0 10px}
+    .tlb .metrics button:nth-child(5) {border-radius:0 0 0 10px}
     .tlb .metrics button:last-child {border-radius:0 0 10px 0}
     .tlb .metrics button:nth-child(odd) {border-left:none}
     .tlb .metrics button:nth-child(n+3) {border-top:1px solid var(--rule)}
@@ -136,6 +142,11 @@
     .tlb .dateFields label {display:block}
     .tlb .periodBar .supplierFilter {gap:6px}
     .tlb .metrics button {padding:10px;font-size:13px}
+    .tlb .metrics button:first-child {grid-column:1/-1;border-radius:10px 10px 0 0}
+    .tlb .metrics button:nth-child(2) {border-top:1px solid var(--rule);border-left:none;border-radius:0}
+    .tlb .metrics button:nth-child(3),.tlb .metrics button:nth-child(5) {border-left:1px solid var(--rule);border-radius:0}
+    .tlb .metrics button:nth-child(4) {border-left:none}
+    .tlb .metrics button:last-child {grid-column:1/-1;border-left:none;border-radius:0 0 10px 10px}
     .tlb .metrics strong,.tlb .metrics small {margin-bottom:0}
     .tlb .metrics strong {font-size:clamp(16px,4.8vw,21px)}
     .tlb .metrics small {font-size:12px}
@@ -230,8 +241,8 @@
     .tlb .grouped .shareMeter {min-width:calc(clamp(104px,9vw,160px) + 4.6em)}
     .tlb .grouped .shareMeter::before {width:clamp(104px,9vw,160px);height:10px}
 }
-.tlb .board td[data-label="Net sales"] button {color:var(--ink);font-weight:600}
-.tlb .board td[data-label="Net sales"] button:hover {color:var(--green)}
+.tlb .board td[data-label="Untaxed Amount"] button {color:var(--ink);font-weight:600}
+.tlb .board td[data-label="Untaxed Amount"] button:hover {color:var(--green)}
 .tlb .board td[data-label="Details"] button {margin:3px 7px 3px 0}
 @media(min-width:941px) {
     .tlb .scroll {overflow:auto;max-height:72vh;max-height:72dvh;scroll-padding-left:250px}
@@ -240,7 +251,7 @@
     .tlb .scroll thead th:nth-child(2) {z-index:3}
     .tlb .grouped tr:not(.familyTotal) td.title {padding-left:32px}
     .tlb .scroll .numeric,.tlb .scroll td[data-label="Companies"],.tlb .scroll td[data-label="Invoices / credits"] {text-align:right}
-    .tlb .scroll td.numeric,.tlb .scroll td:is([data-label="Net sales"],[data-label="Net qty"],[data-label="Market share"],[data-label="Change"],[data-label="Prior sales"],[data-label="Net / unit"],[data-label="Last sale"],[data-label="Date"]) {white-space:nowrap;text-align:right}
+    .tlb .scroll td.numeric,.tlb .scroll td:is([data-label="Untaxed Amount"],[data-label="Product Quantity"],[data-label="Count"],[data-label="Market share"],[data-label="Change"],[data-label="Prior Untaxed Amount"],[data-label="Untaxed Amount / unit"],[data-label="Last sale"],[data-label="Date"]) {white-space:nowrap;text-align:right}
     .tlb .scroll td[data-label="Comparison"] {min-width:152px}
     .tlb .scroll td:is([data-label="Industry"],[data-label="Odoo tags"],[data-label="Company / rep"]) {min-width:130px;max-width:235px;overflow-wrap:anywhere}
     .tlb .scroll td:is([data-label="Leading rep"],[data-label="Top family"]) {min-width:100px;max-width:190px;overflow-wrap:anywhere}
@@ -485,7 +496,7 @@
     .tlb .board tbody td.title {padding-right:36px;order:-3}
     .tlb .board tbody td.title button {font-size:15px}
     .tlb .board tbody td.title .shortcuts button {font-size:13px;padding:6px 0}
-    .tlb .board tbody td[data-label="Net sales"] {order:-2}
+    .tlb .board tbody td[data-label="Untaxed Amount"] {order:-2}
     .tlb .board tbody td[data-label="Market share"] {order:-1}
     .tlb .board tbody td[data-label]:empty {display:none}
     .tlb .board .grouped tbody td.title {padding-right:0}

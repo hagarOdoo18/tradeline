@@ -60,7 +60,7 @@ export function prepare(data) {
 }
 
 function bucket(key, label, doc, customer) {
-    return {key, label, doc, customer, cents: 0, units: 0, count: 0, credits: 0,
+    return {key, label, doc, customer, cents: 0, units: 0, lines: 0, count: 0, credits: 0,
         proposed: new Set(), tentative: new Set(), tagged: new Set(), tagIssues: new Set(), approved: new Set(), sources: new Set(), matches: new Set(), missing: new Set(), verified: new Set(), unknown: new Set(), saved: new Set(), suggested: new Set(), conflicts: new Set(),
         industries: new Set(), companies: new Set(), mix: new Map(), reps: new Map(), last: "", items: []};
 }
@@ -69,6 +69,8 @@ function add(row, doc, item, factor, customer) {
     const amount = Math.round(item.net * factor);
     row.cents += amount;
     row.units += item.qty;
+    // Invoice Analysis counts source lines, including credits, independently of document counts.
+    if (item.line !== 0) row.lines++;
     row.reps.set(doc.keys.rep, (row.reps.get(doc.keys.rep) || 0) + amount);
     row.mix.set(item.family, (row.mix.get(item.family) || 0) + amount);
     if (row.previous !== doc) {
@@ -107,7 +109,6 @@ function finish(row, factor, denominator) {
     row.accounts = row.companies.size;
     row.leadingRep = [...row.reps].sort((a, b) => b[1] - a[1])[0]?.[0] || "—";
     row.top = [...row.mix].sort((a, b) => b[1] - a[1])[0]?.[0] || "—";
-    row.units = Math.round(row.units * 1000) / 1000;
     return row;
 }
 

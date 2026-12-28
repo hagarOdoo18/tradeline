@@ -30,7 +30,7 @@
     <button class="excel" t-on-click="excel" t-att-disabled="s.exporting or !d.rows.length or s.busy"><i class="fa fa-file-excel-o" aria-hidden="true"/> <t t-esc="s.exporting ? 'Preparing…' : 'Export Excel'"/></button>
   </header>
   <header class="sub">
-    <span><t t-esc="data.company"/> · Data as of <t t-esc="asOf"/> · <t t-esc="data.currency"/> before tax · ABM devices · <t t-esc="dates.join(' – ')"/><b t-if="s.resumed"> · Saved view · Refresh for live data</b></span>
+    <span><t t-esc="data.company"/> · <b t-esc="reportFilters"/> · <t t-esc="dates.join(' – ')"/><t t-if="dates[0].startsWith('2025') and f.source !== 'Odoo'"> · 2025 archive</t> · Data as of <t t-esc="asOf"/><b t-if="s.resumed"> · Saved view · Refresh for live data</b></span>
     <button class="jump" t-on-click="() => s.opportunities = !s.opportunities" t-att-aria-expanded="s.opportunities ? 'true' : 'false'"><i class="fa fa-laptop" aria-hidden="true"/> Mac opportunities</button>
     <button class="jump" t-on-click="() => this.navigate('queue')"><i class="fa fa-inbox" aria-hidden="true"/> Unclassified · <t t-esc="inQueue ? reviewStats()[0].count : t.unknown.size"/></button>
     <button class="jump" t-on-click="() => this.board.el.scrollIntoView({block:'start'})"><i class="fa fa-list-ol" aria-hidden="true"/> Rankings</button>
@@ -55,6 +55,7 @@
       <option value="month1" t-att-selected="s.quarter === 'month1'">This month</option>
       <option value="month2" t-att-selected="s.quarter === 'month2'">2 months</option>
       <option value="month3" t-att-selected="s.quarter === 'month3'">3 months</option>
+      <option value="live" t-att-selected="s.quarter === 'live'">Since 2026</option>
       <option value="all" t-att-selected="s.quarter === 'all'">Since 2025</option>
       <option value="custom" t-att-selected="s.quarter === 'custom'">Custom dates</option>
     </select>
@@ -97,7 +98,7 @@
     </button>
     <button class="tagLaunch" t-on-click="openContactTags" t-att-disabled="locked or period.pending or !period.valid" aria-haspopup="dialog" t-att-title="period.pending ? 'Apply date changes first' : 'Add Odoo tags to billing contacts'"><i class="fa fa-tag"/> Tag Manager</button>
     <button class="industryLaunch" t-on-click="openIndustries" t-att-disabled="locked or period.pending or !period.valid" t-att-title="period.pending ? 'Apply date changes first' : 'Group Odoo tags and preview changes'"><i class="fa fa-tags"/> Manage Industries &amp; Tags</button>
-    <span><b t-esc="money(currentScope.totals.excluded)"/> excluded invoices · <b t-esc="money(currentScope.totals.partial)"/> partial · <t t-esc="scopeLabel()"/></span>
+    <span><b t-esc="whole(currentScope.totals.excluded)"/> excluded documents · <b t-esc="whole(currentScope.totals.partial)"/> partial · <t t-esc="scopeLabel(false)"/></span>
     <strong t-if="s.storageWarning" role="alert">Changes only last until you leave this page.</strong>
     <button class="scopeUndo" t-if="undoDecision" t-on-click="undoScope" t-att-disabled="locked"><i class="fa fa-undo"/> Undo last apply</button>
   </div>
@@ -114,7 +115,7 @@
       <t t-else="">
         <t t-set="view" t-value="contactView()"/>
         <t t-if="batch.step === 1">
-          <p><t t-esc="dates.join(' – ')"/> · Current period after exclusions, before table filters. Highest net sales first. Combined accounts show each contact separately.<t t-if="batch.archive"> <t t-esc="batch.archive"/> archive records have no linked contact.</t></p>
+          <p><t t-esc="dates.join(' – ')"/> · Current period after exclusions, before table filters. Highest Untaxed Amount first. Combined accounts show each contact separately.<t t-if="batch.archive"> <t t-esc="batch.archive"/> archive records have no linked contact.</t></p>
           <div class="imTools" t-if="!batch.onlySelected">
             <input type="search" t-model="batch.query" placeholder="Name, contact ID or tag" aria-label="Find contacts"/>
             <select t-model="batch.filter" aria-label="Contact tag status">
@@ -232,7 +233,7 @@
       </t>
       <t t-else="">
         <p><b><t t-if="edit.key and edit.original !== edit.label"><t t-esc="edit.original"/> → </t><t t-esc="edit.label"/></b> · <t t-esc="edit.selected.length"/> selected tags · <t t-esc="dates[0]"/> to <t t-esc="dates[1]"/></p>
-        <div class="imStats"><span><b t-esc="impact.rows.length"/>Affected companies</span><span><b t-esc="money(impact.delta)"/>Net sales change (<t t-esc="data.currency"/>)</span><span><b t-esc="money(impact.units)"/>Unit change</span></div>
+        <div class="imStats"><span><b t-esc="impact.rows.length"/>Affected companies</span><span><b t-esc="money(impact.delta)"/>Untaxed Amount change (<t t-esc="data.currency"/>)</span><span><b t-esc="money(impact.units)"/>Product Quantity change</span></div>
         <p>Compared with the loaded report before filters and exclusions. A tag can bring a company into the report or remove it. Verified classifications take priority.</p>
         <div class="imList">
           <details t-if="impact.moves.length" open="open"><summary><t t-esc="impact.moves.length"/> tag changes</summary>
@@ -267,15 +268,15 @@
       </div>
       <div class="scopeImpact" aria-live="polite" t-att-data-version="m.version">
         <div>iPhone + iPad + Mac<b><t t-esc="money(before.core)"/> → <t t-esc="money(after.core)"/></b></div>
-        <div>All net units <b><t t-esc="money(before.units)"/> → <t t-esc="money(after.units)"/></b></div>
-        <div>Net sales · <t t-esc="data.currency"/><b><t t-esc="money(before.cents / (10 ** data.digits))"/> → <t t-esc="money(after.cents / (10 ** data.digits))"/></b></div>
-        <div>Invoice preview<b><t t-esc="money(after.excluded)"/> excluded · <t t-esc="money(after.partial)"/> partial</b></div>
+        <div>Product Quantity <b><t t-esc="money(before.units)"/> → <t t-esc="money(after.units)"/></b></div>
+        <div>Untaxed Amount · <t t-esc="data.currency"/><b><t t-esc="money(before.cents / (10 ** data.digits))"/> → <t t-esc="money(after.cents / (10 ** data.digits))"/></b></div>
+        <div>Invoice preview<b><t t-esc="whole(after.excluded)"/> excluded · <t t-esc="whole(after.partial)"/> partial</b></div>
       </div>
       <details class="scopeHelp">
         <summary>Full period before search and chart filters · How do decisions work?</summary>
-        <p>Changes apply across the dashboard, both comparison periods and Excel. Your original invoices, tags, other users and scheduled PDFs stay unchanged. Device sales still require ABM. Records outside this report cannot be restored here.</p>
+        <p>Changes apply across the dashboard, both comparison periods and Excel. Your original invoices, tags, other users and scheduled PDFs stay unchanged. Only company transactions with vendor ABM can be included.</p>
         <p>Company decisions cover all dates and linked billing names. Invoice and line decisions can override them. Include all or Exclude all replaces narrower decisions under that record, even outside these dates. Default removes just that decision.</p>
-        <p>Partly included records appear in both lists. Net quantity includes all eligible products and subtracts credits. Keeping part of a line prorates its sales before tax. Manage credits separately.</p>
+        <p>Partly included records appear in both lists. Product Quantity includes all eligible products and subtracts credits. Keeping part of a line prorates its Untaxed Amount and counts the line once. Manage credits separately.</p>
         <p t-if="m.unseen"><t t-esc="m.unseen"/> decisions do not match this period or the original quantity has changed. They have no effect here. Clear all removes them too.</p>
       </details>
       <div class="scopeTools">
@@ -286,7 +287,7 @@
       </div>
       <div class="scopeTabs">
         <button t-foreach="scopeStates" t-as="tab" t-key="tab[0]" t-att-aria-pressed="m.status === tab[0] ? 'true' : 'false'" t-on-click="() => { m.status = tab[0]; this.filterScope(true); }">
-          <t t-esc="tab[1]"/> <t t-esc="money(m.counts[tab[0]])"/>
+          <t t-esc="tab[1]"/> <t t-esc="whole(m.counts[tab[0]])"/>
         </button>
         <button t-if="m.parent" class="scopeBack" t-on-click="() => this.scopeLevel(m.kind === 'line' ? 'invoice' : 'company')">← <t t-esc="m.kind === 'line' ? 'All invoices' : 'All companies'"/></button>
       </div>
@@ -318,7 +319,7 @@
             <label>Units to keep <input type="number" min="0" t-att-max="Math.abs(r.units)" step="1" t-model="m.qty" t-on-keydown="ev => ev.key === 'Enter' and this.scopeQuantity(r)"/></label>
             <button class="primary" t-on-click="() => this.scopeQuantity(r)">Preview</button>
             <button t-on-click="() => m.edit = ''">Cancel</button>
-            <span>Applies to this line only. Net sales will be prorated. Credits stay negative.</span>
+            <span>Applies to this line only. Untaxed Amount will be prorated. Credits stay negative.</span>
             <strong role="alert" t-if="m.error" t-esc="m.error"/>
           </div>
         </div>
@@ -370,13 +371,15 @@
       <button class="primary startGuide" t-on-click="startGuide">Start walkthrough</button>
     </header>
     <details><summary>Field definitions and reporting rules</summary>
-    <p><b>Coverage</b> · 2025 uses open and paid migrated invoices. From 2026 we use posted invoices. Customer credits reduce sales. The archive uses journal, team and reference markers to separate XPRS. Totals follow your company and branch access.</p>
-    <p><b>Companies</b> · Business tags, tax IDs, reviews and company name evidence identify accounts. Matching tax IDs combine sales across billing names. Select a billing record before editing its tags. Exclude suppliers hides linked accounts with supplier or reseller tags by default. Open Manage exclusions to make exceptions, including individual invoices and partial quantities.</p>
-    <p><b>Market share</b> · Each row’s net sales divided by the filtered total. Credits can make shares negative. Shares are unavailable when total sales are zero or negative. Comparisons include every matching prior sale in the summary. Rows show the current selection. A percentage change needs a positive prior amount.</p>
+    <p><b>Invoice Analysis</b> · From January 2026, posted customer invoices and credit notes use <t t-esc="reportFilters"/>. Totals follow your company and branch access. To reproduce the full totals, use the same invoice dates and check your filters, supplier exclusions and manual decisions.</p>
+    <p><b>2025 archive</b> · Dates in 2025 use separate open and paid migrated documents. The archive uses the original customer type, invoice quantities and recorded vendor. A blank vendor falls back to the linked product.</p>
+    <p><b>Companies</b> · Customer Type determines eligibility. Matching tax IDs combine sales across billing names. Select a billing record before editing its tags. Exclude suppliers hides linked accounts with supplier or reseller tags when selected. Manage exclusions allows exceptions for accounts, invoices and partial quantities.</p>
+    <p><b>Market share</b> · Each row’s Untaxed Amount divided by the filtered total. Credits can make shares negative. Shares are unavailable when total sales are zero or negative. Comparisons include every matching prior sale in the summary. Rows show the current selection. A percentage change needs a positive prior amount.</p>
     <p><b>Apple year</b> · Ends on the last Saturday in September. Quarters run for 13 weeks, with any extra week in Q1. Open periods run through today.</p>
     <p><b>Industry</b> · Tradeline ranks by administrator decisions, then account recommendations, researched names, activity words, brand estimates and broad descriptions. Tentative and tag-only accounts count toward their displayed industries and reach. An exact industry tag can fill an empty classification for a company. Generic tags are ignored. Public sources suggest an industry but cannot prove the identity of a billing contact. Odoo industry comes only from recognized contact tags. Conflicting or insufficient evidence needs research. Saving for Tradeline leaves the Odoo field unchanged.</p>
     <p><b>Sales reps</b> · Invoice Sales Rep first. Missing names use consistent evidence from linked orders, original invoices or migrated lines. Open Invoices to see the source. The invoice creator is never used. A shared code and name link periods when the code is unique within each source. Unassigned sales stay at the bottom. Reach counts distinct classified industries on invoices, including suggestions. Choose Administrator reviewed to exclude estimates.</p>
-    <p><b>Products</b> · Only devices with vendor ABM count. Devices with an unknown vendor are excluded. Invoice family, category and product name identify devices. Accessory and service keywords take priority. Quantity is signed in invoice units. Product filters show matching lines only. Open the invoice for its full total.</p>
+    <p><b>Products</b> · Every line must have vendor ABM, including accessories and services. Family, category and product name group eligible products. Open the original invoice for its full total.</p>
+    <p><b>Measures</b> · Untaxed Amount is the value before tax in company currency. Product Quantity uses each product’s unit of measure. Credits reduce both measures. Count includes every matching invoice and credit line once, even when several lines share a document.</p>
     <p><b>Mac prospects</b> · Positive net iPhone quantity with no Mac purchase across all loaded dates and reps. iPhone only also excludes other purchases. Unresolved lines or mismatches require review. Narrowing dates changes eligibility.</p>
     </details>
   </section>
@@ -412,7 +415,7 @@
   <p class="alert" t-foreach="data.notes" t-as="note" t-key="note" t-esc="note"/>
   <div class="comparisonBar" t-if="priorDates" role="status">
     <span>Compared with <b t-esc="priorDates.join(' – ')"/></span>
-    <span t-if="comparing">Prior net sales · <b t-esc="money(t.prior)"/> <t t-esc="data.currency"/></span>
+    <span t-if="comparing">Prior Untaxed Amount · <b t-esc="money(t.prior)"/> <t t-esc="data.currency"/></span>
     <span class="warn" t-else="">Comparison unavailable due to incomplete coverage.</span>
     <span t-foreach="prior.notes" t-as="note" t-key="note" t-esc="note"/>
     <button class="primary splitOpen" t-if="comparing" t-on-click="openSplit" t-att-disabled="s.busy">
@@ -422,13 +425,13 @@
   <dialog t-ref="splitWindow" class="splitWindow" t-on-cancel.prevent="splitCancel" t-on-close="() => split.active = false" aria-labelledby="tlbSplitTitle">
     <t t-if="comparing and split.active">
       <t t-set="view" t-value="renderSplit()"/>
-      <t t-set="qty" t-value="split.measure === 'units'"/>
+      <t t-set="countLines" t-value="split.measure === 'lines'"/>
       <t t-set="detail" t-value="split.detail"/>
       <header><h2 id="tlbSplitTitle" t-esc="detail ? 'Invoice breakdown' : 'Side by side'"/>
         <button t-if="!detail" t-on-click="exportSplit" t-att-disabled="!view.count" title="Download all matching rows from both periods"><i class="fa fa-download"/> CSV</button>
         <button t-on-click="() => this.splitWindow.el.close()" aria-label="Close comparison">Close</button>
       </header>
-      <p><t t-esc="data.company"/> · Net sales before tax in <t t-esc="data.currency"/> · ABM devices · <t t-esc="scopeLabel()"/></p>
+      <p><t t-esc="data.company"/> · <t t-esc="data.currency"/> · <t t-esc="scopeLabel()"/></p>
       <t t-if="detail">
         <div class="splitTrail"><button t-on-click="splitBack">← Back to results</button><bdi t-esc="detail.label"/></div>
         <div class="splitBills" t-key="detail.page">
@@ -439,7 +442,7 @@
             <div class="billRow" t-foreach="side.slice(detail.page * 15, detail.page * 15 + 15)" t-as="bill" t-key="bill.key">
               <b t-esc="bill.label"/><small><t t-esc="bill.doc.date"/> · <t t-esc="bill.doc.refund ? 'Credit' : 'Invoice'"/></small>
               <bdi t-esc="bill.customer.name"/>
-              <div><b t-esc="money(bill.net)"/> <t t-esc="data.currency"/> · <t t-esc="money(bill.units)"/> units</div>
+              <div><b t-esc="money(bill.net)"/> <t t-esc="data.currency"/> · Product Quantity <t t-esc="money(bill.units)"/> · Count <t t-esc="whole(bill.lines)"/></div>
             </div>
           </div>
         </div>
@@ -461,14 +464,13 @@
           </select>
         </label>
         <div class="splitMeasure" role="group" aria-label="Compare by">
-          <button t-att-aria-pressed="qty ? 'false' : 'true'" t-on-click="() => this.updateSplit('measure','net')">Net sales</button>
-          <button t-att-aria-pressed="qty ? 'true' : 'false'" t-on-click="() => this.updateSplit('measure','units')">Units</button>
+          <button t-foreach="['net','units','lines']" t-as="measure" t-key="measure" t-att-aria-pressed="split.measure === measure ? 'true' : 'false'" t-on-click="() => this.updateSplit('measure', measure)" t-esc="metrics[measure]"/>
         </div>
         <input type="search" placeholder="Search both periods" aria-label="Find a comparison row" t-att-value="split.search" t-on-input="ev => this.updateSplit('search', ev.target.value)"/>
       </div>
       <div class="splitFilters" role="group" aria-label="Filter comparison rows">
         <button t-foreach="splitStatuses" t-as="item" t-key="item[0]" t-att-aria-pressed="split.status === item[0] ? 'true' : 'false'" t-on-click="() => this.updateSplit('status',item[0])">
-          <t t-esc="item[1]"/> <span t-esc="money(view.counts[item[0]])"/>
+          <t t-esc="item[1]"/> <span t-esc="whole(view.counts[item[0]])"/>
         </button>
       </div>
       <details class="splitGuide"><summary>How are changes and shares calculated?</summary>
@@ -480,7 +482,7 @@
           <strong><t t-esc="panelNames[split.by]"/><small>Select a name for invoices</small></strong>
           <b>Current<small t-esc="comparisonRange(dates)"/></b>
           <b>Prior<small t-esc="comparisonRange(priorDates)"/></b>
-          <b t-esc="qty ? 'Unit change' : 'Sales change'"/>
+          <b t-esc="metrics[split.measure] + ' change'"/>
         </div>
         <div class="splitRow" t-foreach="view.count ? [view.total, ...view.rows] : []" t-as="r" t-key="r_index === 0 ? 'total' : 'row-' + r.key" t-att-class="{splitTotal: r_index === 0}">
           <strong>
@@ -491,15 +493,15 @@
           </strong>
           <div t-foreach="[r.now, r.then]" t-as="v" t-key="v_index">
             <t t-if="v">
-              <b t-esc="money(v[split.measure])"/>
-              <small><t t-esc="qty ? money(v.net) + ' ' + data.currency : money(v.units) + ' units'"/> · <t t-esc="v.share == null ? '—' : v.share.toFixed(1) + '%'"/> sales share</small>
+              <b t-esc="countLines ? whole(v.lines) : money(v[split.measure])"/>
+              <small><t t-esc="split.measure === 'net' ? money(v.units) + ' units' : money(v.net) + ' ' + data.currency"/> · <t t-esc="v.share == null ? '—' : v.share.toFixed(1) + '%'"/> sales share</small>
             </t>
             <small t-else="">No sales</small>
           </div>
           <div>
-            <b t-att-class="{gain:r.value > 0, loss:r.value &lt; 0}"><t t-esc="r.value > 0 ? '+' : ''"/><t t-esc="money(r.value)"/></b>
+            <b t-att-class="{gain:r.value > 0, loss:r.value &lt; 0}"><t t-esc="r.value > 0 ? '+' : ''"/><t t-esc="countLines ? whole(r.value) : money(r.value)"/></b>
             <small t-if="r.percent == null">No positive baseline</small>
-            <small t-else=""><t t-esc="(r.percent > 0 ? '+' : '') + r.percent.toFixed(1) + '%'"/> · <t t-esc="qty ? 'units' : 'sales'"/></small>
+            <small t-else=""><t t-esc="(r.percent > 0 ? '+' : '') + r.percent.toFixed(1) + '%'"/> · <t t-esc="metrics[split.measure]"/></small>
             <span t-if="r_index and view.maximum" class="splitMeter" aria-hidden="true"><i t-att-class="r.value &lt; 0 ? 'negative' : ''" t-att-style="'width:' + Math.abs(r.value) * 50 / view.maximum + '%'"/></span>
           </div>
         </div>
@@ -513,10 +515,18 @@
     </t>
   </dialog>
   <div class="metrics">
-    <button t-on-click="() => this.switchView('invoice')"><i class="statIcon fa fa-line-chart" aria-hidden="true"/>Net sales · <t t-esc="data.currency"/><strong t-att-title="money(t.net)" t-esc="money(t.net)"/><small t-if="comparing" t-esc="comparisonText(t.net, t.prior)"/><small t-else=""><t t-esc="t.count"/> invoices · <t t-esc="t.credits"/> credits ↗</small></button>
-    <button t-on-click="() => this.switchView('company')"><i class="statIcon fa fa-building-o" aria-hidden="true"/>Companies<strong t-esc="t.accounts"/><small t-if="comparing" t-esc="comparisonText(t.accounts, baseline.total.accounts)"/><small t-else=""><t t-esc="t.breadth"/> industries reached ↗</small></button>
-    <button t-on-click="() => this.audit('review')"><i class="statIcon fa fa-flag-o" aria-hidden="true"/>Needs review<strong t-esc="d.reviews"/><small t-if="comparing" t-esc="comparisonText(d.reviews, baseline.reviews)"/><small t-else="">Review classifications ↗</small></button>
-    <button class="lead" t-att-disabled="data.incomplete" t-on-click="() => this.selectGroup('mac')"><i class="statIcon fa fa-laptop" aria-hidden="true"/>Mac prospects<strong t-esc="data.incomplete ? '—' : d.leads"/><small t-if="comparing" t-esc="comparisonText(d.leads, baseline.leads)"/><small t-else="" t-esc="data.incomplete ? 'Incomplete coverage' : 'iPhone buyers without Mac ↗'"/></button>
+    <button t-on-click="() => this.switchView('invoice')"><i class="statIcon fa fa-line-chart" aria-hidden="true"/>Untaxed Amount · <t t-esc="data.currency"/>
+      <strong t-esc="money(t.net)"/><small t-if="comparing" t-esc="comparisonText(t.net, t.prior)"/><small t-else=""><t t-esc="whole(t.count)"/> invoices · <t t-esc="whole(t.credits)"/> credits ↗</small>
+    </button>
+    <button t-on-click="() => this.switchView('product')"><i class="statIcon fa fa-cubes" aria-hidden="true"/>Product Quantity
+      <strong t-esc="money(t.units)"/><small t-if="comparing" t-esc="comparisonText(t.units, baseline.total.units)"/><small t-else="">View products ↗</small>
+    </button>
+    <button t-on-click="() => this.switchView('invoice')"><i class="statIcon fa fa-list-ol" aria-hidden="true"/>Count
+      <strong t-esc="whole(t.lines)"/><small t-if="comparing" t-esc="comparisonText(t.lines, baseline.total.lines, true)"/><small t-else="">Invoice and credit lines ↗</small>
+    </button>
+    <button t-on-click="() => this.switchView('company')"><i class="statIcon fa fa-building-o" aria-hidden="true"/>Companies<strong t-esc="t.accounts"/><small t-if="comparing" t-esc="comparisonText(t.accounts, baseline.total.accounts, true)"/><small t-else=""><t t-esc="t.breadth"/> industries reached ↗</small></button>
+    <button t-on-click="() => this.audit('review')"><i class="statIcon fa fa-flag-o" aria-hidden="true"/>Needs review<strong t-esc="d.reviews"/><small t-if="comparing" t-esc="comparisonText(d.reviews, baseline.reviews, true)"/><small t-else="">Review classifications ↗</small></button>
+    <button class="lead" t-att-disabled="data.incomplete" t-on-click="() => this.selectGroup('mac')"><i class="statIcon fa fa-laptop" aria-hidden="true"/>Mac prospects<strong t-esc="data.incomplete ? '—' : d.leads"/><small t-if="comparing" t-esc="comparisonText(d.leads, baseline.leads, true)"/><small t-else="" t-esc="data.incomplete ? 'Incomplete coverage' : 'iPhone buyers without Mac ↗'"/></button>
   </div>
   <div class="quick" t-if="s.opportunities">
     <div><h2>Mac opportunities</h2><small>Buying patterns across all reps</small></div>
@@ -529,7 +539,7 @@
     <t t-call="tradeline_business.LegendChips"/>
     <button t-if="f.legend.family and f.legend.industry" t-on-click="() => this.resetLegend()">Reset both</button>
   </div>
-  <div t-if="s.charts and (d.rows.length or canvas.key or f.legend.family or f.legend.industry)" class="graphs" id="tlbCharts" role="region" aria-label="Filtered net sales charts" t-ref="canvas" t-att-class="{expanded: !!canvas.key}" t-att-data-panel="canvas.key" t-on-keydown="chartKeys" t-att-style="'--chart-scale:' + canvas.scale / 100">
+  <div t-if="s.charts and (d.rows.length or canvas.key or f.legend.family or f.legend.industry)" class="graphs" id="tlbCharts" role="region" aria-label="Filtered Untaxed Amount charts" t-ref="canvas" t-att-class="{expanded: !!canvas.key}" t-att-data-panel="canvas.key" t-on-keydown="chartKeys" t-att-style="'--chart-scale:' + canvas.scale / 100">
     <div class="canvasTools" t-if="canvas.key">
       <t t-set="bounds" t-value="chartBounds(originalChart.dates)"/>
       <t t-set="windowDates" t-value="chartBounds(dates)"/>
@@ -547,7 +557,7 @@
         <button t-foreach="[7,30,90]" t-as="days" t-key="days" t-on-click="() => this.chartDays(days)" t-esc="'Last ' + days + ' days'"/>
         <button t-on-click="() => this.previewRange(bounds[0], bounds[1])">Full range</button>
       </div>
-      <p><b t-esc="money(t.net) + ' ' + data.currency"/> · <t t-esc="money(t.units)"/> units · <t t-esc="scopeLabel()"/>
+      <p>Untaxed Amount <b t-esc="money(t.net) + ' ' + data.currency"/> · Product Quantity <t t-esc="money(t.units)"/> · Count <t t-esc="whole(t.lines)"/> · <t t-esc="scopeLabel()"/>
         <t t-if="comparing"> · Compared with <t t-esc="priorDates.join(' – ')"/></t>
         <t t-if="f.legend.family"> · <t t-esc="legendLabel('family')"/></t>
         <t t-if="f.legend.industry"> · <t t-esc="legendLabel('industry')"/></t>
@@ -559,9 +569,9 @@
     <section class="salesTrend">
       <t t-set="plot" t-value="trendPlot"/>
       <t t-set="point" t-value="s.highlight || plot.peak"/>
-      <header><h2 t-esc="chart.daily ? 'Daily sales' : 'Monthly sales'"/><button t-on-click="() => this.switchView(chart.periodKey)" t-esc="chart.daily ? 'Days ↗' : 'Months ↗'"/><button class="chartExpand" aria-label="Expand trend chart" t-on-click="ev => this.expandChart('trend', ev)">Expand ↗</button></header>
+      <header><h2 t-esc="chart.daily ? 'Daily Untaxed Amount' : 'Monthly Untaxed Amount'"/><button t-on-click="() => this.switchView(chart.periodKey)" t-esc="chart.daily ? 'Days ↗' : 'Months ↗'"/><button class="chartExpand" aria-label="Expand trend chart" t-on-click="ev => this.expandChart('trend', ev)">Expand ↗</button></header>
       <small t-if="data.incomplete">Coverage gaps may appear as zero.</small>
-      <small t-elif="point">Net <t t-esc="data.currency"/><t t-if="plot.current"> · Select a point for invoices</t><t t-if="plot.count > 2"> · Drag to zoom</t><t t-if="plot.current and plot.periods.some(m => !m.complete)"> · <i class="partialKey"/> Partial <t t-esc="chart.periodKey"/></t></small>
+      <small t-elif="point">Untaxed Amount · <t t-esc="data.currency"/><t t-if="plot.current"> · Select a point for invoices</t><t t-if="plot.count > 2"> · Drag to zoom</t><t t-if="plot.current and plot.periods.some(m => !m.complete)"> · <i class="partialKey"/> Partial <t t-esc="chart.periodKey"/></t></small>
       <small t-else="">No matching prior dates in this range.</small>
       <div class="trendLegend" t-if="chart.previous.length" role="group" aria-label="Visible sales lines">
         <button type="button" class="currentLine" t-att-aria-pressed="plot.current ? 'true' : 'false'" t-att-disabled="plot.current and !plot.previous.length" t-on-click="() => this.toggleTrend('current')">Current</button>
@@ -584,7 +594,7 @@
       <div class="trendWrap">
       <div class="scale"><span t-esc="compact.format(plot.high)"/><span t-if="plot.high !== plot.low" t-esc="compact.format(plot.low)"/></div>
       <div>
-      <svg class="trend" viewBox="0 0 500 130" preserveAspectRatio="none" role="group" t-att-aria-label="(chart.daily ? 'Daily' : 'Monthly') + ' net sales. Use the arrow keys to explore.' + (plot.current ? ' Press Enter to open invoices.' : '')"
+      <svg class="trend" viewBox="0 0 500 130" preserveAspectRatio="none" role="group" t-att-aria-label="(chart.daily ? 'Daily' : 'Monthly') + ' Untaxed Amount. Use the arrow keys to explore.' + (plot.current ? ' Press Enter to open invoices.' : '')"
         t-on-pointerdown="startTrendDrag" t-on-pointermove="moveTrendDrag" t-on-pointerup="endTrendDrag" t-on-pointercancel="endTrendDrag" t-on-lostpointercapture="endTrendDrag">
         <path d="M8 10H492 M8 63H492 M8 117H492" stroke="#e5ebe7"/>
         <line x1="8" x2="492" t-att-y1="plot.zero" t-att-y2="plot.zero" stroke="#bfcac3"/>
@@ -627,7 +637,7 @@
     </section>
     <section class="mixPanel">
       <header><h2>Product mix</h2><button t-on-click="() => this.switchView('family')">Families ↗</button><button t-on-click="() => this.switchView('product')">Products ↗</button><button class="chartExpand" aria-label="Expand mix chart" t-on-click="ev => this.expandChart('mix', ev)">Expand ↗</button></header>
-      <small>Share of positive net sales by family</small>
+      <small>Share of positive Untaxed Amount by family</small>
       <div class="mix" t-if="chart.slices.length">
         <t t-set="activeSlice" t-value="chart.slices[s.slice] || chart.slices[0]"/>
         <div class="ring"><div class="pie" title="Select a family to see its products" t-on-click="pickSlice" t-on-pointermove="ev => s.slice = this.sliceAt(ev)" t-on-pointerleave="() => s.slice = 0" t-att-style="'background:' + chart.fill"/>
@@ -645,7 +655,7 @@
     </section>
     <section class="industryPanel chartIndustries">
       <header><h2>Top industries</h2><button t-on-click="() => this.switchView('industry')">View all ↗</button><button class="chartExpand" aria-label="Expand industry chart" t-on-click="ev => this.expandChart('industry', ev)">Expand ↗</button></header>
-      <small>Net <t t-esc="data.currency"/> · Select an industry for companies</small>
+      <small>Untaxed Amount · <t t-esc="data.currency"/> · Select an industry for companies</small>
       <div class="legendRow" t-foreach="chart.industries.slice(0,canvas.key ? chart.industries.length : 5)" t-as="sector" t-key="sector.key">
         <label><input type="checkbox" checked="checked" t-att-aria-label="'Include ' + sector.key"
           t-on-change="() => this.toggleLegend('industry', [sector.key])"/></label>
@@ -673,7 +683,7 @@
       <div class="industryHeading">
         <em t-att-class="seller ? 'fa fa-user' : industryIcon(f.pins.industry)" aria-hidden="true"/>
         <div><small t-esc="seller ? 'Sales rep' : 'Industry'"/><h2 t-esc="seller || f.pins.industry"/></div>
-        <div class="industryNet"><small>Net sales · <t t-esc="data.currency"/></small><strong t-esc="money(t.net)"/></div>
+        <div class="industryNet"><small>Untaxed Amount · <t t-esc="data.currency"/></small><strong t-esc="money(t.net)"/></div>
         <button t-on-click="() => this.resetExplorer(true)"><t t-esc="seller ? 'All sales reps' : 'All industries'"/> <i class="fa fa-th-large"/></button>
       </div>
       <small t-if="seller" class="repSources">Rep source · <t t-esc="repSources"/></small>
@@ -746,7 +756,7 @@
       <label>Invoice source<select t-model="f.source" t-on-change="changed"><option value="">Both sources</option><option value="Archive">2025 archive</option><option value="Odoo">Current Odoo</option></select></label>
       </t>
       <button t-if="s.stacked" t-on-click="reset">Reset</button>
-      <div class="avg" t-if="t.count and (s.stacked or s.filters)">Net sales per invoice <b t-esc="money(t.net / t.count)"/></div>
+      <div class="avg" t-if="t.count and (s.stacked or s.filters)">Untaxed Amount per invoice <b t-esc="money(t.net / t.count)"/></div>
     </div>
     <div class="audit" t-if="co or s.filters" t-att-class="{compact: co and f.segment and !s.filters}">
       <button class="checksToggle" t-on-click="() => s.checks = !s.checks" t-att-aria-expanded="s.checks ? 'true' : 'false'">
@@ -816,12 +826,13 @@
                     <button t-on-click="() => this.follow(dim, entry, 'product')">Products ↗</button>
                   </div>
                 </td>
-                <td data-label="Net sales"><button t-on-click="() => this.follow(dim, entry, 'invoice')" t-esc="money(entry.net)"/></td>
+                <td data-label="Untaxed Amount"><button t-on-click="() => this.follow(dim, entry, 'invoice')" t-esc="money(entry.net)"/></td>
                 <t t-call="tradeline_business.ShareCells"/>
                 <td data-label="Companies"><button t-on-click="() => this.follow(dim, entry, 'company')" t-esc="entry.accounts"/></td>
                 <td t-att-data-label="rep ? 'Industries' : 'Leading rep'"><button t-on-click="() => this.follow(dim, entry, rep ? 'industry' : 'rep')" t-esc="rep ? entry.breadth : entry.leadingRep"/></td>
                 <td data-label="Top family"><button t-on-click="() => this.follow(dim, entry, 'family')" t-esc="entry.top"/></td>
-                <td data-label="Net qty" t-esc="entry.units"/>
+                <td data-label="Product Quantity" t-esc="money(entry.units)"/>
+                <td data-label="Count" t-esc="whole(entry.lines)"/>
                 <td data-label="Invoices / credits"><button t-on-click="() => this.follow(dim, entry, 'invoice')"><t t-esc="entry.count"/> / <t t-esc="entry.credits"/> ↗</button></td>
                 <td data-label="Last sale" t-esc="entry.last || '—'"/>
               </tr>
@@ -875,7 +886,7 @@
       <button t-if="s.stacked" t-on-click="() => this.jumpTo('rep')">Back to reps ↑</button>
       <button t-on-click="exportRows" t-esc="s.stacked ? 'Company CSV ↓' : 'Export CSV ↓'"/>
     </header>
-    <small class="scope" t-if="f.dimension === 'product' and !grouped">Grouped by invoice product name and SKU. Select a product for its invoices. Net sales per unit includes credits and appears only for positive net quantities.</small>
+    <small class="scope" t-if="f.dimension === 'product' and !grouped">Grouped by invoice product name and SKU. Select a product for its invoices. Untaxed Amount per unit includes credits and appears only for positive net quantities.</small>
     <small class="scope" t-if="co and f.segment">iPhone quantities and orders use the full loaded period across reps. Sales reflect the filters above.</small>
     <t t-set="columns" t-value="tableColumns(f.dimension, false, exploring)"/>
     <t t-call="tradeline_business.CardGuide"/>
@@ -927,7 +938,7 @@
             </div>
             <small t-if="co and !c.partner">Unlinked archive account</small>
           </td>
-          <td data-label="Net sales"><button t-on-click="() => this.drill(r, 'invoice')" t-esc="money(r.net)"/></td>
+          <td data-label="Untaxed Amount"><button t-on-click="() => this.drill(r, 'invoice')" t-esc="money(r.net)"/></td>
           <t t-call="tradeline_business.ShareCells"><t t-set="entry" t-value="r"/></t>
           <t t-if="co">
             <t t-call="tradeline_business.Classification"/>
@@ -939,9 +950,10 @@
               <small t-elif="f.excludeSuppliers and (c.partner or c.members)">No supplier tag</small>
             </td>
           </t>
-          <td data-label="Net qty" t-esc="r.units"/>
+          <td data-label="Product Quantity" t-esc="money(r.units)"/>
+          <td data-label="Count" t-esc="whole(r.lines)"/>
           <td t-att-data-label="inv ? 'Date' : 'Last sale'" t-esc="inv ? r.doc.date : r.last || '—'"/>
-          <t t-if="co and f.segment"><td data-label="Next step" class="next" t-esc="opportunity(profiles.get(r.key)) || 'Review product mix'"/><td data-label="iPhones / orders"><t t-esc="r.phones"/> / <t t-esc="r.orders"/></td></t>
+          <t t-if="co and f.segment"><td data-label="Next step" class="next" t-esc="opportunity(profiles.get(r.key)) || 'Review product mix'"/><td data-label="iPhones / orders"><t t-esc="money(r.phones)"/> / <t t-esc="r.orders"/></td></t>
           <t t-if="inv and (!f.pins.industry or s.checks)" t-call="tradeline_business.Classification"/>
           <td data-label="Comparison" t-if="co"><button class="flag" t-att-class="{warning: c.comparison !== 'Match', conflict: c.comparison === 'Different'}" t-on-click="() => this.expand(r)" t-att-aria-expanded="s.expanded === r.key ? 'true' : 'false'"><i t-if="c.comparison !== 'Match'" class="fa fa-exclamation-triangle" aria-hidden="true"/> <t t-esc="warning(c)"/> <t t-esc="s.expanded === r.key ? '−' : '+'"/></button>
             <div class="shortcuts" t-if="!inQueue and (c.partner or c.archiveInvoice)">
@@ -952,7 +964,7 @@
           <td data-label="Leading rep" t-if="co and !seller"><button t-on-click="() => this.drill(r, 'rep')" t-esc="r.leadingRep"/></td>
           <td data-label="Company / rep" t-if="inv"><t t-esc="c.name"/><small t-esc="r.doc.keys.rep"/><small t-esc="r.doc.repSource"/><small class="warn" t-if="r.doc.repHint">Archive salesperson · <t t-esc="r.doc.repHint"/> (unverified)</small></td>
           <t t-if="!grouped">
-          <td data-label="Net / unit" t-if="f.dimension === 'product'" t-esc="r.units > 0 ? money(r.net / r.units) : '—'"/>
+          <td data-label="Untaxed Amount / unit" t-if="f.dimension === 'product'" t-esc="r.units > 0 ? money(r.net / r.units) : '—'"/>
           <t t-if="!inv"><td data-label="Invoices / credits"><button t-on-click="() => this.drill(r, 'invoice')"><t t-esc="r.count"/> / <t t-esc="r.credits"/></button></td>
           <td data-label="Companies" t-if="!co"><button t-on-click="() => this.drill(r, 'company')" t-esc="r.accounts"/></td>
           <td data-label="Industries" t-if="f.dimension === 'rep' and !exploring"><button t-on-click="() => this.drill(r, 'industry')" t-esc="r.breadth"/></td></t>
@@ -1018,13 +1030,13 @@
           </t>
           <t t-if="inv">
             <button t-on-click="() => this.open(r.doc)">Open original document ↗</button><b>Full invoice before tax · <t t-esc="money(r.doc.net)"/></b>
-            <span t-if="r.doc.excludedLines"> · Excluded device lines without ABM vendor · <t t-esc="r.doc.excludedLines"/></span>
+            <span t-if="r.doc.excludedLines"> · Lines outside the ABM scope · <t t-esc="r.doc.excludedLines"/></span>
             <span t-if="r.doc.mismatch" class="warn"> · Reconciliation required</span>
             <div class="item" t-foreach="r.items" t-as="line" t-key="line.line">
               <span><b t-esc="line.product"/><small t-esc="line.sku"/></span>
               <span><t t-esc="line.raw || 'No family'"/> / <t t-esc="line.category || 'No category'"/></span>
               <span><t t-esc="line.family"/><small><t t-esc="line.basis"/><t t-if="line.vendor"> · ABM</t></small></span>
-              <span t-esc="line.qty"/><b t-esc="money(line.net)"/>
+              <span title="Product Quantity" t-esc="money(line.qty)"/><b title="Untaxed Amount" t-esc="money(line.net)"/>
             </div>
           </t>
         </td></tr>
@@ -1035,7 +1047,7 @@
     <p t-if="!d.rows.length and f.flag === 'review'">No reviews left in this selection. <button t-on-click="() => this.audit('Verified')">See verified accounts</button></p>
     <p t-elif="!d.rows.length and !inQueue">No matching sales. Check the date range or reset filters.</p>
     <footer class="reportFooter" t-if="d.rows.length">
-      <small><t t-esc="d.rows.length"/> <t t-esc="panelNames[f.dimension].toLowerCase()"/><t t-if="grouped"> in <t t-esc="d.subtotals.length"/> <t t-esc="panelNames[f.groupBy].toLowerCase()"/></t> · Market share uses filtered net sales <b t-esc="money(t.net)"/> <t t-esc="data.currency"/><t t-if="t.net &lt;= 0"> · No positive total</t></small>
+      <small><t t-esc="d.rows.length"/> <t t-esc="panelNames[f.dimension].toLowerCase()"/><t t-if="grouped"> in <t t-esc="d.subtotals.length"/> <t t-esc="panelNames[f.groupBy].toLowerCase()"/></t> · Market share uses filtered Untaxed Amount <b t-esc="money(t.net)"/> <t t-esc="data.currency"/><t t-if="t.net &lt;= 0"> · No positive total</t></small>
       <button aria-label="Previous page" t-att-disabled="!s.page" t-on-click="() => this.changePage(-1)"><i class="fa fa-chevron-left"/></button>
       <span>Page <t t-esc="s.page + 1"/> of <t t-esc="page.pages"/></span>
       <button aria-label="Next page" t-att-disabled="s.page + 1 >= page.pages" t-on-click="() => this.changePage(1)"><i class="fa fa-chevron-right"/></button>
@@ -1104,9 +1116,9 @@
   </td>
 </t>
 <t t-name="tradeline_business.ShareCells">
-  <td data-label="Market share" title="Share of filtered net sales"><span class="shareMeter" t-att-style="'--share:' + Math.max(0, Math.min(100,entry.share || 0)) + '%'" t-esc="percent(entry.share)"/></td>
+  <td data-label="Market share" title="Share of filtered Untaxed Amount"><span class="shareMeter" t-att-style="'--share:' + Math.max(0, Math.min(100,entry.share || 0)) + '%'" t-esc="percent(entry.share)"/></td>
   <t t-if="comparing and !inv">
-    <td data-label="Prior sales" t-esc="money(entry.prior)"/>
+    <td data-label="Prior Untaxed Amount" t-esc="money(entry.prior)"/>
     <td data-label="Change" t-att-class="{gain:entry.change > 0, loss:entry.change &lt; 0}" t-esc="percent(entry.change, true)"/>
   </t>
 </t>

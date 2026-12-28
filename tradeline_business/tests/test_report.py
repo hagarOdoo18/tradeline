@@ -7,15 +7,22 @@ class BusinessReportTest(TransactionCase):
     def setUp(self):
         super().setUp()
         self.admin = self.env.ref("base.user_admin")
-        self.admin.groups_id = [Command.link(self.env.ref("account.group_account_readonly").id)]
+        self.admin.groups_id = [
+            Command.link(self.env.ref("account.group_account_readonly").id),
+            Command.link(self.env.ref("accounting_customization.group_accounting_reporting_price_subtotal").id),
+        ]
         self.service = self.env["tradeline.business.dashboard"].with_user(self.admin)
         # Each test starts with the built-in taxonomy, even after an interactive QA run.
         self.env["ir.config_parameter"].sudo().set_param(self.service._mapping_key(), False)
 
+    def _vendor(self, name="ABM"):
+        partners = self.env["res.partner"].with_context(active_test=False)
+        return partners.search([("name", "=", name)], limit=1) or partners.create({"name": name})
+
     def test_sources(self):
         self.env.company.name = "Tradeline QA"
         customer = self.env["res.partner"].create({"name": "River School", "is_company": True})
-        vendor = self.env["res.partner"].create({"name": "ABM"})
+        vendor = self._vendor()
         product = self.env["product.product"].create({"name": "iPhone 16", "type": "consu", "vendor_id": vendor.id})
         archive = self.env["legacy.invoice"]
         for i, (kind, state) in enumerate([
@@ -53,13 +60,13 @@ class BusinessReportTest(TransactionCase):
         self.assertEqual(sum(item["net"] for doc in docs for item in doc["items"]), 270)
 
 
-    def test_archive_signal_does_not_reclassify_a_live_invoice(self):
+    def test_archived_company_does_not_reclassify_a_live_individual(self):
         self.env.company.name = "Tradeline QA"
         partner = self.env["res.partner"].create({"name": "Mariam Hassan"})
         team = self.admin.branch_ids[:1].name if "branch_ids" in self.admin._fields else False
         invoice = self.env["legacy.invoice"].create({
             "source_db": "qa", "source_id": 909, "partner_id": partner.id, "source_team_name": team,
-            "source_partner_name": "River School", "source_partner_tax_id": "123456789",
+            "source_partner_name": "River School", "source_partner_tax_id": "123456789", "source_partner_type": "company",
             "invoice_date": "2025-12-31", "amount_untaxed": 12, "state": "paid", "invoice_type": "out_invoice",
         })
         for i, vendor in enumerate(["ABM", "158445"], 1):
@@ -67,9 +74,11 @@ class BusinessReportTest(TransactionCase):
                 "source_id": 9090 + i, "invoice_id": invoice.id, "quantity": 1,
                 "source_family_name": "Mac", "source_vendor_name": vendor, "price_subtotal": 6,
             })
+        vendor = self._vendor()
+        product = self.env["product.product"].create({"name": "Cable", "vendor_id": vendor.id})
         move = self.env["account.move"].create({
             "move_type": "out_invoice", "partner_id": partner.id, "invoice_date": "2026-01-02",
-            "invoice_line_ids": [Command.create({"name": "Cable", "quantity": 1, "price_unit": 1})],
+            "invoice_line_ids": [Command.create({"product_id": product.id, "quantity": 1, "price_unit": 1})],
         })
         move.action_post()
         report = self.service.report("2025-12-31", "2026-01-02")
@@ -89,7 +98,7 @@ class BusinessReportTest(TransactionCase):
         team = self.admin.branch_ids[:1].name if "branch_ids" in self.admin._fields else False
         invoice = self.env["legacy.invoice"].create({
             "source_db": "live_11nov_2024", "source_id": 919, "source_team_name": team,
-            "source_partner_name": "River School", "source_partner_tax_id": "123456789",
+            "source_partner_name": "River School", "source_partner_tax_id": "123456789", "source_partner_type": "company",
             "invoice_date": "2025-12-31", "amount_untaxed": 60, "state": "paid", "invoice_type": "out_invoice",
         })
         for i, (label, vendor_id) in enumerate([
@@ -111,12 +120,16 @@ class BusinessReportTest(TransactionCase):
     def test_unlinked_archive_and_currency(self):
         self.env.company.name = "Tradeline QA"
         for i, currency in enumerate([self.env.company.currency_id.name, "OTHER"], 501):
-            self.env["legacy.invoice"].create({
+            invoice = self.env["legacy.invoice"].create({
                 "source_db": "qa", "source_id": i, "source_partner_id": 555,
                 "source_team_name": self.admin.branch_ids[:1].name if "branch_ids" in self.admin._fields else False,
-                "source_partner_name": "Academy LLC", "source_partner_type": "person",
+                "source_partner_name": "Academy LLC", "source_partner_type": "company",
                 "invoice_date": "2025-12-15", "amount_untaxed": 123,
                 "state": "open", "invoice_type": "out_invoice", "source_currency_name": currency,
+            })
+            self.env["legacy.invoice.line"].create({
+                "invoice_id": invoice.id, "source_id": i, "source_vendor_name": "ABM",
+                "name": "Cable", "quantity": 1, "price_subtotal": 100,
             })
         result = self.service.report("2025-12-01", "2025-12-31")
         key = "legacy:qa:555"
@@ -125,7 +138,33 @@ class BusinessReportTest(TransactionCase):
         docs = [d for d in result["docs"] if d["customer"] == key]
         self.assertEqual(len(docs), 1)
         self.assertTrue(docs[0]["mismatch"])
-        self.assertEqual(docs[0]["items"][0]["net"], 123)
+        self.assertEqual(docs[0]["net"], 123)
+        self.assertEqual([item["net"] for item in docs[0]["items"]], [100])
+
+    def test_archive_source_type_and_vendor_take_precedence_over_linked_records(self):
+        self.env.company.name = "Tradeline QA"
+        partner = self.env["res.partner"].create({"name": "Hill Bank", "is_company": True})
+        vendor = self._vendor()
+        cable = self.env["product.product"].create({"name": "Cable", "vendor_id": vendor.id})
+        invoices = self.env["legacy.invoice"].create([{
+            "source_db": "qa", "source_id": i, "partner_id": partner.id,
+            "source_team_name": self.admin.branch_ids[:1].name if "branch_ids" in self.admin._fields else False,
+            "source_partner_name": partner.name, "source_partner_type": kind,
+            "invoice_date": "2025-12-15", "amount_untaxed": 50, "state": "open", "invoice_type": "out_invoice",
+        } for i, kind in enumerate(("company", "person", False, "company"), 520)])
+        # The last invoice has no source lines. Its header cannot create an ABM sale.
+        for invoice in invoices[:-1]:
+            self.env["legacy.invoice.line"].create([{
+                "invoice_id": invoice.id, "source_id": i, "source_vendor_name": label,
+                "source_vendor_id": vendor_id, "product_id": cable.id, "quantity": i, "price_subtotal": 10,
+            } for i, (label, vendor_id) in enumerate([
+                ("ABM", 0), (False, 0), ("ABM Egypt", 0), ("Other", 0), (False, 158445),
+            ], 1)])
+        report = self.service.report("2025-12-15", "2025-12-15")
+        docs = [doc for doc in report["docs"] if doc["id"] in invoices.ids]
+        self.assertEqual([doc["id"] for doc in docs], [invoices[0].id])
+        self.assertEqual(sorted(item["qty"] for item in docs[0]["items"]), [1, 2])
+        self.assertEqual(docs[0]["excludedLines"], 3)
 
     def test_archive_only_decision(self):
         from odoo.exceptions import AccessError, ValidationError
@@ -136,6 +175,10 @@ class BusinessReportTest(TransactionCase):
             "source_partner_name": "Unnamed QA LLC", "source_partner_type": "company",
             "invoice_date": "2025-12-15", "amount_untaxed": 123,
             "state": "open", "invoice_type": "out_invoice",
+        })
+        self.env["legacy.invoice.line"].create({
+            "invoice_id": doc.id, "source_id": 654, "source_vendor_name": "ABM",
+            "name": "iPhone", "quantity": 1, "price_subtotal": 123,
         })
         key = "legacy:qa:765"
         report = lambda: self.service.report("2025-12-01", "2025-12-31")["customers"][key]
@@ -150,46 +193,96 @@ class BusinessReportTest(TransactionCase):
         with self.assertRaises(ValidationError):
             self.service.review_archive(*args)
 
-    def test_billing_contact_uses_parent_evidence(self):
-        self.env.company.name = "Tradeline QA"
+    def test_individual_billing_contact_and_tagged_person_are_not_company_sales(self):
         parent = self.env["res.partner"].create({"name": "Hill Bank", "is_company": True})
-        child = self.env["res.partner"].create({"name": "Buyer", "parent_id": parent.id})
-        move = self.env["account.move"].create({
-            "move_type": "out_invoice", "partner_id": child.id, "invoice_date": "2026-01-03",
-            "invoice_line_ids": [Command.create({
-                "name": "Test", "quantity": 1, "price_unit": 120, "tax_ids": [Command.clear()],
-            })],
-        })
-        move.action_post()
-        result = self.service.report("2026-01-01", "2026-01-31")
-        doc = next(d for d in result["docs"] if d["id"] == move.id)
-        self.assertEqual(doc["customer"], f"p{parent.id}")
-        self.assertNotIn("customerType", doc)
-
-    def test_tagged_person_untaxed_abm_lines_and_credits(self):
         tag = self.env["res.partner.category"].create({"name": "Telecom"})
-        partner = self.env["res.partner"].create({"name": "Nile QA", "category_id": [Command.link(tag.id)]})
-        vendor = self.env["res.partner"].create({"name": "ABM"})
-        abm, other, cable = self.env["product.product"].create([
-            {"name": "MacBook Air", "vendor_id": vendor.id}, {"name": "iPhone 16"}, {"name": "iPhone cable"},
+        contacts = self.env["res.partner"].create([
+            {"name": "Buyer", "parent_id": parent.id, "type": "invoice"},
+            {"name": "Nile QA", "category_id": [Command.link(tag.id)]},
+        ])
+        vendor = self._vendor()
+        product = self.env["product.product"].create({"name": "iPhone", "vendor_id": vendor.id})
+        moves = self.env["account.move"].create([{
+            "move_type": "out_invoice", "partner_id": contact.id, "invoice_date": "2026-01-03",
+            "invoice_line_ids": [Command.create({
+                "product_id": product.id, "quantity": 1, "price_unit": 120, "tax_ids": [Command.clear()],
+            })],
+        } for contact in contacts])
+        moves.action_post()
+        self.assertEqual(moves[0].commercial_partner_id, parent)
+        self.assertEqual(moves.mapped("company_type"), ["person", "person"])
+        result = self.service.report("2026-01-03", "2026-01-03")
+        self.assertFalse(any(doc["id"] in moves.ids for doc in result["docs"]))
+
+    def test_company_abm_lines_match_invoice_reporting(self):
+        # No business name, tag or VAT signal is necessary for a company invoice.
+        partner = self.env["res.partner"].create({"name": "Nile QA", "is_company": True})
+        vendor, other, lower = self._vendor(), self._vendor("ABM Egypt"), self._vendor("abm")
+        mac, cable, case, service, phone = self.env["product.product"].create([
+            {"name": "MacBook Air", "vendor_id": vendor.id},
+            {"name": "iPhone cable", "vendor_id": vendor.id},
+            {"name": "iPad case", "vendor_id": other.id},
+            {"name": "Repair service"},
+            {"name": "iPhone", "vendor_id": lower.id},
         ])
         tax = self.env["account.tax"].create({"name": "Test 14%", "amount": 14, "amount_type": "percent",
                                                "type_tax_use": "sale", "price_include_override": "tax_excluded"})
-        for kind in ["out_invoice", "out_refund"]:
-            move = self.env["account.move"].create({
-                "move_type": kind, "partner_id": partner.id, "invoice_date": "2026-01-04",
-                "invoice_line_ids": [Command.create({
-                    "product_id": product.id, "price_unit": price, "quantity": 1, "tax_ids": [Command.set(tax.ids)],
-                }) for product, price in [(abm, 100), (other, 80), (cable, 20)]],
-            })
-            self.assertEqual(move.amount_total, 228)
-            move.action_post()
-        result = self.service.report("2026-01-04", "2026-01-04")
-        key = f"p{partner.id}"
-        self.assertEqual(result["customers"][key]["comparison"], "Tag only")
-        docs = [doc for doc in result["docs"] if doc["customer"] == key]
-        self.assertEqual(sorted(sum(i["net"] for i in d["items"]) for d in docs), [-120, 120])
-        self.assertTrue(all(d["excludedLines"] == 1 and not d["mismatch"] for d in docs))
+        day = "2026-01-04"
+        dozen = self.env.ref("uom.product_uom_dozen")
+        mixed = [(mac, 100), (cable, 20), (case, 50), (service, 20), (phone, 10)]
+        moves = self.env["account.move"].create([{
+            "move_type": kind, "partner_id": partner.id, "invoice_date": day,
+            "invoice_line_ids": [Command.create({
+                "product_id": product.id, "price_unit": price, "quantity": 1,
+                "product_uom_id": (dozen if product == cable else product.uom_id).id,
+                "tax_ids": [Command.set(tax.ids)],
+            }) for product, price in items],
+        } for kind, items in [
+            ("out_invoice", mixed), ("out_refund", mixed), ("out_invoice", [(case, 15)]),
+            ("out_invoice", [(mac, 99)]),  # Leave the final invoice in draft.
+        ]])
+        moves[:-1].action_post()
+        self.assertEqual(moves[0].amount_total, 228)
+        reference = self.service.env["account.invoice.report"].search([
+            ("company_id", "=", self.env.company.id), ("state", "=", "posted"),
+            ("invoice_date", "=", day), ("move_type", "in", ["out_invoice", "out_refund"]),
+            ("move_id.company_type", "=", "company"), ("vendor_id.name", "=", "ABM"),
+            ("move_id", "in", moves.ids),
+        ])
+        self.assertEqual(len(reference), 4)
+        self.assertEqual(sorted(round(row.quantity, 6) for row in reference), [-12, -1, 1, 12])
+        result = self.service.report(day, day)
+        docs = [doc for doc in result["docs"] if doc["id"] in moves.ids]
+        self.assertEqual(sorted(doc["net"] for doc in docs), [-200, 200])
+        self.assertTrue(all(doc["excludedLines"] == 3 and not doc["mismatch"] for doc in docs))
+        items = [item for doc in docs for item in doc["items"]]
+        self.assertCountEqual([item["line"] for item in items], reference.ids)
+        expected = {row.id: row for row in reference}
+        for doc in docs:
+            for item in doc["items"]:
+                row = expected[item["line"]]
+                self.assertEqual(doc["id"], row.move_id.id)
+                self.assertEqual(item["vendor"], "ABM")
+                self.assertAlmostEqual(item["qty"], row.quantity)
+                self.assertAlmostEqual(item["net"], row.price_subtotal)
+        signatures = [result["reportSignature"]]
+        self.assertTrue(self.service.can_resume(result["scope"], signatures=signatures))
+        cable.vendor_id = other
+        self.assertFalse(self.service.can_resume(result["scope"], signatures=signatures))
+
+    def test_duplicate_abm_name_requires_review(self):
+        from odoo.exceptions import ValidationError
+        self._vendor()
+        self.env["res.partner"].create({"name": "ABM"})
+        with self.assertRaisesRegex(ValidationError, "ABM"):
+            self.service.report("2026-01-04", "2026-01-04")
+
+    def test_reporting_untaxed_amount_permission_is_required(self):
+        from odoo.exceptions import AccessError
+        group = self.env.ref("accounting_customization.group_accounting_reporting_price_subtotal")
+        self.admin.groups_id = [Command.unlink(group.id)]
+        with self.assertRaises(AccessError):
+            self.service.report("2026-01-04", "2026-01-04")
 
     def test_guide_uses_only_reported_tags(self):
         from ..dashboard import classification_guide
@@ -235,7 +328,7 @@ class BusinessReportTest(TransactionCase):
             doc = self.env["legacy.invoice"].create({
                 "source_db": "qa", "source_id": i, "partner_id": partner.id,
                 "source_team_name": self.admin.branch_ids[:1].name if "branch_ids" in self.admin._fields else False,
-                "source_partner_name": partner.name, "source_partner_type": "person",
+                "source_partner_name": partner.name, "source_partner_type": "company",
                 "invoice_date": "2025-12-10", "amount_untaxed": 160,
                 "state": "open", "invoice_type": "out_invoice",
             })
@@ -360,19 +453,22 @@ class BusinessReportTest(TransactionCase):
         service = self.service.with_context({}, allowed_company_ids=[self.admin.company_id.id],
                                             lang=self.admin.lang, tz=self.admin.tz or "UTC")
         today = fields.Date.context_today(service).isoformat()
-        args = ("2025-01-01", today)
+        args = ("2026-01-01", today)
         sample = dict(incomplete=False, customers={}, docs=[], scope=service._report_scope())
         with patch.object(type(service), "report", return_value=sample) as report:
             job = self.env.ref("tradeline_business.cron_business_snapshot")
             self.assertEqual(job.user_id, self.admin)
             job.ir_actions_server_id.with_user(job.user_id).run()
-            report.assert_called_once()
+            report.assert_called_once_with(fields.Date.to_date(args[0]), fields.Date.to_date(today))
             report.reset_mock()
             self.assertIn("asOf", service.open_report(*args))
             import base64, json, zlib
             wire = service.open_report(*args, packed=True)
             self.assertEqual(json.loads(zlib.decompress(base64.b64decode(wire["deflate"]))), sample)
             report.assert_not_called()
+            self.assertNotIn("asOf", service.open_report("2025-01-01", today))
+            report.assert_called_once_with("2025-01-01", today)
+            report.reset_mock()
             with self.assertRaises(AccessError):
                 service.with_user(self.env.ref("base.public_user")).open_report(*args)
             self.assertFalse(service.env["tradeline.business.snapshot"].has_access("read"))
@@ -452,7 +548,7 @@ class BusinessReportTest(TransactionCase):
         self.env["res.partner.category"].create(dict(name="Protected child", parent_id=tags[-1].id))
         partner = self.env["res.partner"].create(dict(
             name="River School", is_company=True, category_id=[Command.set(tags.ids)]))
-        vendor = self.env["res.partner"].create({"name": "ABM"})
+        vendor = self._vendor()
         product = self.env["product.product"].create({"name": "iPhone 16", "vendor_id": vendor.id})
         move = self.env["account.move"].create(dict(
             move_type="out_invoice", partner_id=partner.id, invoice_date="2026-01-02",

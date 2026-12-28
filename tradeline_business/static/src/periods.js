@@ -1,11 +1,20 @@
 /** @odoo-module **/
 
 const firstReportDay = "2025-01-01";
+const firstInvoiceDay = "2026-01-01";
 const reportDay = value => luxon.DateTime.fromISO(value, {zone: "utc"});
+
+function invoicePeriod(today) {
+    const year = Number(today.slice(0, 4));
+    return {
+        calendar: "calendar", year, quarter: year === 2026 ? 0 : "live",
+        start: firstInvoiceDay, end: today,
+    };
+}
 
 export function periodState(today) {
     return {
-        calendar: "calendar", year: Number(today.slice(0, 4)), quarter: "all",
+        ...invoicePeriod(today),
         compare: "", compareFrom: "", compareTo: "",
     };
 }
@@ -113,6 +122,10 @@ export const periodControls = {
 
     pickRange(value) {
         const s = this.s;
+        if (value === "live") {
+            Object.assign(s, invoicePeriod(this.today));
+            return this.applyPeriod(true);
+        }
         s.quarter = value;
         if (value === "custom") return;
         const months = value === "all" ? 0 : Number(value.slice(-1));
