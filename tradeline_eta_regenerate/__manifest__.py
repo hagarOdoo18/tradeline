@@ -1,7 +1,7 @@
 {
     'name': 'Tradeline ETA \u2014 Regenerate & Resend',
     'version': '18.0.1.0.0',
-    'summary': 'Clear a rejected/unsent ETA document cached JSON and re-queue it for a fresh build and submission.',
+    'summary': 'Keep credit-note unit prices from exceeding the original (DR315), and regenerate/resend a rejected ETA document.',
     'description': """
 Adds a single invoice action, "Regenerate ETA JSON & resend", that clears the
 cached ETA wire document (job payload, e_invoice_json/canonical, signature) of a
