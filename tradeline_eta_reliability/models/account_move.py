@@ -303,6 +303,7 @@ class AccountMove(models.Model):
         self.ensure_one()
         D = lambda value: Decimal(str(value))
         Q = lambda value: float(D(value).quantize(Decimal('.00001'), rounding=ROUND_HALF_UP))
+        Q4 = lambda value: float(D(value).quantize(Decimal('.0001'), rounding=ROUND_HALF_UP))  # amountEGP at 4 dp
         if self.company_id.currency_id != self.env.ref('base.EGP'):
             raise UserError(_('Posted EGP balances are required to reconcile ETA calculations.'))
         source = self.invoice_line_ids.filtered(lambda line: line.product_id and line.quantity)
@@ -386,7 +387,7 @@ class AccountMove(models.Model):
                 taxable = [item for item in line.get('taxableItems', []) if not item.get('amount') and not item.get('rate')]
             line.update(salesTotal=Q(sales), netTotal=Q(net), total=Q(net + signed_tax),
                         discount={'rate': Q(discount), 'amount': Q(sales - net)}, taxableItems=taxable)
-            line['unitValue'] = {'currencySold': self.currency_id.name, 'amountEGP': Q(amount_egp)}
+            line['unitValue'] = {'currencySold': self.currency_id.name, 'amountEGP': Q4(amount_egp)}
             if foreign:
                 line['unitValue'].update(amountSold=Q(amount_sold), currencyExchangeRate=Q(rate))
             totals['sales'] += D(line['salesTotal']); totals['discount'] += D(line['discount']['amount'])
