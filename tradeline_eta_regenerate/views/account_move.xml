@@ -1,0 +1,16 @@
+<odoo>
+    <record id="view_move_form_eta_regenerate" model="ir.ui.view">
+        <field name="name">account.move.form.eta.regenerate</field>
+        <field name="model">account.move</field>
+        <field name="inherit_id" ref="account.view_move_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//form/header" position="inside">
+                <button name="action_eta_force_regenerate" type="object"
+                        string="Regenerate ETA JSON &amp; resend"
+                        groups="tradeline_eta_reliability.group_eta_workspace"
+                        invisible="state != 'posted' or move_type not in ('out_invoice', 'out_refund')"
+                        confirm="This clears the cached ETA document and re-queues it for a fresh build and submission. A document ETA has already accepted is left untouched. Continue?"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>
