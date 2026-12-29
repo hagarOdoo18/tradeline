@@ -408,7 +408,7 @@ class AccountMove(models.Model):
         return document
 
     def _eta_issue_timestamp(self):
-        """Represent the Egyptian invoice date in the UTC timestamp ETA requires."""
+        """UTC timestamp ETA requires: today (Cairo) as the issue date for all invoices."""
         self.ensure_one()
         job = self.eta_job_ids.sudo()
         if job and job.issue_date_policy == 'current':
@@ -417,13 +417,16 @@ class AccountMove(models.Model):
                 raise UserError(_('The queue must prepare the approved ETA issue time before generating this document.'))
             return job.current_issue_datetime.strftime('%Y-%m-%dT%H:%M:%SZ')
         cairo = pytz.timezone('Africa/Cairo')
+        # Choice (b): issue date is the submission day (today, Cairo), not invoice_date.
+        today = fields.Datetime.context_timestamp(
+            self.with_context(tz='Africa/Cairo'), fields.Datetime.now()).date()
         if self.create_date:
             created = pytz.utc.localize(self.create_date)
-            if created.astimezone(cairo).date() == self.invoice_date:
+            if created.astimezone(cairo).date() == today:
                 # Retain the stored issue-time evidence when it belongs to the
                 # invoice's date; midnight would age a late-night invoice by hours.
                 return created.strftime('%Y-%m-%dT%H:%M:%SZ')
-        midnight = datetime.combine(self.invoice_date, time.min)
+        midnight = datetime.combine(today, time.min)
         try:
             issued = cairo.localize(midnight, is_dst=None)
         except pytz.AmbiguousTimeError:

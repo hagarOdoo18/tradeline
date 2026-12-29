@@ -95,7 +95,11 @@ class EtaJob(models.Model):
                 raise UserError(_('Approve the current ETA issue date before preparing this document.'))
             return fields.Datetime.context_timestamp(
                 self.with_context(tz='Africa/Cairo'), fields.Datetime.now()).date()
-        return self.move_id.invoice_date
+        # Choice (b): the effective ETA issue date is the submission day
+        # (today, Cairo) for every invoice, not the original invoice date.
+        # This also stops the submission-window check from blocking older ones.
+        return fields.Datetime.context_timestamp(
+            self.with_context(tz='Africa/Cairo'), fields.Datetime.now()).date()
 
     def action_approve_current_issue_date(self):
         """Explicit date treatment for a document known not to be accepted at ETA."""
