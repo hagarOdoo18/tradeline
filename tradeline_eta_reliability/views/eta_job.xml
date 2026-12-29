@@ -32,6 +32,7 @@
                     <field name="eta_user_is_admin" invisible="1"/>
                     <button name="action_send_now" type="object" string="Send to ETA now" class="btn-primary" icon="fa-paper-plane" groups="tradeline_eta_reliability.group_eta_workspace" invisible="state in ('valid', 'accepted') or not eta_user_is_admin"/>
                     <button name="action_check_status_now" type="object" string="Check ETA status" icon="fa-refresh" groups="tradeline_eta_reliability.group_eta_workspace"/>
+                    <button name="action_force_recheck_now" type="object" string="Recheck now" icon="fa-history" groups="tradeline_eta_reliability.group_eta_workspace" invisible="state != 'unknown'" help="Push a parked ETA submission back through the read-only reconciliation now, instead of waiting for the queue. Never resends."/>
                     <button name="action_fix_customer" type="object" string="Customer details" groups="tradeline_eta_reliability.group_eta_workspace"/>
                     <button name="action_open_invoice" type="object" string="Open invoice" class="btn-primary"/>
                     <button name="action_approve_current_issue_date" type="object" string="Approve current ETA issue date" groups="account.group_account_invoice,base.group_system" invisible="state not in ('queued', 'blocked')"/>

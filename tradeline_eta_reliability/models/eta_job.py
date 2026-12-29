@@ -34,6 +34,7 @@ NATIVE_BATCH_SECONDS = 8
 NATIVE_MAINTENANCE_SECONDS = 120
 NATIVE_SCHEDULE = ('queued', 'review', 'queued', 'accepted', 'review', 'unknown', 'review')
 RECEIPT_RECONCILIATION_AGE = timedelta(minutes=30)
+RECEIPT_RECHECK_INTERVAL = 180  # seconds between GET-only reconciliation rechecks
 HISTORICAL_REVIEW_INTERVAL = timedelta(minutes=1)
 HISTORICAL_REVIEW_MAX_WAIT = timedelta(minutes=5)
 
@@ -344,7 +345,7 @@ class EtaJob(models.Model):
             checked = fields.Datetime.now()
             local = fields.Datetime.context_timestamp(self.with_context(tz='Africa/Cairo'), checked)
             self.write({'state': 'unknown', 'checked_at': checked, 'failures': 0,
-                'next_attempt': checked + timedelta(seconds=900),
+                'next_attempt': checked + timedelta(seconds=RECEIPT_RECHECK_INTERVAL),
                 'last_error': _('ETA receipt search completed %s (Cairo): no matching receipt was found in the checked period. '
                     'Delivery remains unconfirmed; no duplicate was sent.', local.strftime('%d %b %Y %H:%M:%S'))})
             if self.attempted_at and checked - self.attempted_at >= RECEIPT_RECONCILIATION_AGE:
@@ -352,7 +353,7 @@ class EtaJob(models.Model):
             return
         # A partial/conflicting lookup is not progress or permission to resend.
         # Keep GET-only reconciliation, but yield the lane until its next check.
-        self._delay('Submission outcome needs reconciliation. No duplicate was sent.', seconds=900, state='unknown')
+        self._delay('Submission outcome needs reconciliation. No duplicate was sent.', seconds=RECEIPT_RECHECK_INTERVAL, state='unknown')
         if (self.attempted_at and self.failures >= 3
                 and scan_end - self.attempted_at >= RECEIPT_RECONCILIATION_AGE):
             self._hold_unconfirmed_receipt()
@@ -990,4 +991,22 @@ class EtaJob(models.Model):
             elif job.state != 'unknown' and (not job.attempted_at or job.safe_to_retry):
                 job.write({'state': 'queued', 'next_attempt': False, 'payload': False,
                            'attempted_at': False, 'safe_to_retry': False})
+        return True
+
+    def action_force_recheck_now(self):
+        """Push a parked 'unknown' job back through GET-only reconciliation now.
+
+        action_recheck() skips 'unknown' by design, which leaves these jobs
+        parked until a human intervenes. This opens the sanctioned recheck
+        gate (receipt_recheck_pending) and marks the job due immediately, so
+        the queue runs _check_corrected_receipt on its next (short) cycle.
+        It never POSTs and so can never create a duplicate at ETA.
+        """
+        self.check_access('read')
+        self.move_id.check_access('write')
+        now = fields.Datetime.now()
+        for job in self.sudo():
+            if job.state != 'unknown':
+                continue
+            job.write({'receipt_recheck_pending': True, 'next_attempt': now})
         return True

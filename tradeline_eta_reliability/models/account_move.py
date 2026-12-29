@@ -664,9 +664,14 @@ class AccountMove(models.Model):
     def action_update_electronic_invoice_status(self):
         self.check_access('write')
         self._eta_enqueue()
-        jobs = self.env['tradeline.eta.job'].sudo().search([
-            ('move_id', 'in', self.ids), '|',
-            ('move_id.e_invoice_uuid', '!=', False), ('move_id.l10n_eg_uuid', '!=', False)])
+        all_jobs = self.env['tradeline.eta.job'].sudo().search([('move_id', 'in', self.ids)])
+        # Stuck 'unknown' jobs are skipped by action_recheck by design, so from
+        # the invoice they would stay parked. Open the GET-only recheck gate and
+        # mark them due now so the queue reconciles them promptly; never resends.
+        stuck = all_jobs.filtered(lambda j: j.state == 'unknown')
+        if stuck:
+            stuck.write({'receipt_recheck_pending': True, 'next_attempt': fields.Datetime.now()})
+        jobs = all_jobs.filtered(lambda j: j.move_id.e_invoice_uuid or j.move_id.l10n_eg_uuid)
         # Use the same full-history routing as the log's Refresh action. Polling
         # one UUID must not erase a duplicate warning or a held source comparison.
         jobs.action_recheck()
