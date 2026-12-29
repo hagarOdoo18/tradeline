@@ -1,9 +1,20 @@
 from odoo import api, models, _
 
 from datetime import date
+from odoo.tools.float_utils import  json_float_round
 
 class AccountEdiFormat(models.Model):
     _inherit = 'account.edi.format'
+
+
+    @api.model
+    def _l10n_eg_edi_round(self, amount, precision_digits=4):
+        """
+            This method is call for rounding.
+            If anything is wrong with rounding then we quick fix in method
+        """
+        return json_float_round(amount, precision_digits)
+
 
     def _check_move_configuration(self, invoice):
         errors = []
