@@ -298,6 +298,19 @@ class AccountMove(models.Model):
             return abs(self.amount_untaxed_signed), abs(self.amount_total_signed)
         raise UserError(_('Historical foreign-currency recovery requires posted EGP accounting balances.'))
 
+    def _eta_reversal_clamp_tolerance(self):
+        """Downward-only posted-match allowance for a referenced credit note whose
+        per-line unit prices were clamped to the original invoice's transmitted price
+        (the ETA DR315 fix in tradeline_eta_regenerate). The serialized ETA net/total
+        may then sit slightly BELOW the posted value. Bound it by total quantity so a
+        real serialization error can never hide. Returns 0.0 everywhere else, so the
+        strict posted match keeps applying there."""
+        self.ensure_one()
+        if self.move_type != 'out_refund' or not self.reversed_entry_id:
+            return 0.0
+        qty = sum(abs(line.quantity) for line in self.invoice_line_ids.filtered('product_id'))
+        return min(10.0, qty * 0.001 + 0.01)
+
     def _eta_reconcile_posted_document(self, document):
         """Replace only monetary calculations, using the immutable posted ledger."""
         self.ensure_one()

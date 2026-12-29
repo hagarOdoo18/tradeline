@@ -896,8 +896,13 @@ class EtaHistoricalRecovery(models.Model):
             current = self._historical_source()
             # Net and final totals reconcile the posted signed tax difference,
             # including withholding taxes whose ETA taxTotals amounts are positive.
-            if (abs(float(current['totalAmount']) - expected_total) >= .005
-                    or abs(float(current['netAmount']) - expected_net) >= .005):
+            clamp_tol = max(.005, move._eta_reversal_clamp_tolerance())
+            gen_total, gen_net = float(current['totalAmount']), float(current['netAmount'])
+            # A referenced credit note whose unit prices were clamped down to the
+            # original invoice's (ETA DR315) may serialize slightly BELOW posted;
+            # allow that bounded downward gap, but never an amount above posted.
+            if (gen_total - expected_total >= .005 or expected_total - gen_total >= clamp_tol
+                    or gen_net - expected_net >= .005 or expected_net - gen_net >= clamp_tol):
                 raise UserError(_('Generated ETA net or final amount differs from posted accounting values. IT must correct serialization; no document was submitted.'))
             self.historical_source_hash = hashlib.sha256(json.dumps(fiscal(current), sort_keys=True, ensure_ascii=False).encode()).hexdigest()
             proof = verified[0] if verified is not None else self._history_snapshot()
