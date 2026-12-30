@@ -217,6 +217,7 @@ class ConfigurationDay(models.Model):
                         'new_untaxed_amount': new_invoices[invoice_key]['new_untaxed_amount'],
                         'new_total_amount': new_invoices[invoice_key]['new_total_amount'],
                         'new_tax_amount': new_invoices[invoice_key]['new_tax_amount'],
+                        'invoiced': new_invoices[invoice_key]['invoiced'],
                         'config_day_id': day.id,
                         'confirm': True,
                     })
@@ -358,9 +359,7 @@ class ConfigurationDay(models.Model):
         return False
 
     def _notify_daily_count_mismatch(self, day_date, mismatches):
-        """Send one summary e-mail, via an editable mail template, listing every
-        branch whose counts differ. Recipients, subject and layout are all set
-        from the Odoo UI (Settings > Technical > Email > Templates)."""
+
         template = self.env.ref(
             'tradeline_mall_integration.mail_template_daily_count_mismatch',
             raise_if_not_found=False,
@@ -435,7 +434,7 @@ class ConfigurationDay(models.Model):
                     ("Not Allowed"))
 
     def get_all_invoice_by_date_and_branch(self,day):
-        all_invoices = self.env['account.move'].search([('invoice_date','=',day.date),('branch_id','=',day.branch_id.id),('payment_state','in',['not_paid','paid','in_payment','partial','reversed'])])
+        all_invoices = self.env['account.move'].search([('invoice_date','=',day.date),('branch_id','=',day.branch_id.id),('state','=','posted'),('payment_state','in',['not_paid','paid','in_payment','partial','reversed'])])
         if all_invoices:
             return all_invoices
         else:
@@ -473,7 +472,8 @@ class ConfigurationDay(models.Model):
                                                                        'new_tax_amount':new_tax_amount,
                                                                        'new_total_amount':new_total_amount,
                                                                        'date':invoice.invoice_date,
-                                                                        'branch_id': invoice.branch_id.id,})
+                                                                        'branch_id': invoice.branch_id.id,
+                                                                       'invoiced': invoice.id,})
                             else:
                                 invoice_dic.setdefault(invoice.name, {'untaxed_amount': -1*invoice.amount_untaxed,
                                                                         'total_amount': -1*invoice.amount_total,
@@ -482,7 +482,8 @@ class ConfigurationDay(models.Model):
                                                                         'new_tax_amount': -1*new_tax_amount,
                                                                         'new_total_amount': -1*new_total_amount,
                                                                         'date': invoice.invoice_date,
-                                                                        'branch_id': invoice.branch_id.id, })
+                                                                        'branch_id': invoice.branch_id.id,
+                                                                       'invoiced': invoice.id, })
 
                     else:
                         if invoice.name not in invoice_dic.keys():
@@ -495,6 +496,7 @@ class ConfigurationDay(models.Model):
                                                                        'new_total_amount':invoice.amount_total,
                                                                        'date': invoice.invoice_date,
                                                                        'branch_id': invoice.branch_id.id,
+                                                                       'invoiced': invoice.id,
                                                                        })
                             else:
                                 invoice_dic.setdefault(invoice.name, {'untaxed_amount': -1*invoice.amount_untaxed,
@@ -505,6 +507,7 @@ class ConfigurationDay(models.Model):
                                                                         'new_total_amount': -1*invoice.amount_total,
                                                                         'date': invoice.invoice_date,
                                                                         'branch_id': invoice.branch_id.id,
+                                                                       'invoiced': invoice.id,
                                                                         })
 
                 else:
@@ -519,6 +522,7 @@ class ConfigurationDay(models.Model):
                                                                     'new_total_amount': invoice.amount_total,
                                                                     'date': invoice.invoice_date,
                                                                     'branch_id': invoice.branch_id.id,
+                                                                       'invoiced': invoice.id,
                                                                     })
                         else:
                             invoice_dic.setdefault(invoice.name, {'untaxed_amount': -1 * invoice.amount_untaxed,
@@ -529,6 +533,7 @@ class ConfigurationDay(models.Model):
                                                                     'new_total_amount': -1 * invoice.amount_total,
                                                                     'date': invoice.invoice_date,
                                                                     'branch_id': invoice.branch_id.id,
+                                                                       'invoiced': invoice.id,
                                                                     })
 
         #     if invoice.name not in invoice_dic.keys():

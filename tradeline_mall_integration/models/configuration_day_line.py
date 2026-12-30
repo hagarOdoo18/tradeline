@@ -42,3 +42,8 @@ class ConfigurationDayLine(models.Model):
         string='Config_day_id',
         required=False)
 
+    invoiced = fields.Many2one(
+        comodel_name='account.move',
+        string='Invoiced',
+        readonly=True)
+

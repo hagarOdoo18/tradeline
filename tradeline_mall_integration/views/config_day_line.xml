@@ -34,6 +34,7 @@
                 <list string="integration_mall_list">
                         <field name="date"/>
                         <field name="invoices_number"/>
+                        <field name="invoiced"/>
                         <field name="branch_id"/>
                         <field name="untaxed_amount" sum="Total" groups="tradeline_mall_integration.group_manager_integration_mall"  string="Old Untaxed Amount"/>
                         <field name="tax_amount" sum="Total" groups="tradeline_mall_integration.group_manager_integration_mall" string="Old Tax Amount"/>
