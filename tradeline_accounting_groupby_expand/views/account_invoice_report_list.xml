@@ -11,6 +11,7 @@
                     <field name="inventory_unit_cost_used" string="Unit Cost Used" optional="show" groups="accounting_customization.group_accounting_reporting_valuation"/>
                     <field name="inventory_unit_cost_untaxed_used" string="Unit Cost Untaxed Used" optional="show" groups="accounting_customization.group_accounting_reporting_valuation"/>
                     <field name="margin_reasoning" string="Margin Reasoning" optional="show" groups="accounting_customization.group_accounting_reporting_Margin"/>
+                    <field name="partner_category_id" string="Customer Tags" widget="many2many_tags" optional="hide"/>
                 </xpath>
             </field>
         </record>

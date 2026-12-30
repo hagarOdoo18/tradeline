@@ -74,6 +74,15 @@ class AccountInvoiceReport(models.Model):
         string='Point',
         required=False)
 
+    partner_category_id = fields.Many2many(
+        comodel_name='res.partner.category',
+        relation='account_invoice_report_partner_category_rel',
+        column1='report_id',
+        column2='category_id',
+        string='Customer Tags',
+        readonly=True,
+    )
+
 
     price_subtotal_currency = fields.Float(string='Untaxed Amount in Currency', groups='accounting_customization.group_accounting_reporting_price_subtotal_currency',readonly=True)
     price_subtotal = fields.Float(string='Untaxed Amount',groups='accounting_customization.group_accounting_reporting_price_subtotal' , readonly=True)
@@ -116,6 +125,40 @@ class AccountInvoiceReport(models.Model):
     )
 
 
+
+    def init(self):
+        # ``account.invoice.report`` is a read-only SQL view whose row id is the
+        # account.move.line id.  Customer Tags is a many2many; to allow Group By
+        # / filtering by tag without duplicating report rows (which would inflate
+        # every amount measure), the m2m relation table is replaced by a SQL view
+        # mapping each report row -> the customer's tag ids.  Odoo skips managing
+        # the relation once it already exists (table_exists() sees the view), so
+        # this survives upgrades.
+        super().init()
+        self.env.cr.execute("""
+            DO $$
+            BEGIN
+                IF EXISTS (SELECT 1 FROM pg_class
+                           WHERE relname = 'account_invoice_report_partner_category_rel'
+                             AND relkind = 'r') THEN
+                    EXECUTE 'DROP TABLE account_invoice_report_partner_category_rel CASCADE';
+                ELSIF EXISTS (SELECT 1 FROM pg_class
+                              WHERE relname = 'account_invoice_report_partner_category_rel'
+                                AND relkind = 'v') THEN
+                    EXECUTE 'DROP VIEW account_invoice_report_partner_category_rel CASCADE';
+                END IF;
+            END $$;
+        """)
+        self.env.cr.execute("""
+            CREATE VIEW account_invoice_report_partner_category_rel AS (
+                SELECT line.id AS report_id,
+                       rel.category_id AS category_id
+                FROM account_move_line line
+                JOIN account_move move ON move.id = line.move_id
+                JOIN res_partner_res_partner_category_rel rel
+                    ON rel.partner_id = move.partner_id
+            )
+        """)
 
     def _select(self) -> SQL:
             cost_qty_expr = "(line.quantity / NULLIF(COALESCE(uom_line.factor, 1) / COALESCE(uom_template.factor, 1), 0.0))"

@@ -27,6 +27,7 @@
                         <filter name="group_by_move_type" string="Move Type" context="{'group_by': 'move_type'}"/>
                         <filter name="group_by_margin_reasoning" string="Margin Reasoning" context="{'group_by': 'margin_reasoning'}" groups="accounting_customization.group_accounting_reporting_Margin"/>
                         <filter name="group_by_partner_id" string="Partner" context="{'group_by': 'partner_id'}"/>
+                        <filter name="group_by_partner_category_id" string="Customer Tag" context="{'group_by': 'partner_category_id'}"/>
                         <filter name="group_by_preferred_payment_method_line_id" string="Payment Method" context="{'group_by': 'preferred_payment_method_line_id'}"/>
                         <filter name="group_by_payment_state" string="Payment Status" context="{'group_by': 'payment_state'}"/>
                         <filter name="group_by_point" string="Point" context="{'group_by': 'point'}"/>
@@ -77,6 +78,7 @@
                     <field name="inventory_unit_cost_used" string="Unit Cost Used" groups="accounting_customization.group_accounting_reporting_valuation"/>
                     <field name="inventory_unit_cost_untaxed_used" string="Unit Cost Untaxed Used" groups="accounting_customization.group_accounting_reporting_valuation"/>
                     <field name="sub_categ_id" string="Sub Category"/>
+                    <field name="partner_category_id" string="Customer Tag"/>
                 </xpath>
             </field>
         </record>
