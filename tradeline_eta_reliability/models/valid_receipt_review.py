@@ -1,0 +1,228 @@
+"""One administrator-initiated, receipt-only review of the December closing list."""
+import hashlib
+import json
+import logging
+import time
+from datetime import datetime, timedelta
+from decimal import Decimal
+
+import psycopg2
+import requests
+
+from odoo import api, fields, models, _
+from odoo.exceptions import AccessError, UserError
+
+from .client import EtaError
+from .processing_window import check_processing_window, EtaStopped
+from .staff_workflow import StatusClient
+
+_logger = logging.getLogger(__name__)
+PREFIX = 'Existing Valid receipt differs from posted source:'
+# Sorted company|invoice pairs from the audited worklist. No customer data.
+SCOPE = 'c51545f8c6293c8f914d5dd941b0628923a67cd63b370f4cd56065f934bdd443'
+MODULE = 'tradeline_eta_reliability.'
+
+
+class ExistingReceiptReview(models.Model):
+    _inherit = 'tradeline.eta.job'
+
+    receipt_audit_state = fields.Selection([
+        ('pending', 'Checking receipts'), ('linked', 'Verified and linked'),
+        ('held', 'Needs review'), ('unavailable', 'Evidence unavailable')],
+        string='Receipt review', readonly=True, copy=False, index='btree_not_null', groups='base.group_system')
+    receipt_audit_note = fields.Char('Receipt evidence', readonly=True, copy=False, groups='base.group_system')
+    receipt_audit_time = fields.Datetime('Reviewed', readonly=True, copy=False, groups='base.group_system')
+    receipt_audit_due = fields.Datetime('Next lookup', readonly=True, copy=False, groups='base.group_system')
+    receipt_audit_failures = fields.Integer(readonly=True, copy=False, groups='base.group_system')
+
+    def write(self, vals):
+        if not self.env.su and any(k.startswith('receipt_audit_') for k in vals):
+            raise AccessError(_('Only the receipt verification worker can change review evidence.'))
+        return super().write(vals)
+
+    def _receipt_scope(self):
+        keys = sorted(j.company_id.name.strip() + '|' + j.move_id.name.strip() for j in self)
+        return len(keys) == 426 and hashlib.sha256('\n'.join(keys).encode()).hexdigest() == SCOPE
+
+    def action_receipt_review(self):
+        if not self.env.user.has_group('base.group_system'):
+            raise AccessError(_('Only administrators can open the receipt review.'))
+        self.check_access('read')
+        return {'type': 'ir.actions.act_window', 'name': _('Existing receipts — reconciliation only'),
+                'res_model': self._name, 'views': [(self.env.ref(MODULE + 'eta_receipt_audit_list').id, 'list')],
+                'domain': [('receipt_audit_state', '!=', False)],
+                'context': {'create': False, 'group_by': 'receipt_audit_state'}}
+
+    def action_start_receipt_review(self):
+        action = self.action_receipt_review()
+        self.env['res.users']._eta_check_workspace_access()
+        if not self._immediate_dispatch_enabled():
+            raise UserError(_('The enabled production database and processing window are required.'))
+        self.env.cr.execute('SELECT pg_try_advisory_xact_lock(741189, 1)')
+        if not self.env.cr.fetchone()[0]:
+            raise UserError(_('Another receipt review is starting.'))
+        if self.sudo().search_count([('receipt_audit_state', '!=', False)]):
+            return action
+        jobs = self.search([('state', '=', 'blocked'), ('last_error', '=like', PREFIX + '%')])
+        jobs.check_access('write')
+        jobs.move_id.check_access('read')
+        if not jobs._receipt_scope():
+            raise UserError(_('The audited 426 company and invoice identifiers changed. No records were scheduled.'))
+        jobs.sudo().write({'receipt_audit_state': 'pending', 'receipt_audit_due': fields.Datetime.now()})
+        self.env.ref(MODULE + 'cron_receipt_verification').sudo()._trigger()
+        return action
+
+    def _reconcile_verified_receipt(self, client):
+        """Called only in a locked savepoint with a GET-only client. No fallback to dispatch."""
+        self.ensure_one()
+        move = self.move_id
+        if (not isinstance(client, StatusClient) or client.company != self.company_id
+                or self.state != 'blocked' or not (self.last_error or '').startswith(PREFIX)
+                or move.state != 'posted' or move.move_type not in ('out_invoice', 'out_refund')
+                or not move.invoice_date or self.receipt_reconciliation_required or self.receipt_recheck_pending
+                or self.duplicate_retry_at or self.duplicate_payload_hash or self.historical_review
+                or getattr(self, 'cancel_resend_approved', False)):
+            return 'held', 'The source or delivery hold changed. Check it manually.'
+        self._assert_eta_number_unique()
+        before = self._historical_financial_fingerprint()
+        if not self.historical_fingerprint or self.historical_fingerprint != before:
+            return 'held', 'Original posted accounting fingerprint unavailable or changed.'
+        proof = self._history_snapshot()
+        if not proof or datetime.combine(move.invoice_date, datetime.min.time()) < proof['from']:
+            return 'unavailable', 'Complete invoice history is unavailable.'
+        receipts = self._history_candidates(client, proof)
+        if any(r.get('status') not in ('Valid', 'Invalid', 'Rejected', 'Cancelled') for r in receipts):
+            return 'held', 'Pending or unrecognized receipt in the authority history.'
+        valid = [r for r in receipts if r['status'] == 'Valid']
+        if len(valid) != 1:
+            return 'held', 'Valid receipts found: %s. Unique match required.' % len(valid)
+        raw = valid[0]
+        uuid = raw['uuid']
+        known = {u for u in (move.e_invoice_uuid, move.l10n_eg_uuid) if u}
+        if not uuid or raw['internalId'] != move.name or not known.issubset({r['uuid'] for r in receipts}):
+            return 'held', 'Recorded and authoritative receipt identifiers could not be reconciled.'
+        if any(r['status'] in ('Rejected', 'Cancelled') and r['uuid'] in known for r in receipts):
+            return 'held', 'Review the recorded cancellation or rejection and its replacement.'
+        if (self.attempted_at or self.attempts) and not self.safe_to_retry and not any(
+                r.get('submissionUUID') and r['submissionUUID'] == self.submission_uuid for r in receipts):
+            return 'held', 'An earlier transmission could not be attributed to a receipt.'
+        if self.env['account.move'].sudo().search_count([('id', '!=', move.id), '|',
+                ('e_invoice_uuid', '=', uuid), ('l10n_eg_uuid', '=', uuid)]):
+            return 'held', 'Another Odoo document already uses the valid UUID.'
+        current = self._historical_source()
+        document = raw['document']
+        if isinstance(document, str):
+            document = json.loads(document)
+        self._assert_eta_document_issuer(document)
+        self._assert_eta_document_issuer(current)
+        net, total = move._eta_posted_amounts()
+        for doc in (document, current):
+            if (doc.get('documentType') != ('I' if move.move_type == 'out_invoice' else 'C')
+                    or not doc.get('invoiceLines')
+                    or any(abs(Decimal(str(doc[key])) - Decimal(str(amount))) >= Decimal('0.005')
+                        for key, amount in (('netAmount', net), ('totalAmount', total)))):
+                return 'held', 'Document type or amounts do not match the posted invoice.'
+        match = self._verified_existing_match(raw, current)
+        if not match:
+            return 'held', 'One valid receipt. Identity, line or amount differences remain unproven.'
+        signature = next((s.get('value') for s in document.get('signatures', [])
+                          if s.get('signatureType') == 'I'), None)
+        if not signature:
+            return 'held', 'Signed issuer document missing.'
+        self._historical_archive(proof, receipts, 'Link only: ' + str(match), current_source=current)
+        payload = json.dumps({'documents': [document]}, ensure_ascii=False, separators=(',', ':'))
+        # Preserve the old attachment through the archive. Only the ordinary
+        # authority applicator can set the approved state or install a new one.
+        move.write({'e_invoice_uuid': False, 'e_invoice_long_id': False, 'e_invoice_date': False,
+                    'l10n_eg_eta_json_doc_id': False, 'e_invoice_issue': False, 'e_invoice_json': repr(document),
+                    'e_invoice_canonical': False, 'static_signature': signature, 'invoice_signed': True})
+        self.write({'payload': payload, 'payload_hash': hashlib.sha256(payload.encode()).hexdigest(),
+                    'submission_uuid': False, 'historical_reviewed_at': fields.Datetime.now(),
+                    'historical_submission_verified': False})
+        self._apply_remote(raw)
+        if (self.state != 'valid' or move.e_invoice_uuid != uuid or move.e_invoice_status != 'Valid'
+                or self._historical_financial_fingerprint() != before):
+            raise UserError(_('Receipt verification failed after linking. Rolled back.'))
+        return 'linked', '%s · %s' % (uuid, match)
+
+    @api.model
+    def _cron_receipt_review(self):
+        """Separate cursor boundary per job, short resumable batches, no sender."""
+        jobs = self.sudo().with_context(eta_queue_cron=True)
+        cr = jobs.env.cr
+        if not jobs.search_count([('receipt_audit_state', '=', 'pending')]):
+            return
+        if not jobs._immediate_dispatch_enabled():
+            return
+        scope = jobs.search([('receipt_audit_state', '!=', False)])
+        if not scope._receipt_scope():
+            _logger.error('Receipt review paused: enrolled invoices changed')
+            return
+        deadline = time.monotonic() + 42
+        done = 0
+        clients = {}
+        try:
+            while time.monotonic() < deadline and jobs._immediate_dispatch_enabled():
+                # Do not compete with another reviewer or the ordinary workers.
+                cr.execute('SELECT pg_try_advisory_xact_lock(741189, 1)')
+                if not cr.fetchone()[0]:
+                    break
+                job = jobs.search([('receipt_audit_state', '=', 'pending'),
+                    ('receipt_audit_due', '<=', fields.Datetime.now())],
+                    order='receipt_audit_due, id desc', limit=1)
+                if not job:
+                    break
+                job = job.with_company(job.company_id)
+                company = job.company_id
+                cr.execute('SELECT pg_try_advisory_xact_lock(741180, %s)', [job.id])
+                if not cr.fetchone()[0]:
+                    break
+                wait = max(filter(None, (fields.Datetime.now(), company.eta_authority_retry_at,
+                                         job.authority_retry_at)))
+                if wait > fields.Datetime.now():
+                    job.receipt_audit_due = wait
+                    cr.commit()
+                    continue
+                if company.id not in clients:
+                    clients[company.id] = StatusClient(company)
+                client = clients[company.id]
+                client.company = company
+                try:
+                    with cr.savepoint():
+                        cr.execute('SELECT id FROM account_move WHERE id=%s FOR UPDATE NOWAIT', [job.move_id.id])
+                        state, note = job._reconcile_verified_receipt(client)
+                        check_processing_window(job.env, drain_seconds=0)
+                except UserError as exc:
+                    state, note = 'held', str(exc)[:230]
+                except (EtaError, requests.RequestException) as exc:
+                    attempts = job.receipt_audit_failures + 1
+                    code = getattr(exc, 'status', 0)
+                    due = getattr(exc, 'retry_at', None) or fields.Datetime.now() + timedelta(
+                        seconds=max(1, getattr(exc, 'retry_after', 60) or 60))
+                    if code == 429:
+                        company.eta_authority_retry_at = max(due, company.eta_authority_retry_at or due)
+                    note = 'Receipt lookup incomplete (%s). No document sent.' % (code or type(exc).__name__)
+                    state = 'unavailable' if attempts >= 3 else 'pending'
+                    job.write({'receipt_audit_due': due, 'receipt_audit_failures': attempts})
+                except (ValueError, KeyError, TypeError, ArithmeticError, AttributeError) as exc:
+                    _logger.warning('Incomplete receipt data on job %s (%s)', job.id, type(exc).__name__)
+                    state, note = 'unavailable', 'Could not verify the source or receipt format.'
+                values = {'receipt_audit_state': state, 'receipt_audit_note': note,
+                          'receipt_audit_time': fields.Datetime.now()}
+                if state != 'pending':
+                    values['receipt_audit_due'] = False
+                job.write(values)
+                cr.commit()
+                done += 1
+                if state == 'pending':
+                    break
+        except (EtaStopped, psycopg2.errors.LockNotAvailable, psycopg2.errors.SerializationFailure,
+                psycopg2.errors.DeadlockDetected):
+            cr.rollback()
+            return
+        finally:
+            for client in clients.values():
+                client.close()
+        if done and self.env.context.get('ir_cron_progress_id'):
+            self.env['ir.cron']._notify_progress(done=done, remaining=jobs.search_count([
+                ('receipt_audit_state', '=', 'pending'), ('receipt_audit_due', '<=', fields.Datetime.now())]))
