@@ -19,6 +19,49 @@ from ..models.catalogue_recovery import approval_identity, approved_usage
 
 @tagged('post_install', '-at_install')
 class TestHistoricalRecovery(TransactionCase):
+    def test_reviewed_return_requires_one_rejected_receipt_and_the_matching_credit(self):
+        from types import SimpleNamespace as Record
+        from ..models.historical_recovery import EtaHistoricalRecovery
+        ref = 'AJ46G7T3E4JR8RG45XXGCD9M10'
+        company = Record(name='Tradeline')
+        move = Record(id=1357717, name='WH/2026/2899', state='posted', move_type='out_invoice',
+                      company_id=company, currency_id=Record(name='EGP'), amount_total=7037.719,
+                      amount_untaxed=6228.07, partner_id=object(), e_invoice_uuid=ref,
+                      e_invoice_status='Rejected', l10n_eg_uuid=False, e_invoice_sent=True)
+        credit = Record(name='RI/WH/2026/0326', state='posted', move_type='out_refund',
+                        reversed_entry_id=move, company_id=company, partner_id=move.partner_id,
+                        currency_id=move.currency_id, amount_total=move.amount_total,
+                        amount_untaxed=move.amount_untaxed, e_invoice_credit_src=ref,
+                        e_invoice_uuid='3G20SNCPW9M3EJHQJX83HYAM10', e_invoice_status='Invalid')
+        model = MagicMock()
+        model.browse.return_value.exists.return_value = credit
+        job = Record(id=76447, attempts=1, move_id=move, company_id=company, duplicate_retry_at=False,
+                     duplicate_payload_hash=False, receipt_reconciliation_required=False,
+                     payload='mismatched', payload_hash='missing', env={'account.move': model})
+        doc = dict(internalID=move.name, documentType='I', totalAmount=move.amount_total)
+        receipt = dict(status='Rejected', uuid=ref, internalId=move.name, document=doc)
+        check = EtaHistoricalRecovery._matches_reviewed_return
+        self.assertFalse(check(job, [receipt], doc))
+        move.e_invoice_uuid = move.e_invoice_sent = False
+        job.state, job.attempted_at, job.submission_uuid = 'queued', False, False
+        job.historical_submission_verified, job.issue_date_policy = True, 'current'
+        job.authority_receipt_hash = 'proof'
+        job._receipt_set_hash = lambda rows: 'proof'
+        self.assertTrue(check(job, [receipt], doc, prepared=True))
+        for rows in ([], [receipt, receipt], [dict(receipt, uuid='other')],
+                     [dict(receipt, status='Valid')], [dict(receipt, status='Submitted')],
+                     [dict(receipt, status='Cancelled')], [dict(receipt, status='Invalid')]):
+            self.assertFalse(check(job, rows, doc, prepared=True))
+        for obj, field, value in ((job, 'attempts', 2), (job, 'state', 'unknown'),
+                                  (job, 'authority_receipt_hash', 'other'), (job, 'duplicate_retry_at', True),
+                                  (credit, 'e_invoice_status', 'Valid'), (credit, 'partner_id', object()),
+                                  (credit, 'amount_total', 7000), (move, 'e_invoice_uuid', 'new')):
+            old = getattr(obj, field)
+            setattr(obj, field, value)
+            self.assertFalse(check(job, [receipt], doc, prepared=True))
+            setattr(obj, field, old)
+        self.assertFalse(check(job, [receipt], dict(doc, totalAmount=1), prepared=True))
+
     def setUp(self):
         super().setUp()
         # Isolate authority-history proofs from the separately tested VAT gate.
