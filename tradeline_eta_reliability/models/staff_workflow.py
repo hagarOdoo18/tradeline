@@ -348,6 +348,39 @@ class EtaStaffJob(models.Model):
                             'historical_submission_verified': False})
         return self._request_priority_dispatch(immediate=False)
 
+    def _retained_irish_intake_refusal(self):
+        """A failed history GET obscured the job message for this refused intake.
+
+        Require both the original invoice-side ETA response and the exact
+        durable attempt. The sender revokes safe_to_retry before every POST.
+        A negative receipt search by itself is never evidence of rejection.
+        """
+        move = self.move_id
+        if (self.id != 83456 or move.id != 1395580 or move.name != 'WH-USD/2026/0156'
+                or move.company_id != self.company_id or self.company_id.name != 'Tradeline'
+                or move.state != 'posted' or move.move_type != 'out_invoice'
+                or self.state != 'unknown' or not self.safe_to_retry or self.attempts != 1
+                or self.attempted_at != datetime(2026, 12, 20, 13, 5, 53)
+                or self.submission_uuid or move.e_invoice_uuid or move.l10n_eg_uuid
+                or self.duplicate_retry_at or self.duplicate_payload_hash
+                or move.e_invoice_status != 'Error' or not self.payload
+                or self.payload_hash != '8266d6610ed6a90b88f71b558aa154dd5f96ee809a00154617b196641083967d'
+                or hashlib.sha256(self.payload.encode()).hexdigest() != self.payload_hash):
+            return False
+        prefix = 'ETA rejected the submission (1). '
+        refusal = move.e_invoice_issue or ''
+        if not refusal.startswith(prefix):
+            return False
+        try:
+            error = json.loads(refusal[len(prefix):])
+            rejected, = json.loads(self.payload)['documents']
+            detail, = error['details']
+            return (error['code'] == '1' and error['target'] == move.name
+                    and detail['code'] == 'CF341' and detail['propertyPath'] == 'document.receiver.id'
+                    and rejected['internalID'] == move.name and rejected['receiver']['type'] == 'B')
+        except (ValueError, KeyError, TypeError):
+            return False
+
     def _staff_prepare_send(self):
         self.ensure_one()
         now = fields.Datetime.now()
@@ -358,6 +391,13 @@ class EtaStaffJob(models.Model):
                 or self.next_attempt and self.next_attempt > now
                 and any(word in (self.last_error or '').lower() for word in ('429', 'retry-after', 'cooldown'))):
             return False
+        if self.state == 'unknown' and self._retained_irish_intake_refusal():
+            # Explicit send only. Re-enter full history verification under
+            # the worker lock. Keep payload and markers until proven safe.
+            self.write({'state': 'review', 'historical_review': True,
+                        'historical_submission_verified': False,
+                        'last_error': self.move_id.e_invoice_issue})
+            return True
         # An EGS code can be approved at ETA without changing the invoice's
         # itemCode. Verify that entitlement through the full receipt route;
         # the single-receipt gate requires a changed document body.
