@@ -3,11 +3,12 @@ import hashlib
 import json
 import re
 from copy import deepcopy
+from datetime import datetime
 
-from odoo import models
+from odoo import fields, models
 
 from .certificate_recovery import document_signature
-from .historical_recovery import fiscal
+from .historical_recovery import fiscal, leaf_codes
 
 
 def _exact_numbers(left, right):
@@ -62,10 +63,77 @@ def _signed_archive(job, uuid, document, signature):
     return bool(originals) and all(item == document and _exact_numbers(item, document) for item in originals)
 
 
+def _address_archive_proof(job, raw, document, receipts):
+    """A missing local UUID or an explicitly referenced duplicate, never a guessed match."""
+    move = job.move_id
+    if (move.move_type != 'out_invoice' or document['documentType'] != 'I'
+            or document['issuer']['type'] != 'B' or document['receiver']['type'] not in ('B', 'P')
+            or any(document[r]['address']['country'] != 'EG' for r in ('issuer', 'receiver'))
+            or move.l10n_eg_uuid or move.l10n_eg_eta_json_doc_id
+            or not move.e_invoice_json or [r for r in receipts if r.get('status') == 'Valid'] != [raw]):
+        return False
+    def posted_day(item):
+        issued = datetime.strptime(item['dateTimeIssued'], '%Y-%m-%dT%H:%M:%SZ')
+        return fields.Datetime.context_timestamp(move.with_context(tz='Africa/Cairo'), issued).date() == move.invoice_date
+
+    if not posted_day(document):
+        return False
+    saved = move._eta_saved_document()
+    signature = document_signature(saved)
+    if not isinstance(signature, str) or not signature.strip() or (
+            move.static_signature and move.static_signature != signature):
+        return False
+    if not move.e_invoice_uuid:
+        # Require the entire signed archive, even the issue second and the
+        # signature itself. A label or an unsigned draft never proves receipt.
+        if (len(receipts) == 1 and not job.payload and not job.payload_hash
+                and saved == document and _exact_numbers(saved, document)):
+            return 'Exact signed invoice archive without local UUID'
+        return False
+
+    # A different saved UUID must be an independently fetched, signed
+    # DS301 rejection pointing specifically to the sole original Valid UUID.
+    if (len(receipts) != 2 or move.e_invoice_status != 'Invalid'
+            or move.e_invoice_uuid == raw['uuid']
+            or not all(re.fullmatch(r'[A-Z0-9]{26}', u) for u in (move.e_invoice_uuid, raw['uuid']))):
+        return False
+    duplicate, = [r for r in receipts if r.get('status') == 'Invalid']
+    if (duplicate['uuid'] != move.e_invoice_uuid or duplicate['internalId'] != move.name
+            or leaf_codes(duplicate['validationResults']) != ['DS301']):
+        return False
+    def messages(node):
+        if isinstance(node, dict):
+            if node.get('errorCode') == 'DS301':
+                yield node['error']
+            for value in node.values():
+                yield from messages(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from messages(value)
+    message, = messages(duplicate['validationResults'])
+    if message != ('Duplicated submitted document with UUID %s where the values of configured '
+                   'attributes match with values for the document with UUID: %s'
+                   % (duplicate['uuid'], raw['uuid'])):
+        return False
+    prior = duplicate['document']
+    if isinstance(prior, str):
+        prior = json.loads(prior)
+    if (saved != prior or not _exact_numbers(saved, prior)
+            or ((job.payload or job.payload_hash) and not _signed_archive(job, duplicate['uuid'], prior, signature))
+            or fiscal(prior) != fiscal(document) or not _exact_numbers(prior, document)):
+        return False
+    # Only the issue second and signatures may differ. Both original
+    # addresses, every line and reference must agree before considering
+    # subsequent domestic address changes in the posted preview.
+    if not posted_day(prior):
+        return False
+    return 'Signed duplicate explicitly identifies the original'
+
+
 class EtaValidReceiptMatch(models.Model):
     _inherit = 'tradeline.eta.job'
 
-    def _verified_existing_match(self, raw, current):
+    def _verified_existing_match(self, raw, current, receipts=()):
         """Called only after full history, ownership and ledger checks. Never enable a send."""
         self.ensure_one()
         try:
@@ -95,9 +163,11 @@ class EtaValidReceiptMatch(models.Model):
                 return False
             if self._historical_matches(raw, current):
                 return 'Verified posted source'
-            if (_local_presentation(doc) == _local_presentation(current)
-                    and _signed_archive(self, raw['uuid'], doc, signature)):
-                return 'Exact signed archive and posted transaction'
+            if _local_presentation(doc) == _local_presentation(current):
+                if _signed_archive(self, raw['uuid'], doc, signature):
+                    return 'Exact signed archive and posted transaction'
+                if receipts and fiscal(doc) != fiscal(current) and doc['invoiceLines'] == current['invoiceLines']:
+                    return _address_archive_proof(self, raw, doc, receipts)
         except (AttributeError, IndexError, KeyError, TypeError, ValueError):
             return False
         return False

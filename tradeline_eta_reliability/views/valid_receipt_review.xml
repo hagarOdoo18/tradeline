@@ -22,6 +22,9 @@
                     <button name="action_start_receipt_review" type="object" display="always"
                             groups="base.group_system" string="Verify 426 existing receipts"
                             confirm="Check the audited 426 holds across Tradeline and XPRS. Only link a unique verified Valid receipt. No submission, retry or cancellation. Already started reviews are not restarted."/>
+                    <button name="action_review_signed_addresses" type="object" display="always"
+                            groups="base.group_system" string="Check signed address evidence"
+                            confirm="Check remaining address holds with a signed archive and missing UUID or an explicit duplicate reference once. Only verified original receipts can be linked. Nothing will be submitted or cancelled."/>
                 </header>
                 <field name="move_id"/>
                 <field name="company_id"/>

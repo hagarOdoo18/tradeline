@@ -21,6 +21,7 @@ PREFIX = 'Existing Valid receipt differs from posted source:'
 # Sorted company|invoice pairs from the audited worklist. No customer data.
 SCOPE = 'c51545f8c6293c8f914d5dd941b0628923a67cd63b370f4cd56065f934bdd443'
 MODULE = 'tradeline_eta_reliability.'
+UNPROVEN = 'One valid receipt. Identity, line or amount differences remain unproven.'
 
 
 class ExistingReceiptReview(models.Model):
@@ -34,6 +35,7 @@ class ExistingReceiptReview(models.Model):
     receipt_audit_time = fields.Datetime('Reviewed', readonly=True, copy=False, groups='base.group_system')
     receipt_audit_due = fields.Datetime('Next lookup', readonly=True, copy=False, groups='base.group_system')
     receipt_audit_failures = fields.Integer(readonly=True, copy=False, groups='base.group_system')
+    receipt_audit_prior = fields.Char('Prior receipt check', readonly=True, copy=False, groups='base.group_system')
 
     def write(self, vals):
         if not self.env.su and any(k.startswith('receipt_audit_') for k in vals):
@@ -69,6 +71,39 @@ class ExistingReceiptReview(models.Model):
         if not jobs._receipt_scope():
             raise UserError(_('The audited 426 company and invoice identifiers changed. No records were scheduled.'))
         jobs.sudo().write({'receipt_audit_state': 'pending', 'receipt_audit_due': fields.Datetime.now()})
+        self.env.ref(MODULE + 'cron_receipt_verification').sudo()._trigger()
+        return action
+
+    def action_review_signed_addresses(self):
+        """One supplementary lookup for address holds with locally archived evidence."""
+        action = self.action_receipt_review()
+        self.env['res.users']._eta_check_workspace_access()
+        if not self._immediate_dispatch_enabled():
+            raise UserError(_('The enabled production database and processing window are required.'))
+        self.env.cr.execute('SELECT pg_try_advisory_xact_lock(741189, 1)')
+        if not self.env.cr.fetchone()[0]:
+            raise UserError(_('Another receipt check is running.'))
+        scope = self.search([('receipt_audit_state', '!=', False)])
+        if not scope._receipt_scope():
+            raise UserError(_('The original 426 invoices are required. No new lookup was scheduled.'))
+        jobs = scope.filtered(lambda j: j.receipt_audit_state == 'held' and j.state == 'blocked'
+            and j.receipt_audit_note == UNPROVEN and not j.receipt_audit_prior
+            and j.move_id.move_type == 'out_invoice' and j.move_id.e_invoice_json
+            and not j.move_id.l10n_eg_uuid and not j.move_id.l10n_eg_eta_json_doc_id
+            and (not j.move_id.e_invoice_uuid or (j.move_id.e_invoice_status == 'Invalid'
+                 and 'DS301' in (j.move_id.e_invoice_issue or '')))
+            and (j.last_error or '').startswith(PREFIX)
+            and all(p.strip().startswith(('receiver.address.', 'issuer.address.'))
+                    and not p.strip().endswith(('.country', '.branchID'))
+                    for p in j.last_error[len(PREFIX):].split('. Reconcile')[0].split(';')))
+        if not jobs:
+            return action
+        jobs.check_access('write')
+        jobs.move_id.check_access('read')
+        due = fields.Datetime.now()
+        for job in jobs.sudo():
+            job.write({'receipt_audit_prior': '%s UTC | %s' % (job.receipt_audit_time, job.receipt_audit_note),
+                       'receipt_audit_state': 'pending', 'receipt_audit_due': due})
         self.env.ref(MODULE + 'cron_receipt_verification').sudo()._trigger()
         return action
 
@@ -122,9 +157,9 @@ class ExistingReceiptReview(models.Model):
                     or any(abs(Decimal(str(doc[key])) - Decimal(str(amount))) >= Decimal('0.005')
                         for key, amount in (('netAmount', net), ('totalAmount', total)))):
                 return 'held', 'Document type or amounts do not match the posted invoice.'
-        match = self._verified_existing_match(raw, current)
+        match = self._verified_existing_match(raw, current, receipts)
         if not match:
-            return 'held', 'One valid receipt. Identity, line or amount differences remain unproven.'
+            return 'held', UNPROVEN
         signature = next((s.get('value') for s in document.get('signatures', [])
                           if s.get('signatureType') == 'I'), None)
         if not signature:
