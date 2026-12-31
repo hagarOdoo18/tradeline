@@ -155,6 +155,10 @@ class EtaSubmissionSafety(models.Model):
             raise UserError(_('This invoice predates the complete authority-history proof. Expand the proof before submission.'))
         receipts = self._history_candidates(client, proof)
         digest = self._receipt_set_hash(receipts)
+        if self.id == 76447 and self.attempts == 1:
+            if not self._matches_reviewed_return(receipts, document, prepared=True):
+                raise UserError(_('Sale or receipt history changed after return review. No reissue.'))
+            return True
         if not receipts:
             self.authority_receipt_hash = digest
             return True

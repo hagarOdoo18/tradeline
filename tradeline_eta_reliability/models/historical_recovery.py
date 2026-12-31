@@ -863,7 +863,52 @@ class EtaHistoricalRecovery(models.Model):
             'res_model': 'account.move', 'res_id': move.id, 'company_id': move.company_id.id,
             'mimetype': 'application/json', 'raw': json.dumps(data, ensure_ascii=False, default=str).encode(), 'public': False})
 
-    def _review_historical(self, client, verified=None, *, resolved_dr321=None):
+    def _matches_reviewed_return(self, receipts, outgoing, *, prepared=False):
+        """Finance-approved S31001 sale and full return, before and after signing."""
+        if (self.id != 76447 or self.attempts != 1 or self.duplicate_retry_at
+                or self.duplicate_payload_hash or self.receipt_reconciliation_required
+                or len(receipts) != 1):
+            return False
+        move = self.move_id
+        ref = 'AJ46G7T3E4JR8RG45XXGCD9M10'
+        receipt = receipts[0]
+        if (move.id != 1357717 or move.name != 'WH/2026/2899'
+                or move.state != 'posted' or move.move_type != 'out_invoice'
+                or move.company_id != self.company_id or self.company_id.name != 'Tradeline'
+                or move.currency_id.name != 'EGP' or move.amount_total != 7037.719
+                or receipt.get('status') != 'Rejected' or receipt.get('uuid') != ref
+                or receipt.get('internalId') != move.name):
+            return False
+        if prepared:
+            if (self.state != 'queued' or self.attempted_at or move.e_invoice_uuid
+                    or move.l10n_eg_uuid or move.e_invoice_sent or self.submission_uuid
+                    or self.issue_date_policy != 'current' or not self.historical_submission_verified
+                    or self.authority_receipt_hash != self._receipt_set_hash(receipts)):
+                return False
+        else:
+            digest = '07640d785ef710ebc7910243c3f615fe61e4a30c9d1dd1c71e596b5c0b1f1b28'
+            if (move.e_invoice_uuid != ref or move.e_invoice_status != 'Rejected'
+                    or (move.l10n_eg_uuid and move.l10n_eg_uuid != ref)
+                    or self.payload_hash != digest or not self.payload
+                    or hashlib.sha256(self.payload.encode()).hexdigest() != digest):
+                return False
+        credit = self.env['account.move'].browse(1421405).exists()
+        if (not credit or credit.name != 'RI/WH/2026/0326' or credit.state != 'posted'
+                or credit.move_type != 'out_refund' or credit.reversed_entry_id != move
+                or credit.company_id != move.company_id or credit.partner_id != move.partner_id
+                or credit.currency_id != move.currency_id or credit.amount_total != move.amount_total
+                or credit.amount_untaxed != move.amount_untaxed or credit.e_invoice_credit_src != ref
+                or credit.e_invoice_uuid != '3G20SNCPW9M3EJHQJX83HYAM10'
+                or credit.e_invoice_status != 'Invalid'):
+            return False
+        old = receipt.get('document')
+        if isinstance(old, str):
+            old = json.loads(old)
+        return (isinstance(old, dict) and old.get('internalID') == move.name
+                and old.get('documentType') == 'I' and old.get('totalAmount') == move.amount_total
+                and fiscal_equal(fiscal(old), fiscal(outgoing)))
+
+    def _review_historical(self, client, verified=None, *, resolved_dr321=None, reviewed_return=False):
         self.ensure_one(); move = self.move_id
         if (self.duplicate_retry_at or self.duplicate_payload_hash
                 or (self.attempted_at or self.attempts) and not self.safe_to_retry
@@ -961,9 +1006,12 @@ class EtaHistoricalRecovery(models.Model):
                 else:
                     self._apply_remote(pending[0])
                 return
-            if any(r.get('status') in ('Cancelled', 'Rejected') for r in receipts):
+            if reviewed_return:
+                if not self._matches_reviewed_return(receipts, current):
+                    raise UserError(_('The rejected sale or its paired credit differs from the reviewed return. No reissue.'))
+            elif any(r.get('status') in ('Cancelled', 'Rejected') for r in receipts):
                 raise UserError(_('A cancelled or buyer-rejected ETA receipt exists. Finance must trace the replacement or approve the correction route.'))
-            if any(r.get('status') != 'Invalid' for r in receipts):
+            elif any(r.get('status') != 'Invalid' for r in receipts):
                 raise UserError(_('An unrecognized authority receipt status prevents safe submission.'))
             outgoing = self._submission_source()
             certificate_retry = self._certificate_retry_allowed(receipts, outgoing)
@@ -1021,6 +1069,8 @@ class EtaHistoricalRecovery(models.Model):
                             and restore_prices(move.reversed_entry_id._eta_saved_document(), corrected)
                             and fiscal_equal(fiscal(corrected), fiscal(proposed), monetary_tolerance=Decimal('0.000001'))):
                         continue
+                if reviewed_return and self._matches_reviewed_return(receipts, proposed):
+                    continue
                 if (isinstance(old, dict) and fiscal_equal(fiscal(old), fiscal(proposed))
                         and not (codes and codes.issubset({'CF313', '4043', 'CV302'}))
                         and not optional_id and not certificate_retry):
@@ -1068,6 +1118,8 @@ class EtaHistoricalRecovery(models.Model):
                 return
             if optional_id_rejected:
                 self.omit_optional_receiver_id = True
+            if reviewed_return:
+                self._historical_archive(proof, receipts, 'Finance-approved reissue for completed sale and return S31001, credit RI/WH/2026/0326')
             self._historical_archive(proof, receipts, 'Queue source-complete invoice after complete authority history and fresh delta'
                 + ('; omit the authority-rejected optional personal ID below EGP 25,000, preserving the customer record' if optional_id_rejected else ''))
             move.write({'e_invoice_uuid': False, 'e_invoice_long_id': False, 'e_invoice_date': False,

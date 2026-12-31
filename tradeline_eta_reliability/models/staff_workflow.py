@@ -381,6 +381,14 @@ class EtaStaffJob(models.Model):
         except (ValueError, KeyError, TypeError):
             return False
 
+    def _staff_refresh_for_send(self, client):
+        # Only an explicit administrator send, under the queue's invoice lock.
+        if (self.id == 76447 and self.state == 'review' and self.attempts == 1
+                and self.move_id.e_invoice_status == 'Rejected'
+                and self.env.user.has_group('base.group_system')):
+            return self._review_historical(client, reviewed_return=True)
+        return super()._staff_refresh_for_send(client)
+
     def _staff_prepare_send(self):
         self.ensure_one()
         now = fields.Datetime.now()
@@ -391,6 +399,10 @@ class EtaStaffJob(models.Model):
                 or self.next_attempt and self.next_attempt > now
                 and any(word in (self.last_error or '').lower() for word in ('429', 'retry-after', 'cooldown'))):
             return False
+        if (self.id == 76447 and self.attempts == 1 and self.state in ('invalid', 'blocked')
+                and self.move_id.e_invoice_status == 'Rejected' and self.env.user.has_group('base.group_system')):
+            self.write({'state': 'review', 'historical_review': True, 'historical_submission_verified': False})
+            return True
         if self.state == 'unknown' and self._retained_irish_intake_refusal():
             # Explicit send only. Re-enter full history verification under
             # the worker lock. Keep payload and markers until proven safe.
