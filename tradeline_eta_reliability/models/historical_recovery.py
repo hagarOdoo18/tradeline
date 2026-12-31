@@ -863,6 +863,40 @@ class EtaHistoricalRecovery(models.Model):
             'res_model': 'account.move', 'res_id': move.id, 'company_id': move.company_id.id,
             'mimetype': 'application/json', 'raw': json.dumps(data, ensure_ascii=False, default=str).encode(), 'public': False})
 
+    def _verified_return_time_error(self, client, receipt, old, proposed):
+        """DR306 after reissue: confirm the new original before advancing credit time."""
+        move = self.move_id
+        ref = '5RZ0FDT296M16ANVKJGEC6BM10'
+        if (self.id != 88619 or self.attempts != 2 or self.receipt_reconciliation_required
+                or move.id != 1421405 or move.name != 'RI/WH/2026/0326' or move.move_type != 'out_refund'
+                or move.e_invoice_status != 'Invalid' or move.e_invoice_credit_src != ref
+                or receipt.get('status') != 'Invalid' or receipt.get('uuid') != move.e_invoice_uuid
+                or move.e_invoice_uuid != 'QXK4058G21PE0BVG229HC6BM10'
+                or self.payload_hash != 'a57fec007dfe62608a4c13acfec882ec47cd83660d1595cc499d242dce1a645e'
+                or not self.payload or hashlib.sha256(self.payload.encode()).hexdigest() != self.payload_hash
+                or not isinstance(old, dict) or old.get('references') != [ref]
+                or old.get('internalID') != move.name or old.get('documentType') != 'C'
+                or not fiscal_equal(fiscal(old), fiscal(proposed))):
+            return False
+        source = move.reversed_entry_id
+        if (source.id != 1357717 or source.e_invoice_uuid != ref or source.e_invoice_status != 'Valid'
+                or source.company_id != move.company_id or source.partner_id != move.partner_id
+                or source.amount_total != move.amount_total or source.amount_total != 7037.719):
+            return False
+        raw = client.request('GET', '/api/v1.0/documents/%s/raw' % ref)
+        invoice = raw.get('document')
+        if isinstance(invoice, str):
+            invoice = json.loads(invoice)
+        if (raw.get('uuid') != ref or raw.get('status') != 'Valid' or raw.get('internalId') != source.name
+                or not isinstance(invoice, dict) or invoice.get('internalID') != source.name
+                or invoice.get('documentType') != 'I' or invoice.get('totalAmount') != source.amount_total
+                or any(not invoice.get(key, {}).get('id')
+                       or invoice[key]['id'] != old[key]['id'] for key in ('issuer', 'receiver'))):
+            return False
+        issued = datetime.fromisoformat(invoice['dateTimeIssued'].replace('Z', '+00:00'))
+        rejected = datetime.fromisoformat(old['dateTimeIssued'].replace('Z', '+00:00'))
+        return rejected <= issued < datetime.now(timezone.utc)
+
     def _matches_reviewed_return(self, receipts, outgoing, *, prepared=False):
         """Finance-approved S31001 sale and full return, before and after signing."""
         if (self.id != 76447 or self.attempts != 1 or self.duplicate_retry_at
@@ -1033,6 +1067,7 @@ class EtaHistoricalRecovery(models.Model):
                     if self._has_recorded_rejection():
                         self._historical_archive(proof, receipts, 'Hold recorded schema rejection for Finance document-route correction; no resubmission')
                     raise
+            return_time_error = False
             optional_id_rejected = False
             for receipt in receipts:
                 old = receipt.get('document'); old = json.loads(old) if isinstance(old, str) else old
@@ -1078,6 +1113,9 @@ class EtaHistoricalRecovery(models.Model):
                             and restore_prices(move.reversed_entry_id._eta_saved_document(), corrected)
                             and fiscal_equal(fiscal(corrected), fiscal(proposed), monetary_tolerance=Decimal('0.000001'))):
                         continue
+                if codes == {'DR306'} and self._verified_return_time_error(client, receipt, old, proposed):
+                    return_time_error = True
+                    continue
                 if reviewed_return and self._matches_reviewed_return(receipts, proposed):
                     continue
                 if (isinstance(old, dict) and fiscal_equal(fiscal(old), fiscal(proposed))
@@ -1101,7 +1139,7 @@ class EtaHistoricalRecovery(models.Model):
                 issued = datetime.fromisoformat(original['dateTimeIssued'].replace('Z', '+00:00')).replace(tzinfo=None)
                 if issued < proof['from']:
                     raise UserError(_('The saved ETA request predates the authority-history proof.'))
-            date_rejected = (any('CF313' in leaf_codes(receipt.get('validationResults', {})) for receipt in receipts)
+            date_rejected = (return_time_error or any('CF313' in leaf_codes(receipt.get('validationResults', {})) for receipt in receipts)
                              or self.safe_to_retry and self._is_date_only_rejection(self.last_error))
             optional_id_rejected |= self._explicit_optional_id_rejection(current)
             # Both code 1 (field validation) and code 2 (schema validation)
