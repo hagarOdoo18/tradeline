@@ -21,6 +21,24 @@ from .processing_window import EtaStopped, check_processing_window
 from .eta_job import STAFF_SEND
 
 
+# CF341 on these two invoices. WH-USD/2026/0146 was accepted with
+# the same Irish business ID and receiver type F. Never change the partner.
+_REVIEWED_IRISH_INVOICES = {1394903: 'WH-USD/2026/0155', 1395580: 'WH-USD/2026/0156'}
+
+
+def _reviewed_irish_receiver(move, details):
+    return (
+        move.id in _REVIEWED_IRISH_INVOICES
+        and move.name == _REVIEWED_IRISH_INVOICES[move.id]
+        and move.state == 'posted' and move.move_type == 'out_invoice'
+        and move.company_id.name == 'Tradeline' and move.currency_id.name == 'USD'
+        and details.get('type') == 'B' and details.get('name') == 'BIZIMPLY LIMITED'
+        and (details.get('address') or {}).get('country') == 'IE'
+        and hashlib.sha256((details.get('id') or '').encode()).hexdigest()
+        == '83f12eda5e4b1242f4ed1dcc152d85f8c59540da8370f80fe7b120689d92c1e7'
+    )
+
+
 class AccountMove(models.Model):
     _inherit = 'account.move'
 
@@ -115,7 +133,12 @@ class AccountMove(models.Model):
     def _get_eta_personal_details(self, partner, order_total):
         domestic_person = partner.company_type == 'person' and partner.mobile_type == 'local'
         if not domestic_person:
-            return super()._get_eta_personal_details(partner, order_total)
+            details = super()._get_eta_personal_details(partner, order_total)
+            if (len(self) == 1 and self.id in _REVIEWED_IRISH_INVOICES
+                    and partner == self.partner_id and partner != self.company_id.partner_id
+                    and partner.company_type == 'company' and _reviewed_irish_receiver(self, details)):
+                return dict(details, type='F')
+            return details
         egp = self.env.ref('base.EGP')
         total_egp = abs(order_total)
         if len(self) == 1 and partner == self.partner_id and self.move_type in ('out_invoice', 'out_refund'):
