@@ -548,6 +548,25 @@ class TestEtaReliability(TransactionCase):
         self.assertTrue(job.needs_attention)
         self.assertFalse(codes.intersection({'eta:daily_stalled', 'eta:daily_progress', 'eta:scheduler'}))
 
+    def test_reviewed_irish_receiver_scope(self):
+        from ..models.account_move import _reviewed_irish_receiver
+        details = dict(type='B', name='BIZIMPLY LIMITED', address={'country': 'IE'}, id='TEST')
+        move = SimpleNamespace(company_id=SimpleNamespace(name='Tradeline'),
+                               currency_id=SimpleNamespace(name='USD'), state='posted', move_type='out_invoice')
+        for move.id, move.name in [(1394903, 'WH-USD/2026/0155'), (1395580, 'WH-USD/2026/0156')]:
+            self.assertFalse(_reviewed_irish_receiver(move, details))
+            with patch('odoo.addons.tradeline_eta_reliability.models.account_move.hashlib.sha256') as digest:
+                digest.return_value.hexdigest.return_value = (
+                    '83f12eda5e4b1242f4ed1dcc152d85f8c59540da8370f80fe7b120689d92c1e7')
+                self.assertTrue(_reviewed_irish_receiver(move, details))
+                for change in [dict(type='P'), dict(address={'country': 'EG'}), dict(name='Other')]:
+                    self.assertFalse(_reviewed_irish_receiver(move, dict(details, **change)))
+                for change in [dict(id=1), dict(name='OTHER'), dict(move_type='out_refund'),
+                               dict(company_id=SimpleNamespace(name='Other')), dict(state='draft'),
+                               dict(currency_id=SimpleNamespace(name='EGP'))]:
+                    other = SimpleNamespace(**{**vars(move), **change})
+                    self.assertFalse(_reviewed_irish_receiver(other, details))
+
     def test_national_id_rule_keeps_foreign_and_business_identity_rules(self):
         foreign = self._id_rule_partner(mobile_type='foreigner', vat='TEST-PASSPORT',
                                         country_id=SimpleNamespace(code='US'))
