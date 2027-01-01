@@ -83,12 +83,13 @@ def _address_archive_proof(job, raw, document, receipts):
     if not isinstance(signature, str) or not signature.strip() or (
             move.static_signature and move.static_signature != signature):
         return False
-    if not move.e_invoice_uuid:
+    if not move.e_invoice_uuid or move.e_invoice_uuid == raw['uuid']:
         # Require the entire signed archive, even the issue second and the
         # signature itself. A label or an unsigned draft never proves receipt.
         if (len(receipts) == 1 and not job.payload and not job.payload_hash
                 and saved == document and _exact_numbers(saved, document)):
-            return 'Exact signed invoice archive without local UUID'
+            return ('Exact signed invoice and recorded UUID' if move.e_invoice_uuid
+                    else 'Exact signed invoice archive without local UUID')
         return False
 
     # A different saved UUID must be an independently fetched, signed
@@ -132,6 +133,45 @@ def _address_archive_proof(job, raw, document, receipts):
 
 class EtaValidReceiptMatch(models.Model):
     _inherit = 'tradeline.eta.job'
+
+    def _receipt_stock_archive_consistent(self, raw, document):
+        """A proven stock identifier cannot override contradictory signed evidence."""
+        move = self.move_id
+        if move.e_invoice_json:
+            saved = move._eta_saved_document()
+            if not saved or (saved.get('signatures') and (
+                    saved != document or not _exact_numbers(saved, document))):
+                return False
+        if move.static_signature and move.static_signature != document_signature(document):
+            return False
+        if self.payload or self.payload_hash or move.l10n_eg_eta_json_doc_id:
+            return _signed_archive(self, raw['uuid'], document, document_signature(document))
+        return True
+
+    @staticmethod
+    def _receipt_difference_reason(document, current):
+        """Give staff a safe lead without disclosing recipient values or amending either source."""
+        old, new = document.get('receiver') or {}, current.get('receiver') or {}
+        reasons = []
+        if old.get('type') != new.get('type'):
+            reasons.append('buyer type')
+        if old.get('id') != new.get('id'):
+            reasons.append('different buyer IDs' if old.get('id') and new.get('id') else 'buyer ID on one record only')
+        if old.get('name') != new.get('name'):
+            reasons.append('buyer name')
+        address = old.get('address') or {}
+        proposed = new.get('address') or {}
+        if address.get('country') != proposed.get('country'):
+            reasons.append('buyer country')
+        elif address != proposed:
+            reasons.append('buyer address')
+        if document.get('issuer') != current.get('issuer'):
+            reasons.append('issuer details')
+        if document.get('invoiceLines') != current.get('invoiceLines'):
+            reasons.append('invoice lines')
+        if not _exact_numbers(document, current):
+            reasons.append('numerical differences')
+        return 'One valid receipt. Check ' + (', '.join(reasons) or 'full signed document') + '.'
 
     def _verified_existing_match(self, raw, current, receipts=()):
         """Called only after full history, ownership and ledger checks. Never enable a send."""

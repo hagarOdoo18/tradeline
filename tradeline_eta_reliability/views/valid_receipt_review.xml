@@ -19,6 +19,9 @@
         <field name="arch" type="xml">
             <list create="0" delete="0" edit="0" default_order="id desc" limit="500">
                 <header>
+                    <button name="action_verify_held_receipts" type="object" display="always"
+                            groups="base.group_system" string="Recheck 424 held receipts"
+                            confirm="Refresh the 424 original holds once, recording all valid UUIDs. Leave the two verified links in place. Link only a unique proven match. Never send, cancel or resubmit."/>
                     <button name="action_start_receipt_review" type="object" display="always"
                             groups="base.group_system" string="Verify 426 existing receipts"
                             confirm="Check the audited 426 holds across Tradeline and XPRS. Only link a unique verified Valid receipt. No submission, retry or cancellation. Already started reviews are not restarted."/>
@@ -36,6 +39,7 @@
                 <field name="receipt_audit_due"/>
                 <field name="attempts"/>
                 <field name="state"/>
+                <field name="receipt_audit_uuids" class="text-wrap"/>
             </list>
         </field>
     </record>

@@ -31,4 +31,6 @@ from . import invoice_qr_print
 from . import approved_issue_time
 from . import prepost_recovery
 from . import valid_receipt_match
+from . import receipt_product_proof
+from . import receipt_corroboration
 from . import valid_receipt_review

@@ -854,6 +854,8 @@ class EtaHistoricalRecovery(models.Model):
                 'prior_attempted_at': str(self.attempted_at or ''), 'authority_receipts': receipts}
         if current_source is not None:
             data['current_posted_source'] = current_source
+            if proof.get('verified_receiver_evidence'):
+                data['verified_receiver_evidence'] = proof['verified_receiver_evidence']
             data['comparison_policy'] = 'Valid receipt only; posted presentation provenance, exact-header EGP allocation arithmetic and invoice-bound fresh receiver proofs'
             proof = self.env['ir.attachment'].sudo().search([('res_model', '=', self._name),
                 ('res_id', '=', self.id), ('company_id', '=', self.company_id.id), ('public', '=', False),
