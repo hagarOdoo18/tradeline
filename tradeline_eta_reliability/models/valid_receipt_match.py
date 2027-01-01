@@ -76,7 +76,11 @@ def _address_archive_proof(job, raw, document, receipts):
         issued = datetime.strptime(item['dateTimeIssued'], '%Y-%m-%dT%H:%M:%SZ')
         return fields.Datetime.context_timestamp(move.with_context(tz='Africa/Cairo'), issued).date() == move.invoice_date
 
-    if not posted_day(document):
+    # Historical batches may have been issued after the sale. A later date
+    # requires the same issue SECOND in both signed requests, a later DS301
+    # receipt and local, timestamped evidence of that exact rejected copy.
+    delayed = not posted_day(document)
+    if delayed and not (getattr(job, 'receipt_audit_baseline', False) and len(receipts) == 2):
         return False
     saved = move._eta_saved_document()
     signature = document_signature(saved)
@@ -126,6 +130,26 @@ def _address_archive_proof(job, raw, document, receipts):
     # Only the issue second and signatures may differ. Both original
     # addresses, every line and reference must agree before considering
     # subsequent domestic address changes in the posted preview.
+    if delayed:
+        if (not move.e_invoice_date or not move.e_invoice_sent or not move.invoice_date
+                or move.invoice_date.year != 2026 or job.attempts or job.attempted_at
+                or document['dateTimeIssued'] != prior['dateTimeIssued']
+                or not all(r.get('dateTimeReceived') for r in (raw, duplicate))):
+            return False
+        def utc(value):
+            if not value.endswith('Z'):
+                raise ValueError('Missing UTC suffix')
+            return datetime.fromisoformat(value[:-1]).replace(microsecond=0)
+        issued, received, refused = map(utc, (document['dateTimeIssued'],
+                                              raw['dateTimeReceived'], duplicate['dateTimeReceived']))
+        local = move.with_context(tz='Africa/Cairo')
+        day = fields.Datetime.context_timestamp(local, issued).date()
+        if not (day.year == 2026 and move.invoice_date < day
+                and issued <= received <= refused
+                and fields.Datetime.context_timestamp(local, refused).date() == day
+                and move.e_invoice_date == refused):
+            return False
+        return 'Identical signed issue time and recorded duplicate of original'
     if not posted_day(prior):
         return False
     return 'Signed duplicate explicitly identifies the original'
@@ -203,6 +227,10 @@ class EtaValidReceiptMatch(models.Model):
                 return False
             if self._historical_matches(raw, current):
                 return 'Verified posted source'
+            if (getattr(self, 'receipt_audit_baseline', False) and len(receipts) == 2
+                    and doc['invoiceLines'] != current['invoiceLines']
+                    and self._receipt_product_proof(raw, current, receipts)):
+                return 'Posted stock codes and signed duplicate identify the original'
             if _local_presentation(doc) == _local_presentation(current):
                 if _signed_archive(self, raw['uuid'], doc, signature):
                     return 'Exact signed archive and posted transaction'
