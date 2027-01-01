@@ -9,7 +9,7 @@ from odoo import fields, models
 
 from .certificate_recovery import document_signature
 from .historical_recovery import fiscal
-from .valid_receipt_match import _exact_numbers
+from .valid_receipt_match import _exact_numbers, _address_archive_proof
 
 
 def _owned_reference(products, product, value):
@@ -23,7 +23,7 @@ def _owned_reference(products, product, value):
 class ReceiptProductProof(models.Model):
     _inherit = 'tradeline.eta.job'
 
-    def _receipt_product_proof(self, raw, current):
+    def _receipt_product_proof(self, raw, current, receipts=()):
         """Called after the review's history, ownership and ledger guards.
 
         The earlier formatter used default_code. Ahmed uses the same posted
@@ -42,7 +42,10 @@ class ReceiptProductProof(models.Model):
                     or not document_signature(doc).strip() or not _exact_numbers(doc, current)):
                 return False
             issued = datetime.strptime(doc['dateTimeIssued'], '%Y-%m-%dT%H:%M:%SZ')
-            if fields.Datetime.context_timestamp(move.with_context(tz='Africa/Cairo'), issued).date() != move.invoice_date:
+            if receipts:
+                if len(receipts) != 2 or not _address_archive_proof(self, raw, doc, receipts):
+                    return False
+            elif fields.Datetime.context_timestamp(move.with_context(tz='Africa/Cairo'), issued).date() != move.invoice_date:
                 return False
             issuer, buyer = doc['issuer'], doc['receiver']
             if (issuer['type'] != 'B' or not re.fullmatch(r'[0-9]{9}', issuer['id'])
