@@ -19,6 +19,9 @@
         <field name="arch" type="xml">
             <list create="0" delete="0" edit="0" default_order="id desc" limit="500">
                 <header>
+                    <button name="action_verify_inclusive_lines" type="object" display="always"
+                            groups="base.group_system" string="Verify VAT-inclusive sales"
+                            confirm="Check eligible signed duplicate sales from the 424 holds once. Link only a sole valid original proven against every posted line, VAT, order and buyer. No submission or cancellation."/>
                     <button name="action_verify_held_receipts" type="object" display="always"
                             groups="base.group_system" string="Recheck 424 held receipts"
                             confirm="Refresh the 424 original holds once, recording all valid UUIDs. Leave the two verified links in place. Link only a unique proven match. Never send, cancel or resubmit."/>

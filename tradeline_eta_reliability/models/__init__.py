@@ -33,4 +33,5 @@ from . import prepost_recovery
 from . import valid_receipt_match
 from . import receipt_product_proof
 from . import receipt_corroboration
+from . import receipt_line_proof
 from . import valid_receipt_review

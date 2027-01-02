@@ -21,6 +21,7 @@ PREFIX = 'Existing Valid receipt differs from posted source:'
 # Sorted company|invoice pairs from the audited worklist. No customer data.
 SCOPE = 'c51545f8c6293c8f914d5dd941b0628923a67cd63b370f4cd56065f934bdd443'
 HELD_SCOPE = '001d2eda6e38325558c41b2c1d395c08bb7a290e5950aceca348d520b364e4e7'
+LINE_SCOPE = '76bf2506471524ddf1bb9ab0c68da6fe7c6fb50bff1b8cc769115ef90341cee5'
 MODULE = 'tradeline_eta_reliability.'
 UNPROVEN = 'One valid receipt. Identity, line or amount differences remain unproven.'
 
@@ -39,6 +40,7 @@ class ExistingReceiptReview(models.Model):
     receipt_audit_prior = fields.Char('Prior receipt check', readonly=True, copy=False, groups='base.group_system')
     receipt_audit_baseline = fields.Text('Initial comparison', readonly=True, copy=False, groups='base.group_system')
     receipt_audit_uuids = fields.Char('Valid ETA UUIDs', readonly=True, copy=False, groups='base.group_system')
+    receipt_audit_line_baseline = fields.Text('Prior UUID and comparison', readonly=True, copy=False, groups='base.group_system')
 
     def write(self, vals):
         if not self.env.su and any(k.startswith('receipt_audit_') for k in vals):
@@ -145,6 +147,59 @@ class ExistingReceiptReview(models.Model):
         self.env.ref(MODULE + 'cron_receipt_verification').sudo()._trigger()
         return action
 
+    def action_verify_inclusive_lines(self):
+        """One receipt-only pass for single-original, rejected duplicate sales."""
+        action = self.action_receipt_review()
+        self.env['res.users']._eta_check_workspace_access()
+        if not self._immediate_dispatch_enabled():
+            raise UserError(_('The enabled production database and processing window are required.'))
+        self.env.cr.execute('SELECT pg_try_advisory_xact_lock(741189, 1)')
+        if not self.env.cr.fetchone()[0]:
+            raise UserError(_('Another receipt check is running.'))
+        scope = self.search([('receipt_audit_state', '!=', False)])
+        if not scope._receipt_scope():
+            raise UserError(_('The original 426 records are required.'))
+        if any(j.receipt_audit_line_baseline for j in scope):
+            return action
+        holds = scope.filtered(lambda j: j.receipt_audit_state == 'held' and j.state == 'blocked'
+                               and j.receipt_audit_baseline and (j.last_error or '').startswith(PREFIX))
+        keys = sorted('|'.join((j.company_id.name.strip(), j.move_id.name.strip(), str(j.move_id.id),
+                                j.receipt_audit_uuids or '')) for j in holds)
+        if len(keys) != 424 or hashlib.sha256('\n'.join(keys).encode()).hexdigest() != LINE_SCOPE:
+            raise UserError(_('The original holds or their receipt identifiers changed. No checks were started.'))
+        jobs = holds.filtered(lambda j: j._eligible_for_inclusive_lines())
+        if not jobs:
+            raise UserError(_('No eligible signed duplicate sales remain. No document was sent.'))
+        jobs.check_access('write')
+        jobs.move_id.check_access('read')
+        due = fields.Datetime.now()
+        for job in jobs.sudo():
+            note = job.receipt_audit_note
+            previous = json.dumps({'uuid': job.receipt_audit_uuids, 'evidence': note,
+                                   'time_utc': str(job.receipt_audit_time), 'failures': job.receipt_audit_failures})
+            priority = 2 if note.startswith('One valid receipt. Check invoice lines') else int('buyer' not in note)
+            job.write({'receipt_audit_line_baseline': previous, 'receipt_audit_state': 'pending',
+                       'receipt_audit_time': False, 'receipt_audit_note': False, 'receipt_audit_failures': 0,
+                       'receipt_audit_due': due - timedelta(seconds=priority)})
+        self.env.ref(MODULE + 'cron_receipt_verification').sudo()._trigger()
+        return action
+
+    def _eligible_for_inclusive_lines(self):
+        self.ensure_one()
+        move, note = self.move_id, self.receipt_audit_note or ''
+        issue = move.e_invoice_issue or ''
+        uuid = self.receipt_audit_uuids or ''
+        if (move.state != 'posted' or move.move_type != 'out_invoice' or move.reversal_move_ids
+                or move.eta_submission_pending or move.e_invoice_status != 'Invalid'
+                or not move.e_invoice_json or not move.e_invoice_uuid or not move.invoice_origin
+                or self.attempted_at or self.attempts or self.receipt_reconciliation_required
+                or self.receipt_recheck_pending or self.historical_review or getattr(self, 'cancel_resend_approved', False)
+                or len(uuid) != 26 or 'DS301' not in issue or uuid not in issue
+                or 'buyer' in note.replace('buyer address', '')
+                or not note.startswith(('One valid receipt. Check ', 'One valid receipt. ETA net / total '))):
+            return False
+        return True
+
     def _reconcile_verified_receipt(self, client):
         """Called only in a locked savepoint with a GET-only client. No fallback to dispatch."""
         self.ensure_one()
@@ -175,6 +230,9 @@ class ExistingReceiptReview(models.Model):
         valid = [r for r in receipts if r['status'] == 'Valid']
         if len(valid) != 1:
             return 'held', 'Valid receipts found: %s. Unique match required.' % len(valid)
+        line_pass = getattr(self, 'receipt_audit_line_baseline', False)
+        if line_pass and (not followup or valid[0]['uuid'] != json.loads(line_pass)['uuid']):
+            return 'held', 'Valid receipt changed since the previous review. Reconcile the receipt history.'
         raw = valid[0]
         uuid = raw['uuid']
         known = {u for u in (move.e_invoice_uuid, move.l10n_eg_uuid) if u}
@@ -195,11 +253,18 @@ class ExistingReceiptReview(models.Model):
         self._assert_eta_document_issuer(document)
         self._assert_eta_document_issuer(current)
         net, total = move._eta_posted_amounts()
+        line_match = False
+        if line_pass:
+            gaps = []
+            line_match = self._receipt_line_proof(raw, document, current, receipts, gaps)
+            if not line_match:
+                return 'held', ' '.join(gaps + [json.loads(line_pass)['evidence']])
         for doc in (document, current):
             if (doc.get('documentType') != ('I' if move.move_type == 'out_invoice' else 'C')
                     or not doc.get('invoiceLines')
                     or any(abs(Decimal(str(doc[key])) - Decimal(str(amount))) >= Decimal('0.005')
-                        for key, amount in (('netAmount', net), ('totalAmount', total)))):
+                        for key, amount in (('netAmount', net), ('totalAmount', total))
+                        if not (line_match and doc is document and key == 'netAmount'))):
                 if followup:
                     if doc.get('documentType') != ('I' if move.move_type == 'out_invoice' else 'C'):
                         return 'held', 'One valid receipt. Document type conflicts with the posted move.'
@@ -209,7 +274,7 @@ class ExistingReceiptReview(models.Model):
                     return 'held', ('One valid receipt. %s net / total %s / %s vs posted %s / %s EGP.'
                                     % (origin, doc['netAmount'], doc['totalAmount'], net, total))
                 return 'held', 'Document type or amounts do not match the posted invoice.'
-        match = self._verified_existing_match(raw, current, receipts)
+        match = line_match or self._verified_existing_match(raw, current, receipts)
         if not match and followup and len(receipts) == 1:
             # Alternative proofs never supersede conflicting attempts or receipts.
             if self._receipt_product_proof(raw, current) and self._receipt_stock_archive_consistent(raw, document):

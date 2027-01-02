@@ -19,3 +19,4 @@ from . import test_local_vat_batch
 from . import test_vat_exception
 from . import test_eta_history
 from . import test_prepost_recovery
+from . import test_receipt_line_math
